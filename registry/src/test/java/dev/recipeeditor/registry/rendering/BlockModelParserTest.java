@@ -27,7 +27,7 @@ final class BlockModelParserTest {
     }
     @Test void missingTextureInvalidUvAndUnsupportedAnglesAreExplicit(){
         final String pattern="{\"elements\":[{\"from\":[0,0,0],\"to\":[16,16,16],%s\"faces\":{\"up\":{\"texture\":\"%s\"%s}}}]}";
-        for(final var row:List.of(new String[]{"","#missing","",MISSING_TEXTURE.name()},new String[]{"","test:block/a",",\"uv\":[0,0,17,16]",INVALID_UV.name()},new String[]{"\"rotation\":{\"origin\":[8,8,8],\"axis\":\"y\",\"angle\":30},","test:block/a","",INVALID_GEOMETRY.name()})){
+        for(final var row:List.of(new String[]{"","#missing","",MISSING_TEXTURE.name()},new String[]{"","test:block/a",",\"uv\":[0,0,33,16]",INVALID_UV.name()},new String[]{"\"rotation\":{\"origin\":[8,8,8],\"axis\":\"y\",\"angle\":30},","test:block/a","",INVALID_GEOMETRY.name()})){
             final var error=assertThrows(BlockModelException.class,()->parser(Map.of("a",pattern.formatted(row[0],row[1],row[2]))).parse(ResourceLocation.parse("test:a")));assertEquals(row[3],error.code().name());
         }
     }

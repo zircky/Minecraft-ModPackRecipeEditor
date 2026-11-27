@@ -47,9 +47,10 @@ final class PreviewCachePersistenceTest {
                     directory.toString(),"1.20.1","FORGE","47","0.1",0,"2026-11-27"),List.of(),List.of(),List.of(),List.of(),List.of());
             final var index=new RegistryIndex(List.of(item));
             provider.client(client);provider.bindSnapshot(index,snapshot,"fixture");
-            assertEquals(1,provider.collect(InventoryPreviewProvider.CollectionMode.MISSING,()->false,()->false,ignored->{}).cached());
-            assertEquals(1,provider.collect(InventoryPreviewProvider.CollectionMode.MISSING,()->false,()->false,ignored->{}).cached());
-            assertEquals(1,captures.get());
+            provider.recipeVariants(List.of(new ItemPreviewRequest(item.id().toString(),64,"nbt","{Damage:2}")));
+            assertEquals(2,provider.collect(InventoryPreviewProvider.CollectionMode.MISSING,()->false,()->false,ignored->{}).cached());
+            assertEquals(2,provider.collect(InventoryPreviewProvider.CollectionMode.MISSING,()->false,()->false,ignored->{}).cached());
+            assertEquals(2,captures.get());
             assertEquals("PERSISTENT_PREVIEW_CACHE",provider.preview(item,index,directory,64).get(5,TimeUnit.SECONDS).source());
         }
         try(final var reopened=new InventoryPreviewProvider(directory)){
@@ -60,6 +61,7 @@ final class PreviewCachePersistenceTest {
             final var decoded=ImageIO.read(new ByteArrayInputStream(result.png()));
             assertEquals(0,decoded.getRGB(0,0)>>>24);
             assertEquals(0xff12abcd,decoded.getRGB(31,31));
+            assertEquals("PERSISTENT_PREVIEW_CACHE",reopened.preview(item,index,directory,64,"{Damage:2}").get(5,TimeUnit.SECONDS).source());
             assertEquals("PLACEHOLDER",reopened.preview(item,index,directory,64,"{Damage:1}").get(5,TimeUnit.SECONDS).source());
         }
     }
