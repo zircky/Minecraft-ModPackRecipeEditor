@@ -1,0 +1,17 @@
+desktop-ui/src/main/java/dev/recipeeditor/ui/GregTechMachineSelector.java
+desktop-ui/src/main/java/dev/recipeeditor/ui/GregTechRecipeVisualization.java
+desktop-ui/src/main/java/dev/recipeeditor/ui/RecipeBrowserView.java
+desktop-ui/src/main/java/dev/recipeeditor/ui/RecipeDisplayNameResolver.java
+desktop-ui/src/main/java/dev/recipeeditor/ui/RecipeEditorSidebar.java
+desktop-ui/src/main/java/dev/recipeeditor/ui/RecipeLayoutRenderer.java
+desktop-ui/src/main/java/dev/recipeeditor/ui/RecipeLayoutResolver.java
+desktop-ui/src/main/java/dev/recipeeditor/ui/RecipeSlotContent.java
+desktop-ui/src/main/java/dev/recipeeditor/ui/RuntimeIntegrationView.java
+desktop-ui/src/main/java/dev/recipeeditor/ui/RuntimeRecipeCatalog.java
+desktop-ui/src/test/java/dev/recipeeditor/ui/GregTechOfflineVisualizationTest.java
+desktop-ui/src/test/java/dev/recipeeditor/ui/GregTechRecipeVisualizationTest.java
+docs/reports/PHASE27_VISUALIZATION_FILES.txt
+docs/reports/PHASE27_VISUALIZATION_REPORT.md
+docs/reports/README.md
+minecraft-companions/forge-1.20.1/src/main/java/dev/recipeeditor/forge/GregTechObservedContents.java
+minecraft-companions/forge-1.20.1/src/main/java/dev/recipeeditor/forge/GregTechRuntimeRecipeAdapter.java
