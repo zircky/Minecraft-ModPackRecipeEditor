@@ -25,7 +25,7 @@ public final class BlockMeshBuilder {
         }
         return List.copyOf(parts);
     }
-    private List<Vector> corners(final Direction direction,final Vector a,final Vector b){
+    List<Vector> corners(final Direction direction,final Vector a,final Vector b){
         final double x=a.x(),y=a.y(),z=a.z(),X=b.x(),Y=b.y(),Z=b.z();
         return switch(direction){
             case SOUTH->List.of(new Vector(x,Y,Z),new Vector(x,y,Z),new Vector(X,y,Z),new Vector(X,Y,Z));
@@ -36,7 +36,7 @@ public final class BlockMeshBuilder {
             case DOWN->List.of(new Vector(x,y,Z),new Vector(x,y,z),new Vector(X,y,z),new Vector(X,y,Z));
         };
     }
-    private Vector rotate(final Vector point,final Rotation rotation){
+    Vector rotate(final Vector point,final Rotation rotation){
         if(rotation==null)return point;final var origin=rotation.origin();final double[] v={point.x()-origin.x(),point.y()-origin.y(),point.z()-origin.z()};
         final int axis=rotation.axis().ordinal(),a=(axis+1)%3,b=(axis+2)%3;final double angle=Math.toRadians(rotation.angle()),cos=Math.cos(angle),sin=Math.sin(angle),u=v[a],w=v[b];
         v[a]=u*cos-w*sin;v[b]=u*sin+w*cos;if(rotation.rescale()){v[a]/=cos;v[b]/=cos;}

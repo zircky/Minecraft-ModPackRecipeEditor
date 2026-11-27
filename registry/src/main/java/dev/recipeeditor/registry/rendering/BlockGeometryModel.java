@@ -13,7 +13,7 @@ public record BlockGeometryModel(ResourceLocation id,List<Element> elements,List
         public Vector {if(!Double.isFinite(x)||!Double.isFinite(y)||!Double.isFinite(z))throw new BlockModelException(BlockModelException.Code.INVALID_GEOMETRY,"Nonfinite coordinate");}
     }
     public record UV(double u0,double v0,double u1,double v1) {
-        public UV {for(final double value:new double[]{u0,v0,u1,v1})if(!Double.isFinite(value)||value<0||value>16)throw new BlockModelException(BlockModelException.Code.INVALID_UV,"UV outside 0..16 is not supported");}
+        public UV {for(final double value:new double[]{u0,v0,u1,v1})if(!Double.isFinite(value)||value<0||value>32)throw new BlockModelException(BlockModelException.Code.INVALID_UV,"UV outside bounded 0..32 range");}
     }
     public record Rotation(Vector origin,Axis axis,double angle,boolean rescale) {
         public Rotation {Objects.requireNonNull(origin);Objects.requireNonNull(axis);if(Math.abs(origin.x())>1024||Math.abs(origin.y())>1024||Math.abs(origin.z())>1024)throw new BlockModelException(BlockModelException.Code.INVALID_GEOMETRY,"Rotation origin exceeds preview limits");if(!Set.of(-45.0,-22.5,0.0,22.5,45.0).contains(angle))throw new BlockModelException(BlockModelException.Code.INVALID_GEOMETRY,"Invalid element rotation");}

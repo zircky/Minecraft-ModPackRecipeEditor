@@ -30,6 +30,10 @@ public final class StaticInventoryRenderer {
             try{return CompletableFuture.completedFuture(new ObjInventoryRenderer().render(model,images.get(model.obj().texture()),size));}
             catch(Exception invalid){return CompletableFuture.failedFuture(invalid);}
         }
+        if(model.kind()==InventoryItemModel.Kind.GEOMETRY&&!Platform.isSupported(ConditionalFeature.SCENE3D)){
+            try{return CompletableFuture.completedFuture(new ObjInventoryRenderer().renderGeometry(model,images,tinted,size));}
+            catch(Exception invalid){return CompletableFuture.failedFuture(invalid);}
+        }
         final var result=new CompletableFuture<Pixels>();Platform.runLater(()->{
             try{
                 if(!Platform.isSupported(ConditionalFeature.SCENE3D))throw new IllegalStateException("SCENE3D unavailable");

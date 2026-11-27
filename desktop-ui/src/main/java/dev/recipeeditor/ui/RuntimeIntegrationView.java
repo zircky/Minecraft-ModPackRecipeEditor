@@ -80,7 +80,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         final var resume=new Button("Resume");
         final var stop=new Button("Cancel");
         final var actions=new FlowPane(8,8);
-        final var names=List.of("Collect Missing Previews","Refresh Failed Previews","Full Preview Rebuild");
+        final var names=List.of("Collect Missing Previews","Retry Failed Previews","Rebuild Preview Cache","Validate Preview Cache");
         for(final var mode:InventoryPreviewProvider.CollectionMode.values()){
             final var button=new Button(names.get(mode.ordinal()));
             collectors.add(button);actions.getChildren().add(button);
@@ -92,7 +92,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
                     try{previews.collect(mode,()->collectionPaused,()->collectionCancelled,report->Platform.runLater(()->{
                         if(closed)return;
                         progress.setProgress(report.registered()==0?1:(double)report.processed()/report.registered());
-                        status.setText("Registered: "+report.registered()+" · Cached: "+report.cached()+" · Missing: "+report.missing()
+                        status.setText("Preview targets: "+report.registered()+" · Cached: "+report.cached()+" · Missing: "+report.missing()
                                 +" · Failed: "+report.failed()+" · Corrupted: "+report.corrupted()+" · Stale: "+report.stale()
                                 +" · Progress: "+Math.round(progress.getProgress()*100)+"%");
                     }));}catch(Exception failure){throw new CompletionException(failure);}
@@ -262,7 +262,8 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         if(!openRecipes.getAsBoolean())addDiagnostic("Open the matching project and wait for its snapshot to finish merging to browse recipes.");
     }
     private void busy(final boolean value){busy=value;buttons();}
-    private void buttons(){collectors.forEach(button->button.setDisable(collecting||busy||!previews.canCollect()));previewAvailability.setText("Item preview: "+connection.previewUnavailableReason());view.setDisable(busy||snapshot==null);final var s=connection.status();connect.setDisable(busy||s==CompanionConnectionStatus.CONNECTING||s==CompanionConnectionStatus.SYNCHRONIZING);disconnect.setDisable(s==CompanionConnectionStatus.DISCONNECTED);sync.setDisable(busy||collecting||s!=CompanionConnectionStatus.CONNECTED);cancel.setDisable(s!=CompanionConnectionStatus.SYNCHRONIZING);load.setDisable(busy);offline.setDisable(busy||pack==null);session.setDisable(busy);}
+    private void buttons(){collectors.forEach(button->button.setDisable(collecting||busy||
+            !(button.getText().equals("Validate Preview Cache")?previews.canValidate():previews.canCollect())));previewAvailability.setText("Item preview: "+connection.previewUnavailableReason());view.setDisable(busy||snapshot==null);final var s=connection.status();connect.setDisable(busy||s==CompanionConnectionStatus.CONNECTING||s==CompanionConnectionStatus.SYNCHRONIZING);disconnect.setDisable(s==CompanionConnectionStatus.DISCONNECTED);sync.setDisable(busy||collecting||s!=CompanionConnectionStatus.CONNECTED);cancel.setDisable(s!=CompanionConnectionStatus.SYNCHRONIZING);load.setDisable(busy);offline.setDisable(busy||pack==null);session.setDisable(busy);}
     private void error(final Throwable failure){Throwable cause=failure;while(cause.getCause()!=null)cause=cause.getCause();diagnostics.appendText("\n"+cause.getClass().getSimpleName()+": "+cause.getMessage());status.setText(connection.status()+" — synchronization failed/cancelled; previous complete snapshot retained");}
     private TableColumn<RuntimeData.Registry,String> column(final String name,final java.util.function.Function<RuntimeData.Registry,String> text,final int width){final var c=new TableColumn<RuntimeData.Registry,String>(name);c.setCellValueFactory(v->new ReadOnlyStringWrapper(text.apply(v.getValue())));c.setPrefWidth(width);return c;}
     @Override public void close(){closed=true;collectionCancelled=true;connection.removeListener(previewListener);if(previewRequest!=null)previewRequest.cancel(false);connection.disconnect();storage.shutdown();}

@@ -559,7 +559,8 @@ public final class MainWindow {
   }
 
   private record RuntimeMerge(RegistryMergeService.Result registry, RecipeMergeService.Result recipes, RuntimeRecipeCatalog.Catalog catalog,
-          List<dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog.Machine> machines, String fingerprint) {
+          List<dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog.Machine> machines, String fingerprint,
+          List<dev.recipeeditor.companionprotocol.ItemPreviewRequest> variantPreviews) {
   }
 
   private void applyRuntime(final RuntimeData.Snapshot snapshot, final Path file) {
@@ -601,11 +602,12 @@ public final class MainWindow {
           snapshot.environment().sourceInstance()+" @ "+snapshot.environment().collectedAt());
       return new RuntimeMerge(registry, recipes, catalog,
               new dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog().load(snapshot),
-              fingerprint);
+              fingerprint,new RecipePreviewVariants().collect(current.effective().recipes()));
     }, merged -> {
       setBusy(false);
       if (closed || request != generation || editor != current) return;
       dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared().bindSnapshot(merged.registry().preferred(),snapshot,merged.fingerprint());
+      dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared().recipeVariants(merged.variantPreviews());
       final var unified = new DiscoveryResult(source.selectedRoot(), merged.registry().preferred(), new RecipeIndex(source.recipes().recipes(), merged.registry().runtimeTags()), source.diagnostics(), source.elapsedMillis());
       if (resources != null) resources.deactivate();
       if (materials != null) materials.deactivate();
