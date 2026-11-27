@@ -38,6 +38,11 @@ public final class RuntimeRecipeScanner {
         recipes.forEach((id,recipe)->jobs.add(()->{
             final var primary=convert(recipe,server,adapters);
             final var properties=primary.properties();final var notes=new ArrayList<>(primary.diagnostics());
+            if(primary.adapter().equals("generic")&&!primary.type().startsWith("gtceu:")&&!primary.serializer().startsWith("gtceu:"))
+                candidate(recipe,server,primary.serializer()).ifPresent(json->{
+                    properties.add("datapackLayoutCandidate",json);
+                    notes.add("Matching datapack resource is layout evidence. Scripts or reload listeners can change the loaded recipe.");
+                });
             final var alternatives=new JsonArray();
             for(final var variant:variants.getOrDefault(id,List.of()))alternatives.add(ProtocolCodec.GSON.toJsonTree(convert(variant,server,adapters)));
             if(alternatives.size()>0){properties.add("runtimeVariants",alternatives);notes.add("Additional runtime variants are retained in properties.runtimeVariants; do not infer a universal winner from the primary ID.");}
@@ -45,6 +50,24 @@ public final class RuntimeRecipeScanner {
             output.accept(new RuntimeData.Recipe(primary.id(),primary.type(),primary.serializer(),primary.runtimeClass(),primary.adapter(),alternatives.size()>0?RuntimeData.Support.PARTIALLY_SUPPORTED:primary.status(),properties,origin,notes));
         }));
         return jobs;
+    }
+    private Optional<JsonObject> candidate(final Recipe<?> recipe,final MinecraftServer server,final String serializer){
+        final var id=recipe.getId();
+        final var path=new net.minecraft.resources.ResourceLocation(id.getNamespace(),"recipes/"+id.getPath()+".json");
+        try {
+            final var resource=server.getResourceManager().getResource(path);
+            if(resource.isEmpty())return Optional.empty();
+            try(final var stream=resource.get().open()){
+                final var bytes=stream.readNBytes(8193);
+                if(bytes.length>8192)return Optional.empty();
+                final var value=ProtocolCodec.parse(bytes);
+                if(value.isJsonObject()&&value.getAsJsonObject().has("type")&&
+                        com.google.gson.JsonPrimitive.class.isInstance(value.getAsJsonObject().get("type"))&&
+                        serializer.equals(value.getAsJsonObject().get("type").getAsString()))
+                    return Optional.of(value.getAsJsonObject());
+            }
+        }catch(java.io.IOException|RuntimeException unavailable){ /* No bounded source evidence. */ }
+        return Optional.empty();
     }
     private RuntimeData.Recipe convert(final Recipe<?> recipe,final MinecraftServer server,final List<RuntimeRecipeAdapter> adapters) {
         try{return adapters.stream().filter(a->a.supports(recipe)).findFirst().orElseThrow().convert(recipe,server.registryAccess());}
