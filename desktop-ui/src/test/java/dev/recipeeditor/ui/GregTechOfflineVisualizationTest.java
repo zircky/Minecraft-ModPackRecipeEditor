@@ -28,6 +28,16 @@ final class GregTechOfflineVisualizationTest {
                     new RuntimeRecipeBase().source(Path.of(snapshot.environment().sourceInstance()),row.adapter(),row.type(),row.serializer()));
             if(observed.isEmpty())continue;
             final var recipe=observed.orElseThrow();
+            if(row.id().equals("gtceu:assembly_line/research_station")&&row.adapter().equals("gtceu-7.1.4")
+                    &&row.properties().has("recipeConditions")) {
+                final var layout=resolver.resolve(recipe).orElseThrow().machine().orElseThrow();
+                assertFalse(layout.groups().isEmpty());
+                assertTrue(layout.properties().containsKey("recipeConditions"));
+                assertTrue(layout.properties().containsKey("Energy input (EU/t)"));
+                assertTrue(recipe.outputs().stream().anyMatch(dev.recipeeditor.recipeengine.RecipeOutput.Fixed.class::isInstance));
+                System.out.println("Research station · input slots "+recipe.inputs().size()+" · output slots "+recipe.outputs().size()
+                        +" · duration "+layout.properties().get("Duration (ticks)")+" · EU/t "+layout.properties().get("Energy input (EU/t)"));
+            }
             if(!recipe.inputs().isEmpty()||!recipe.outputs().isEmpty()) {
                 assertTrue(resolver.resolve(recipe).flatMap(RecipeLayoutModel::machine).isPresent(),row.id());
                 projected.add(row.type());
