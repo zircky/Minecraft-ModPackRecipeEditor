@@ -25,7 +25,13 @@ public final class RecipeLayoutResolver {
         final var adapter=recipe.type().location().flatMap(modded::find);
         if(adapter.isPresent()) {
             if(!adapter.get().capabilities(recipe).supports(dev.recipeeditor.integrations.api.RecipeTypeCapabilities.Feature.CAN_VIEW))return Optional.empty();
-            return Optional.of(new RecipeLayoutModel(type,RecipeLayoutProvider.Kind.PROCESSING,List.of(),RecipeSlotContent.parse(""),false,Map.of(),Optional.of(adapter.get().layout(recipe))));
+            if(recipe.source().type()==dev.recipeeditor.registry.SourceType.RUNTIME&&recipe.layout().machine().isEmpty())
+                return new SemanticRecipeLayout().resolve(recipe);
+            try {
+                return Optional.of(new RecipeLayoutModel(type,RecipeLayoutProvider.Kind.PROCESSING,List.of(),RecipeSlotContent.parse(""),false,Map.of(),Optional.of(adapter.get().layout(recipe))));
+            } catch(IllegalArgumentException invalid) {
+                return new SemanticRecipeLayout().resolve(recipe);
+            }
         }
         if(recipe.layout().machine().isPresent())return Optional.of(new RecipeLayoutModel(type,RecipeLayoutProvider.Kind.PROCESSING,
                 List.of(),RecipeSlotContent.parse(""),false,Map.of(),recipe.layout().machine()));

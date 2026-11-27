@@ -53,7 +53,8 @@ final class NonGregTechCoverageTest {
         int excluded=0;
         for(final var entry:catalog.evidence().values()){
             final var runtime=entry.runtime();
-            if(runtime.type().startsWith("gtceu:")||runtime.serializer().startsWith("gtceu:")||runtime.adapter().startsWith("gtceu-")){
+            if(runtime.type().startsWith("gtceu:")||runtime.serializer().startsWith("gtceu:")||runtime.adapter().startsWith("gtceu-")
+                    ||runtime.runtimeClass().startsWith("com.gregtechceu.gtceu.")){
                 excluded++;
                 continue;
             }

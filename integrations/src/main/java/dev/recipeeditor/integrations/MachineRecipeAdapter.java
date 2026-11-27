@@ -29,6 +29,7 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
         add("ad_astra","oxygen_loading refining",fields("","","input","result",""));
         add("farmersdelight","cooking cutting",fields("ingredients","result","","","tool"));
         add("ae2","charger transform",fields("ingredient ingredients","result","","",""));
+        add("ae2","matter_cannon",fields("","","","","ammo"));
         add("ae2","inscriber",fields("","result","","",""));
         add("ae2","entropy",List.of(new Field("input.block",Direction.INPUT,SlotKind.BLOCK),
                 new Field("input.fluid",Direction.INPUT,SlotKind.FLUID),new Field("output.block",Direction.OUTPUT,SlotKind.BLOCK),
@@ -43,10 +44,16 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
         add("sgjourney","naquadah_liquidizing naquadah_heavy_liquidizing",fields("ingredient","","input_fluid","output_fluid",""));
         add("ars_nouveau","enchanting_apparatus imbuement crush enchantment armor_upgrade reactive_enchantment spell_write",
                 fields("input reagent pedestalItems","output","","",""));
+        add("ars_nouveau","glyph",fields("inputItems","","","",""));
+        add("ars_nouveau","caster_tome scry_ritual dispel_entity summon_ritual",List.of());
         add("malum","favor_of_the_void runeworking spirit_focusing spirit_infusion spirit_transmutation spirit_repair",
                 fields("input primaryInput secondaryInput extra_items repairMaterial","output","","",""));
         add("botania","orechid orechid_ignem marimorphosis",List.of(new Field("input",Direction.INPUT,SlotKind.BLOCK),
                 new Field("output",Direction.OUTPUT,SlotKind.BLOCK)));
+        add("botania","pure_daisy state_copying_pure_daisy",List.of(new Field("input",Direction.INPUT,SlotKind.BLOCK),
+                new Field("output",Direction.OUTPUT,SlotKind.BLOCK)));
+        add("botania","runic_altar runic_altar_head elven_trade",fields("ingredients","output","","",""));
+        add("botania","terra_plate",fields("ingredients","result","","",""));
     }
 
     private List<Field> fields(final String input,final String output,final String fluidsIn,final String fluidsOut,final String catalyst){
@@ -184,7 +191,8 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
             key=candidate;id=value.get(candidate).asText();break;
         }
         if(key.isEmpty()&&known){
-            if(value.path("id").isTextual())id=value.get("id").asText();
+            if(declared==SlotKind.BLOCK&&value.path("name").isTextual())id=value.get("name").asText();
+            else if(value.path("id").isTextual())id=value.get("id").asText();
             else if(value.isTextual())id=value.asText();
             key=declared.name().toLowerCase(Locale.ROOT);
         }

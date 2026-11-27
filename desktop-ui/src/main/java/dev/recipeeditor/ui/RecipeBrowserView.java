@@ -517,7 +517,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   }
 
   private boolean readOnlyModRecipe(final RecipeDefinition recipe) {
-    if(recipe.status()==RecipeParseStatus.UNSUPPORTED)return true;
+    if(recipe.status()==RecipeParseStatus.UNSUPPORTED&&!recipe.type().displayId().startsWith("gtceu:"))return true;
     if(recipe.type().displayId().startsWith("gtceu:") &&
         !new dev.recipeeditor.integrations.gregtech.GregTechIntegration().capabilities(integration).enabled("Visual Editing"))return true;
     return recipe.type().location().flatMap(moddedAdapters::find).map(adapter->!adapter.capabilities(recipe).supports(dev.recipeeditor.integrations.api.RecipeTypeCapabilities.Feature.CAN_EDIT)).orElse(false);

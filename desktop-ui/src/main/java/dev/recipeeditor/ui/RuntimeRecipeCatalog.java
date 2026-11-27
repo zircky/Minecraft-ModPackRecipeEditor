@@ -80,7 +80,13 @@ final class RuntimeRecipeCatalog {
             final var context=new RecipeParseContext(entry.id(),serializer,source,state.get("datapackLayoutCandidate").toString());
             if(serializer.location().filter(modded::supports).isPresent()){
                 try {
-                    return modded.parse(context).recipe();
+                    final var recipe=modded.parse(context).recipe();
+                    if(recipe.layout().machine().isPresent())return recipe;
+                    final var adapter=modded.find(serializer.location().orElseThrow()).orElseThrow();
+                    if(adapter.capabilities(recipe).supports(dev.recipeeditor.integrations.api.RecipeTypeCapabilities.Feature.CAN_VIEW))
+                        return new RecipeDefinition(recipe.id(),recipe.type(),recipe.inputs(),recipe.outputs(),
+                                new RecipeLayout(recipe.layout().pattern(),recipe.layout().slots(),Optional.of(adapter.layout(recipe))),
+                                recipe.properties(),recipe.source(),recipe.rawJson(),recipe.status(),recipe.diagnostics());
                 }catch(RuntimeException invalid){ /* Retain original observation and diagnostics. */ }
             }
             final var explicit=machineSchemas.explicitLayout(context);

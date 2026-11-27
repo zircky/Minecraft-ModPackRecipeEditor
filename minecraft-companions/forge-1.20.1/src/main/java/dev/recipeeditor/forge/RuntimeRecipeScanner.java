@@ -38,7 +38,8 @@ public final class RuntimeRecipeScanner {
         recipes.forEach((id,recipe)->jobs.add(()->{
             final var primary=convert(recipe,server,adapters);
             final var properties=primary.properties();final var notes=new ArrayList<>(primary.diagnostics());
-            if(primary.adapter().equals("generic")&&!primary.type().startsWith("gtceu:")&&!primary.serializer().startsWith("gtceu:"))
+            if(primary.adapter().equals("generic")&&!primary.type().startsWith("gtceu:")&&!primary.serializer().startsWith("gtceu:")
+                    &&!primary.runtimeClass().startsWith("com.gregtechceu.gtceu."))
                 candidate(recipe,server,primary.serializer()).ifPresent(json->{
                     properties.add("datapackLayoutCandidate",json);
                     notes.add("Matching datapack resource is layout evidence. Scripts or reload listeners can change the loaded recipe.");
