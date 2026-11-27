@@ -12,7 +12,9 @@ import javax.imageio.ImageIO;
 /** A bounded record per render identity, independent of the snapshot database. */
 final class PersistentItemPreviews {
     enum Status { READY, NOT_COLLECTED, STALE, CORRUPTED, FAILED }
-    record Entry(Status status, byte[] png, String diagnostic) {}
+    record Entry(Status status, byte[] png, String diagnostic, ItemPreviewResponse.LocalizedName localizedName) {
+        Entry(final Status status, final byte[] png, final String diagnostic){this(status,png,diagnostic,null);}
+    }
     private final Path root;
 
     PersistentItemPreviews(final Path root) { this.root=root; }
@@ -28,9 +30,12 @@ final class PersistentItemPreviews {
             if(length<33||length>ItemPreviewResponse.MAX_PNG_BYTES)throw new IOException("Invalid PNG size");
             final var checksum=input.readUTF();
             final var bytes=input.readNBytes(length);
-            if(bytes.length!=length||input.read()!=-1||!checksum.equals(hash(bytes)))throw new IOException("Preview checksum mismatch");
+            if(bytes.length!=length||!checksum.equals(hash(bytes)))throw new IOException("Preview checksum mismatch");
             ItemPreviewResponse.validatePng(bytes,size);
-            return new Entry(Status.READY,bytes,path.toString());
+            final int extension=input.read();
+            final var name=extension==1?new ItemPreviewResponse.LocalizedName(input.readUTF(),input.readUTF(),input.readUTF()):null;
+            if(extension!=-1&&(extension!=1||input.read()!=-1))throw new IOException("Invalid preview metadata");
+            return new Entry(Status.READY,bytes,path.toString(),name);
         } catch(NoSuchFileException absent) {
             return new Entry(Status.NOT_COLLECTED,null,path.toString());
         } catch(IOException|IllegalArgumentException invalid) {
@@ -39,6 +44,11 @@ final class PersistentItemPreviews {
     }
 
     void write(final String scope, final String key, final String context, final int size, final byte[] png, final String failure) throws IOException {
+        write(scope,key,context,size,png,failure,null);
+    }
+
+    void write(final String scope, final String key, final String context, final int size, final byte[] png, final String failure,
+            final ItemPreviewResponse.LocalizedName name) throws IOException {
         if(png.length>0) {
             ItemPreviewResponse.validatePng(png,size);
             final var decoded=ImageIO.read(new ByteArrayInputStream(png));
@@ -52,7 +62,10 @@ final class PersistentItemPreviews {
                 output.writeUTF(context);
                 output.writeUTF(failure);
                 output.writeInt(png.length);
-                if(png.length>0){output.writeUTF(hash(png));output.write(png);}
+                if(png.length>0){
+                    output.writeUTF(hash(png));output.write(png);
+                    if(name!=null){output.writeByte(1);output.writeUTF(name.language());output.writeUTF(name.translationKey());output.writeUTF(name.displayName());}
+                }
             }
             try {Files.move(temp,path,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}
             catch(AtomicMoveNotSupportedException unavailable){Files.move(temp,path,StandardCopyOption.REPLACE_EXISTING);}

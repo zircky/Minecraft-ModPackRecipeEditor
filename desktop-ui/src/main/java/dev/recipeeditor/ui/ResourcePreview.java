@@ -22,6 +22,12 @@ final class ResourcePreview extends StackPane {
     }
     private java.util.concurrent.CompletableFuture<?> inventoryTask;
     private javafx.beans.InvalidationListener inventoryListener;
+    private final javafx.beans.property.ReadOnlyObjectWrapper<dev.recipeeditor.companionprotocol.ItemPreviewResponse.LocalizedName> localizedName=new javafx.beans.property.ReadOnlyObjectWrapper<>();
+    javafx.beans.property.ReadOnlyObjectProperty<dev.recipeeditor.companionprotocol.ItemPreviewResponse.LocalizedName> localizedName(){return localizedName.getReadOnlyProperty();}
+    void localize(final Label label,final String language,final String suffix){
+        final String fallback=label.getText();
+        localizedName.addListener((observable,old,name)->label.setText(name!=null&&name.language().equals(language)?name.displayName()+suffix:fallback));
+    }
     ResourcePreview(final RegistryEntry entry,final dev.recipeeditor.recipeengine.DiscoveryResult discovery,final TextureResourceService textures,
             final int size,final BooleanSupplier current,final Consumer<TextureResourceService.Preview> completed){this(entry,discovery,textures,size,current,completed,"");}
     ResourcePreview(final RegistryEntry entry,final dev.recipeeditor.recipeengine.DiscoveryResult discovery,final TextureResourceService textures,
@@ -36,6 +42,7 @@ final class ResourcePreview extends StackPane {
             task.whenComplete((image,error)->Platform.runLater(()->{
                 if(inventoryTask!=task||getScene()==null||!current.getAsBoolean()||task.isCancelled())return;
                 getProperties().put("inventory.preview",image);
+                localizedName.set(image==null?null:image.localizedName());
                 final byte[] png=image==null?new byte[0]:image.png();final String diagnostic=image==null?"Inventory preview timed out or was cancelled":image.source()+": "+image.diagnostic();
                 final var decoded=png.length==0?null:new Image(new ByteArrayInputStream(png),size,size,true,false);
                 getProperties().put("inventory.preview.status",decoded!=null&&!decoded.isError()?"PREVIEW_AVAILABLE":"PREVIEW_FAILED");

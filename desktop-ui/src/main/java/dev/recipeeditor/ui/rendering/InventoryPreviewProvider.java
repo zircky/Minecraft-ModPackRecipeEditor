@@ -92,7 +92,7 @@ public final class InventoryPreviewProvider implements AutoCloseable {
         final var request=new ItemPreviewRequest(id,size);final var active=client;final long generation=epoch.get();
         if(active==null||!active.itemPreviewsAvailable())return CompletableFuture.completedFuture(missing(clientStatus()));
         final var cached=cache.get(nativeCacheKey(request,active.previewContext()));
-        if(cached.isPresent()){final var image=cached.get();return CompletableFuture.completedFuture(new ItemPreviewCache.Image(image.png(),image.source(),"CACHE_HIT: previously transferred native PNG; "+image.diagnostic()));}
+        if(cached.isPresent()){final var image=cached.get();return CompletableFuture.completedFuture(new ItemPreviewCache.Image(image.png(),image.source(),"CACHE_HIT: previously transferred native PNG; "+image.diagnostic(),image.localizedName()));}
         return active.itemPreviews(List.of(request)).thenApplyAsync(rows->{
             if(active!=client||generation!=epoch.get())return missing("CLIENT_CONTEXT_CHANGED");
             if(rows.size()!=1||!rows.getFirst().request().equals(request))return missing("PREVIEW_RESPONSE_IDENTITY_MISMATCH");
@@ -101,7 +101,7 @@ public final class InventoryPreviewProvider implements AutoCloseable {
             String diagnostic="PREVIEW_RENDERED -> PREVIEW_TRANSFERRED; "+response.diagnostic();
             if(scope!=null&&canCollect()&&!scope.registry().find(ResourceLocation.parse(id)).isEmpty())
                 try{save(scope,response);}catch(IOException failure){diagnostic+="; disk cache: "+failure.getMessage();}
-            final var image=new ItemPreviewCache.Image(response.png(),response.source(),diagnostic);cache.put(nativeCacheKey(request,response.context()),image);return image;
+            final var image=new ItemPreviewCache.Image(response.png(),response.source(),diagnostic,response.localizedName());cache.put(nativeCacheKey(request,response.context()),image);return image;
         }).exceptionally(error->missing("PREVIEW_FAILED: "+message(error)));
     }
     public void invalidate(){cache.clear();notifyViews();}
@@ -159,7 +159,7 @@ public final class InventoryPreviewProvider implements AutoCloseable {
                     }
                     if(stored.status()==PersistentItemPreviews.Status.READY){
                         item.future.complete(new ItemPreviewCache.Image(stored.png(),"PERSISTENT_PREVIEW_CACHE","READY · native-renderer-1 · "
-                                +storedSize+" px · "+stored.diagnostic()));
+                                +storedSize+" px · "+stored.diagnostic(),stored.localizedName()));
                         continue;
                     }
                     cacheState=" · "+stored.status()+" · "+stored.diagnostic();
@@ -183,11 +183,11 @@ public final class InventoryPreviewProvider implements AutoCloseable {
                 final var item=runtime.get(i);final var response=responses.get(i);if(!response.request().equals(requests.get(i)))throw new IllegalArgumentException("Runtime preview identity mismatch");final var context=context(item.key.registry());
                 if(active!=client||item.key.epoch()!=epoch.get()||context.dirty){item.future.complete(missing("Preview context changed; retry after synchronization"));continue;}
                 if(response.status().equals("READY")){
-                    final var result=new ItemPreviewCache.Image(response.png(),response.source(),response.diagnostic());
+                    final var result=new ItemPreviewCache.Image(response.png(),response.source(),response.diagnostic(),response.localizedName());
                     final var scope=snapshot;
                     if(scope!=null&&scope.registry()==item.key.registry()&&canCollect())
                         try{save(scope,response);}catch(IOException failure){
-                            item.future.complete(new ItemPreviewCache.Image(response.png(),response.source(),"Disk cache write failed: "+failure.getMessage()));
+                            item.future.complete(new ItemPreviewCache.Image(response.png(),response.source(),"Disk cache write failed: "+failure.getMessage(),response.localizedName()));
                             continue;
                         }
                     cache.put(cacheKey(item.key,context,response.context()),result);
@@ -199,9 +199,9 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     }
     private void save(final SnapshotScope scope,final ItemPreviewResponse response)throws IOException{
         final var request=response.request();
-        disk.write(scope.key(),diskKey(request),response.context(),request.size(),response.png(),response.diagnostic());
+        disk.write(scope.key(),diskKey(request),response.context(),request.size(),response.png(),response.diagnostic(),response.localizedName());
     }
-    public enum CollectionMode { MISSING, FAILED, REBUILD, VALIDATE }
+    public enum CollectionMode { MISSING, FAILED, REBUILD, VALIDATE, NAMES }
     public record CollectionProgress(int registered,int cached,int missing,int failed,int corrupted,int stale,int processed) {}
     public CollectionProgress collect(final CollectionMode mode,final java.util.function.BooleanSupplier paused,
             final java.util.function.BooleanSupplier cancelled,final java.util.function.Consumer<CollectionProgress> progress)throws Exception{
@@ -209,6 +209,8 @@ public final class InventoryPreviewProvider implements AutoCloseable {
         final var active=observed;
         final boolean validate=mode==CollectionMode.VALIDATE;
         if(scope==null||(!validate&&(active==null||!canCollect())))throw new IOException("Open a snapshot and connect its Companion to collect previews");
+        if(mode==CollectionMode.NAMES&&!active.itemLocalizationAvailable())throw new IOException("The active client has not advertised item localization");
+        final String language=mode==CollectionMode.NAMES?active.clientLanguage():"";
         final String token=canCollect()?active.previewContext():null;
         final var defaults=scope.registry().entries(ResourceKind.ITEM).stream()
                 .filter(entry->entry.confidence()==DiscoveryConfidence.CONFIRMED_BY_RUNTIME)
@@ -221,9 +223,12 @@ public final class InventoryPreviewProvider implements AutoCloseable {
         final var queue=new ArrayList<ItemPreviewRequest>();
         for(final var item:items){
             if(cancelled.getAsBoolean())return progress(items.size(),counts,0);
-            final var state=disk.read(scope.key(),diskKey(item),item.size(),token).status();
+            final var stored=disk.read(scope.key(),diskKey(item),item.size(),token);
+            final var state=stored.status();
             counts[state.ordinal()]++;
-            if(!validate&&(mode==CollectionMode.REBUILD|| (mode==CollectionMode.MISSING
+            if(mode==CollectionMode.NAMES){
+                if(stored.localizedName()==null||!stored.localizedName().language().equals(language))queue.add(item);
+            }else if(!validate&&(mode==CollectionMode.REBUILD|| (mode==CollectionMode.MISSING
                     ? state!=PersistentItemPreviews.Status.READY&&state!=PersistentItemPreviews.Status.FAILED
                     : state==PersistentItemPreviews.Status.FAILED||state==PersistentItemPreviews.Status.CORRUPTED)))queue.add(item);
         }

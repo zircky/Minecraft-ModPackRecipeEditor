@@ -714,8 +714,11 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         final var id=new Label(recipe.id().toString());id.getStyleClass().add("muted");id.setMaxWidth(240);id.setTextOverrun(OverrunStyle.ELLIPSIS);
         final var names=new VBox(4,title,id);final var row=new HBox(10,names);row.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
         value.previewOutput().ifPresent(output->editorDiscovery.registry().find(output.id()).stream()
-            .filter(entry->entry.kind()==output.kind()).findFirst().ifPresent(entry->row.getChildren().addFirst(
-                new ResourcePreview(entry,editorDiscovery,textures,36,()->getItem()==recipe,preview->{},output.nbt()))));
+            .filter(entry->entry.kind()==output.kind()).findFirst().ifPresent(entry->{
+                final var image=new ResourcePreview(entry,editorDiscovery,textures,36,()->getItem()==recipe,preview->{},output.nbt());
+                image.localize(title,language.getValue(),value.additionalOutputs()>0?" +"+value.additionalOutputs():"");
+                row.getChildren().addFirst(image);
+            }));
         setGraphic(row);setTooltip(new Tooltip(value.name()+"\nRecipe ID: "+recipe.id()+"\nSerializer: "+recipe.type().displayId()+"\nMachine: "+value.machine()+(value.additionalOutputs()>0?"\nRepresentative output; additional outputs: "+value.additionalOutputs():"")));
       }
     });return column;

@@ -108,6 +108,7 @@ public final class ResourceBrowserView extends BorderPane {
     private Button tile(final RegistryEntry entry,final long request) {
         final var image=new ResourcePreview(entry,result,textures,48,()->active&&generation==request,preview->{});
         final var name=line(model.displayName(entry,language.getValue()));
+        image.localize(name,language.getValue(),"");
         final var content=new VBox(5,image,name);content.setAlignment(Pos.CENTER);
         final var button=new ResourceCardView(ResourceIdentity.of(entry),selectedId);button.setGraphic(content);
         final boolean compact=layout.getValue()==Layout.COMPACT_GRID;final int width=compact?96:148,height=compact?90:130;

@@ -5,7 +5,10 @@ import java.util.*;
 /** LRU bounded by both count and encoded bytes; cache identity includes every rendering input. */
 public final class ItemPreviewCache {
     public record Key(String resourceId,ResourceKind kind,String variant,String nbtDigest,String minecraftVersion,String resourcePackContext,int size,String rendererVersion){}
-    public record Image(byte[] png,String source,String diagnostic){public Image{png=png.clone();Objects.requireNonNull(source);Objects.requireNonNull(diagnostic);}@Override public byte[] png(){return png.clone();}}
+    public record Image(byte[] png,String source,String diagnostic,dev.recipeeditor.companionprotocol.ItemPreviewResponse.LocalizedName localizedName){
+        public Image(final byte[] png,final String source,final String diagnostic){this(png,source,diagnostic,null);}
+        public Image{png=png.clone();Objects.requireNonNull(source);Objects.requireNonNull(diagnostic);}@Override public byte[] png(){return png.clone();}
+    }
     private final int capacity,maxBytes;
     private int bytes;
     private final LinkedHashMap<Key,Image> entries=new LinkedHashMap<>(32,0.75f,true);

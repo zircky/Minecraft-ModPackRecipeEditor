@@ -52,7 +52,9 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
             for(int index=number*30;index<Math.min(entries.size(),number*30+30);index++) {
                 final var entry=entries.get(index);final var button=new Button();button.setPrefSize(150,115);
                 final var name=new Label(resourceNames.displayName(entry,language));name.setMaxWidth(125);name.setTextOverrun(OverrunStyle.ELLIPSIS);
-                button.setGraphic(new VBox(5,new ResourcePreview(entry,result,textures,40,()->button.getScene()!=null,preview->{}),name,new Label(entry.confidence()==DiscoveryConfidence.CONFIRMED_BY_RUNTIME?"Runtime confirmed":"Static candidate")));
+                final var image=new ResourcePreview(entry,result,textures,40,()->button.getScene()!=null,preview->{});
+                image.localize(name,language,"");
+                button.setGraphic(new VBox(5,image,name,new Label(entry.confidence()==DiscoveryConfidence.CONFIRMED_BY_RUNTIME?"Runtime confirmed":"Static candidate")));
                 button.setTooltip(new Tooltip(resourceNames.tooltip(entry,language)));button.setOnAction(event->{id.setText(entry.id().toString());mode.setValue("Exact Item");});grid.getChildren().add(button);
             }
             final var scroll=new ScrollPane(grid);scroll.setFitToWidth(true);return scroll;
