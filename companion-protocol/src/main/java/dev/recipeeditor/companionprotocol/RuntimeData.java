@@ -6,6 +6,7 @@ import java.util.*;
 /** Wire-only records. Never contain game objects or authentication credentials. */
 public final class RuntimeData {
     public static final String PREVIEW_SCOPE = "Preview cache snapshot: ";
+    public static final String GTCEU_ONLY = "Scope: GTCEu recipes and registries only";
     private RuntimeData() {}
     public enum Kind { ITEM, BLOCK, FLUID, RECIPE_TYPE, RECIPE_SERIALIZER, GTCEU_MACHINE }
     public enum Support { SUPPORTED, PARTIALLY_SUPPORTED, UNSUPPORTED }
@@ -65,6 +66,7 @@ public final class RuntimeData {
             }
             return snapshotId;
         }
+        public boolean gregTechOnly() { return diagnostics.contains(GTCEU_ONLY); }
     }
     public static void location(final String value) { if(value==null||value.length()>1024||!value.matches("[a-z0-9_.-]+:[a-z0-9/._-]+"))throw new IllegalArgumentException("Invalid resource location"); }
     private static void text(final String value) {if(value==null||value.isBlank()||value.length()>8192)throw new IllegalArgumentException("Missing/oversized text field");}

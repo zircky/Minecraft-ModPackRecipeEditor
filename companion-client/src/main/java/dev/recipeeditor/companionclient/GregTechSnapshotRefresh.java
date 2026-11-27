@@ -6,6 +6,13 @@ import java.util.*;
 import java.util.function.Predicate;
 
 final class GregTechSnapshotRefresh {
+    Snapshot standalone(final String id, final Environment environment, final List<GregTechRow> rows,
+            final List<String> diagnostics, final List<Mod> mods) {
+        if(mods.stream().noneMatch(mod->mod.id().equals("gtceu")))
+            throw new IllegalArgumentException("Missing running GTCEu mod metadata");
+        final var base=new Snapshot(2,id,true,environment,List.of(),List.of(),List.of(),mods,List.of(RuntimeData.GTCEU_ONLY));
+        return merge(base,id,environment,rows,diagnostics);
+    }
     Snapshot merge(final Snapshot base, final String snapshotId, final Environment environment,
             final List<GregTechRow> rows, final List<String> diagnostics) {
         final var previous = base.environment();
@@ -54,7 +61,7 @@ final class GregTechSnapshotRefresh {
             notes.add("GTCEu registry differences · added: "+added+" · removed: "+removed
                     +" · changed limits: "+limits+" · changed schemas: "+schemas);
         }
-        notes.add("GTCEu registries and recipes refreshed. Other records retained from " + previous.collectedAt());
+        if(!base.gregTechOnly())notes.add("GTCEu registries and recipes refreshed. Other records retained from " + previous.collectedAt());
         return new Snapshot(base.schemaVersion(),snapshotId,true,environment,registries,base.tags(),recipes,
                 base.mods(),List.copyOf(notes),base.materials());
     }

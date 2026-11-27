@@ -27,6 +27,14 @@ final class GregTechRegistryRefreshTest {
         final var added=type("addon:empty");
         final var machine=new Registry(Kind.GTCEU_MACHINE,"addon:machine","Machine","fixture.Machine",Map.of(),
                 Map.of("gt.recipeTypes",List.of(added.id())));
+        final var payload=com.google.gson.JsonParser.parseString("""
+                {"visualPayload":{"inputs":{"gtceu:item":[{"content":{"item":"fixture:chip"},"chance":0}]},
+                "outputs":{"gtceu:fluid":[{"content":{"amount":144,"value":{"fluid":"fixture:product"}}}]},
+                "tickInputs":{"gtceu:eu":[{"content":{"voltage":32,"amperage":2}}]},"duration":80,
+                "recipeConditions":[{"type":"fixture:research"}]},"gtExtraction":{"status":"PARTIAL"}}
+                """).getAsJsonObject();
+        final var captured=new Recipe("addon:captured",added.id(),"gtceu:machine","fixture.Recipe","gtceu-runtime-codec",
+                Support.PARTIALLY_SUPPORTED,payload,"fixture",List.of());
         final var provider=new SnapshotProvider() {
             @Override public long generation(){return 2;}
             @Override public boolean ready(){return true;}
@@ -37,17 +45,22 @@ final class GregTechRegistryRefreshTest {
                     final Consumer<String> progress){
                 final var environment=new RuntimeFixtures().snapshot(root,session,2).environment();
                 return CompletableFuture.completedFuture(new Snapshot(2,"new",true,environment,List.of(added,machine),
-                        List.of(),List.of(),vanilla.mods(),List.of()));
+                        List.of(),List.of(captured),List.of(new Mod("gtceu","8.0.0","GTCEu")),List.of()));
             }
         };
         final Snapshot refreshed;
+        final Snapshot standalone;
         try(final var server=new ReadOnlyCompanionServer(provider);final var client=new CompanionConnectionService()) {
             server.start();
             client.connect(server.credentials()).get(5,TimeUnit.SECONDS);
             refreshed=client.refreshGregTech(base,ignored->{}).get(5,TimeUnit.SECONDS);
+            standalone=client.refreshGregTech(null,ignored->{}).get(5,TimeUnit.SECONDS);
         }
         assertEquals(Set.of(added,machine,vanilla.registries().getFirst()),Set.copyOf(refreshed.registries()));
-        assertEquals(vanilla.recipes(),refreshed.recipes());
+        assertEquals(List.of(captured,vanilla.recipes().getFirst()),refreshed.recipes());
+        assertTrue(standalone.gregTechOnly());
+        assertEquals(List.of(captured),standalone.recipes());
+        assertEquals("8.0.0",standalone.mods().getFirst().version());
         assertEquals(vanilla.tags(),refreshed.tags());
         assertEquals(base.previewScopeId(),refreshed.previewScopeId());
         final var key=new ModpackFingerprint("1".repeat(64));

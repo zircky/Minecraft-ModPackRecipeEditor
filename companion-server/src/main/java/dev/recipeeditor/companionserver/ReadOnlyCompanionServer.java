@@ -89,6 +89,7 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
                         if(data==null)throw new IOException("Request registries first");
                         if(!provider.ready()||provider.generation()!=data.environment().generation())throw new IOException("Snapshot is stale after reload/world change; synchronize again");
                         final var meta=new JsonObject();meta.add("environment",ProtocolCodec.GSON.toJsonTree(data.environment()));meta.add("diagnostics",ProtocolCodec.GSON.toJsonTree(data.diagnostics()));
+                        if(scoped)meta.add("mods",ProtocolCodec.GSON.toJsonTree(data.mods()));
                         final Iterable<?> rows;final MessageType response;
                         switch(request.messageType()) {
                             case GET_REGISTRIES -> {rows=includeMachines ? data.registries() : data.registries().stream()

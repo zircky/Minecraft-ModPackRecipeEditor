@@ -50,8 +50,10 @@ public final class ForgeSnapshotProvider implements SnapshotProvider {
         private final long generation;private final String session;private final BooleanSupplier cancelled;private final Consumer<String> progress;private final CompletableFuture<RuntimeData.Snapshot> future;
         private final List<RuntimeData.Registry> registries=new ArrayList<>();private final List<RuntimeData.Tag> tags=new ArrayList<>();private final List<RuntimeData.Recipe> recipes=new ArrayList<>();private final List<RuntimeData.Mod> mods;private final List<String> diagnostics=new ArrayList<>();private final Iterator<Runnable> jobs;private final int total;private int completed;
         private final List<RuntimeData.Material> materials=new ArrayList<>();
+        private final boolean gregTechOnly;
         private CollectionJob(final MinecraftServer server,final long generation,final String session,final BooleanSupplier cancelled,final Consumer<String> progress,final CompletableFuture<RuntimeData.Snapshot> future,final Map<String,Map<String,String>> presentation,final boolean gregTechOnly) {
             this.generation=generation;this.session=session;this.cancelled=cancelled;this.progress=progress;this.future=future;
+            this.gregTechOnly=gregTechOnly;
             mods=ModList.get().getMods().stream().map(m->new RuntimeData.Mod(m.getModId(),m.getVersion().toString(),m.getDisplayName())).toList();
             final var tasks=new ArrayList<Runnable>();
             if(gregTechOnly) {
@@ -70,6 +72,24 @@ public final class ForgeSnapshotProvider implements SnapshotProvider {
             if(tasks.size()>500000)throw new IllegalStateException("Runtime collection record limit");
             total=tasks.size();jobs=tasks.iterator();
         }
-        private RuntimeData.Snapshot snapshot() {return new RuntimeData.Snapshot(2,UUID.randomUUID().toString(),true,new RuntimeData.Environment(session,FMLPaths.GAMEDIR.get().toAbsolutePath().normalize().toString(),"1.20.1","FORGE",FMLLoader.versionInfo().forgeVersion(),dev.recipeeditor.companionprotocol.CompanionIdentity.version(),generation,java.time.Instant.now().toString()),registries,tags,recipes,mods,diagnostics,materials);}
+        private RuntimeData.Snapshot snapshot() {
+            if(gregTechOnly&&recipes.stream().noneMatch(recipe->{
+                final var state=recipe.properties();
+                return hasContents(state)||state.has("codecPayload")&&hasContents(state.getAsJsonObject("codecPayload"))
+                        ||state.has("visualPayload")&&hasContents(state.getAsJsonObject("visualPayload"));
+            }))throw new IllegalStateException("GTCEu extraction returned no recipe content; previous snapshot was retained");
+            return new RuntimeData.Snapshot(2,UUID.randomUUID().toString(),true,new RuntimeData.Environment(session,FMLPaths.GAMEDIR.get().toAbsolutePath().normalize().toString(),"1.20.1","FORGE",FMLLoader.versionInfo().forgeVersion(),dev.recipeeditor.companionprotocol.CompanionIdentity.version(),generation,java.time.Instant.now().toString()),registries,tags,recipes,mods,diagnostics,materials);
+        }
+        private boolean hasContents(final com.google.gson.JsonObject payload) {
+            for(final String role:List.of("inputs","outputs","tickInputs","tickOutputs")) {
+                if(!payload.has(role)||!payload.get(role).isJsonObject())continue;
+                for(final var capability:payload.getAsJsonObject(role).entrySet()) {
+                    if(!capability.getValue().isJsonArray())continue;
+                    for(final var slot:capability.getValue().getAsJsonArray())
+                        if(slot.isJsonObject()&&slot.getAsJsonObject().has("content"))return true;
+                }
+            }
+            return false;
+        }
     }
 }

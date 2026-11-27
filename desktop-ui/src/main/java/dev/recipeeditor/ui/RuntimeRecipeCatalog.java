@@ -30,7 +30,13 @@ final class RuntimeRecipeCatalog {
         final var incompatible = new HashSet<>(merge.changedOrMissing());
         final var instance = Path.of(snapshot.environment().sourceInstance());
         for (final var entry : merge.entries()) {
-            if (entry.runtime() == null) continue;
+            if (entry.runtime() == null) {
+                if(snapshot.gregTechOnly()) {
+                    visible.addAll(entry.staticDefinitions());
+                    bases.addAll(entry.staticDefinitions());
+                }
+                continue;
+            }
             evidence.put(entry.id(), entry);
             final var observed = entry.runtime();
             final var projected = verified(entry.id(), observed, instance, validator, integration);

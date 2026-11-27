@@ -221,15 +221,14 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         final var selected=pack;
         final var previous=snapshot;
         final var path=snapshotFile;
-        if(selected==null||previous==null||path==null||!connection.gregTechRefreshAvailable())return;
+        if(selected==null||!connection.gregTechRefreshAvailable())return;
         busy(true);
         progress.setProgress(-1);
         ++inspectionRevision;
         CompletableFuture.supplyAsync(()->{
             final var key=fingerprint(selected);
-            if(!store.database(key).equals(path))throw new CompletionException(new IOException("Open the cached snapshot for the current modpack before refreshing GTCEu"));
             return key;
-        },storage).thenCompose(key->connection.refreshGregTech(previous,stage->Platform.runLater(()->status.setText(stage)))
+        },storage).thenCompose(key->connection.refreshGregTech(store.database(key).equals(path)?previous:null,stage->Platform.runLater(()->status.setText(stage)))
                 .thenApplyAsync(data->saveCollected(selected,key,data),storage))
                 .whenComplete((result,failure)->Platform.runLater(()->{
                     if(closed)return;
@@ -314,8 +313,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         if(!openRecipes.getAsBoolean())addDiagnostic("Open the matching project and wait for its snapshot to finish merging to browse recipes.");
     }
     private void busy(final boolean value){busy=value;buttons();}
-    private void buttons(){refreshGregTech.setDisable(busy||collecting||pack==null||snapshotFile==null
-            ||!snapshotFile.getFileName().toString().equals("snapshot.db")||!connection.gregTechRefreshAvailable());
+    private void buttons(){refreshGregTech.setDisable(busy||collecting||pack==null||!connection.gregTechRefreshAvailable());
         collectors.forEach(button->button.setDisable(collecting||busy||
             !(button.getText().equals("Validate Preview Cache")?previews.canValidate():previews.canCollect())));previewAvailability.setText("Item preview: "+connection.previewUnavailableReason());view.setDisable(busy||snapshot==null);final var s=connection.status();connect.setDisable(busy||s==CompanionConnectionStatus.CONNECTING||s==CompanionConnectionStatus.SYNCHRONIZING);disconnect.setDisable(s==CompanionConnectionStatus.DISCONNECTED);sync.setDisable(busy||collecting||s!=CompanionConnectionStatus.CONNECTED);cancel.setDisable(s!=CompanionConnectionStatus.SYNCHRONIZING);load.setDisable(busy);offline.setDisable(busy||pack==null);session.setDisable(busy);}
     private void error(final Throwable failure){Throwable cause=failure;while(cause.getCause()!=null)cause=cause.getCause();diagnostics.appendText("\n"+cause.getClass().getSimpleName()+": "+cause.getMessage());status.setText(connection.status()+" — synchronization failed/cancelled; previous complete snapshot retained");}

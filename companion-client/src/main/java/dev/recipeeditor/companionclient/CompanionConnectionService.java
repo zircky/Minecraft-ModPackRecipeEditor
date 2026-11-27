@@ -153,7 +153,15 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
                     throw new ProtocolException("Runtime reloaded during GTCEu refresh");
                 final var diagnostics=new ArrayList<String>();
                 meta.getAsJsonArray("diagnostics").forEach(message->diagnostics.add(message.getAsString()));
-                final var merged=new GregTechSnapshotRefresh().merge(base,ProtocolCodec.required(meta,"snapshotId"),environment,data.records(),diagnostics);
+                final String id=ProtocolCodec.required(meta,"snapshotId");
+                final var refresh=new GregTechSnapshotRefresh();
+                final Snapshot merged;
+                if(base==null) {
+                    if(!meta.has("mods"))throw new ProtocolException("Updated Companion required to refresh GTCEu without a compatible base snapshot");
+                    final var mods=new ArrayList<Mod>();
+                    meta.getAsJsonArray("mods").forEach(row->mods.add(ProtocolCodec.GSON.fromJson(row,Mod.class)));
+                    merged=refresh.standalone(id,environment,data.records(),diagnostics,mods);
+                } else merged=refresh.merge(base,id,environment,data.records(),diagnostics);
                 connected();
                 return merged;
             } catch(Exception failure) { fail(failure);throw new AssertionError("unreachable"); }

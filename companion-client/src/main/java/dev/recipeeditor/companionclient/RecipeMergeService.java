@@ -14,7 +14,7 @@ public final class RecipeMergeService {
         final var ids=new TreeSet<ResourceLocation>(runtime.keySet());originals.recipes().forEach(recipe->ids.add(recipe.id()));final var entries=new ArrayList<Entry>();final var changed=new HashSet<ResourceLocation>();final var messages=new ArrayList<String>();
         for(final var id:ids) {
             final var staticDefinitions=originals.findById(id);final var actual=runtime.get(id);final var diagnostics=new ArrayList<String>();
-            if(actual==null&&!staticDefinitions.isEmpty()){if(staticDefinitions.stream().allMatch(r->r.status()==RecipeParseStatus.PARSED))changed.add(id);diagnostics.add("Static definition absent from this complete runtime collection (unknown adapter coverage may still limit dynamic discovery)");}
+            if(actual==null&&!staticDefinitions.isEmpty()&&!snapshot.gregTechOnly()){if(staticDefinitions.stream().allMatch(r->r.status()==RecipeParseStatus.PARSED))changed.add(id);diagnostics.add("Static definition absent from this complete runtime collection (unknown adapter coverage may still limit dynamic discovery)");}
             if(actual!=null&&!staticDefinitions.isEmpty()) {
                 if(staticDefinitions.stream().noneMatch(base->matchesKnownFields(base,actual))){changed.add(id);diagnostics.add("Static/runtime known recipe properties differ");}
                 else diagnostics.add("Matching ID/available properties; original JSON equivalence is not proven");
