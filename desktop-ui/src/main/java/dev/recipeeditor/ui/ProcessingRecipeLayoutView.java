@@ -32,8 +32,9 @@ final class ProcessingRecipeLayoutView extends VBox {
         final var slots=new FlowPane(6,6);slots.setAlignment(Pos.CENTER);slots.setPrefWrapLength((size+6)*4);slots.setMaxWidth((size+6)*4);
         for(final var value:group.slots()) {
             RecipeSlotContent content=RecipeSlotContent.parse(value.rawJson());
-            if(value.kind()==SlotKind.BLOCK&&content.kind()==RecipeSlotContent.Kind.TAG)content=new RecipeSlotContent(RecipeSlotContent.Kind.UNKNOWN,null,1,java.util.List.of(),RecipeSlotState.UNKNOWN);
-            final var slot=new RecipeSlotView(content,discovery,textures,size,language);slot.setOnAction(event->slot.setSelected(false));
+            final var kind=value.kind()==SlotKind.FLUID?ResourceKind.FLUID:value.kind()==SlotKind.BLOCK?ResourceKind.BLOCK:ResourceKind.ITEM;
+            if(value.kind()==SlotKind.CHEMICAL&&content.kind()==RecipeSlotContent.Kind.TAG)content=new RecipeSlotContent(RecipeSlotContent.Kind.CHEMICAL,content.id(),content.amount(),java.util.List.of(),RecipeSlotState.UNKNOWN);
+            final var slot=new RecipeSlotView(content,discovery,textures,size,language,kind);slot.setOnAction(event->slot.setSelected(false));
             slot.getStyleClass().add(group.direction()==Direction.OUTPUT?"recipe-output-slot":"recipe-input-slot");
             slot.setAccessibleText(value.role()+" · "+value.kind());
             if(value.kind()==SlotKind.BLOCK)slot.setTooltip(new Tooltip("Block-state catalyst\n"+value.rawJson()+"\n"+slot.getTooltip().getText()));

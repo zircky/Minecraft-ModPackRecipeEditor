@@ -517,6 +517,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   }
 
   private boolean readOnlyModRecipe(final RecipeDefinition recipe) {
+    if(recipe.status()==RecipeParseStatus.UNSUPPORTED)return true;
     if(recipe.type().displayId().startsWith("gtceu:") &&
         !new dev.recipeeditor.integrations.gregtech.GregTechIntegration().capabilities(integration).enabled("Visual Editing"))return true;
     return recipe.type().location().flatMap(moddedAdapters::find).map(adapter->!adapter.capabilities(recipe).supports(dev.recipeeditor.integrations.api.RecipeTypeCapabilities.Feature.CAN_EDIT)).orElse(false);
@@ -754,7 +755,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     presentation.previewOutput().ifPresent(output->editorDiscovery.registry().find(output.id()).stream()
         .filter(entry->entry.kind()==output.kind()).findFirst().ifPresent(entry->viewer.getChildren().addFirst(
             new ResourcePreview(entry,editorDiscovery,textures,48,()->table.getSelectionModel().getSelectedItem()==recipe,preview->{},output.nbt()))));
-    if (recipe.status() == RecipeParseStatus.UNSUPPORTED || recipe.status() == RecipeParseStatus.INVALID)
+    if (recipe.status() == RecipeParseStatus.INVALID)
       viewer.getChildren().add(label("Semantic view unavailable. See Raw JSON and Diagnostics."));
     else {
       final var layout=new RecipeLayoutResolver().resolve(recipe);

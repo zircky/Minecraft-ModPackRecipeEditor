@@ -29,10 +29,16 @@ public final class RecipeDisplayNameResolver {
                 .map(entry->resources.displayName(entry,language)).orElse(value.id().toString()))
                 .orElseGet(()->fallback(recipe,language));
         final String type=recipe.type().displayId();
-        return new Display(name,types.name(type,language),machines.getOrDefault(type,types.machine(type,language)),output,Math.max(0,recipe.outputs().size()-1));
+        final String machine=machines.getOrDefault(type,types.machine(type,language,registry));
+        final String category=types.name(type,language);
+        return new Display(name.equals(type)?machine:name,category.equals(type)?machine:category,machine,output,Math.max(0,recipe.outputs().size()-1));
     }
     private String fallback(final RecipeDefinition recipe,final String language) {
-        if(recipe.source().type()==SourceType.RUNTIME||recipe.type().displayId().equals("bloodmagic:array"))return types.name(recipe.type().displayId(),language);
+        final String type=recipe.type().displayId();
+        if(type.startsWith("minecraft:crafting_special_")||type.equals("minecraft:crafting_decorated_pot"))
+            return language.equals("ru_ru")?"Особый крафт":"Special Crafting";
+        if(recipe.source().type()==SourceType.RUNTIME||recipe.type().displayId().equals("bloodmagic:array")
+                ||recipe.layout().machine().isPresent())return types.name(recipe.type().displayId(),language);
         final boolean ru=language.equals("ru_ru");
         return recipe.outputs().stream().anyMatch(RecipeOutput.Dynamic.class::isInstance)
                 ? ru?"Динамический результат":"Dynamic result" : ru?"Неизвестный результат":"Unknown result";
@@ -42,6 +48,10 @@ public final class RecipeDisplayNameResolver {
                 fixed.rawDetails().contains("\"nbt")?RecipeSlotContent.parse(fixed.rawDetails()).nbt():""));
         if(value instanceof RecipeOutput.Capability capability) {
             final var kind=capability.capability().equals("item")?ResourceKind.ITEM:capability.capability().equals("fluid")?ResourceKind.FLUID:null;
+            if(kind==null && capability.capability().equals("block")){
+                final var slot=RecipeSlotContent.parse(capability.rawDetails());
+                return slot.kind()==RecipeSlotContent.Kind.BLOCK?Optional.of(new Output(ResourceKind.BLOCK,slot.id(),slot.amount())):Optional.empty();
+            }
             if(kind==null)return Optional.empty();
             var ingredient=capability.ingredient();long amount=1;
             if(ingredient instanceof IngredientDefinition.Sized sized){ingredient=sized.ingredient();amount=sized.amount();}

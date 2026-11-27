@@ -16,6 +16,8 @@ import java.util.*;
 
 /** Builds immutable display and authoring projections on the editor worker. */
 final class RuntimeRecipeCatalog {
+    private final dev.recipeeditor.integrations.MachineRecipeAdapter machineSchemas=new dev.recipeeditor.integrations.MachineRecipeAdapter();
+    private final dev.recipeeditor.integrations.api.ModdedRecipeAdapterRegistry modded=new dev.recipeeditor.integrations.ProjectRecipeAdapters().registry();
     record Catalog(RecipeIndex visible, RecipeIndex authorable, Map<ResourceLocation, RecipeMergeService.Entry> evidence,
                    Set<ResourceLocation> incompatible, String minecraftVersion) {}
 
@@ -73,10 +75,26 @@ final class RuntimeRecipeCatalog {
         final var observed = entry.runtime();
         final var state = observed.properties();
         final var source = entry.provenance().activeDefinition().orElseThrow();
+        if (!observed.serializer().startsWith("gtceu:") && state.has("datapackLayoutCandidate")) {
+            final var serializer=new RecipeTypeDefinition(observed.serializer());
+            final var context=new RecipeParseContext(entry.id(),serializer,source,state.get("datapackLayoutCandidate").toString());
+            if(serializer.location().filter(modded::supports).isPresent()){
+                try {
+                    return modded.parse(context).recipe();
+                }catch(RuntimeException invalid){ /* Retain original observation and diagnostics. */ }
+            }
+            final var explicit=machineSchemas.explicitLayout(context);
+            if(explicit.isPresent())return explicit.get();
+        }
         final var inputs = new ArrayList<IngredientDefinition>();
         final var outputs = new ArrayList<RecipeOutput>();
         final var properties = new ArrayList<RecipeProperty>();
-        final String type = observed.adapter().equals("vanilla-1.20.1") ? observed.serializer() : observed.type();
+        final boolean special=observed.serializer().startsWith("minecraft:crafting_special_")||observed.serializer().equals("minecraft:crafting_decorated_pot");
+        final String type = observed.adapter().equals("vanilla-1.20.1")||special ? observed.serializer() : observed.type();
+        if(special){
+            outputs.add(new RecipeOutput.Dynamic("Result is generated from the selected ingredients in Minecraft"));
+            properties.add(new RecipeProperty("Recipe behavior","Special crafting; ingredients and result depend on the crafting context"));
+        }
         try {
             if (state.has("ingredients") && state.get("ingredients").isJsonArray())
                 state.getAsJsonArray("ingredients").forEach(value->{ if (!value.isJsonArray() || !value.getAsJsonArray().isEmpty()) inputs.add(ingredient(value)); });

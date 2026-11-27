@@ -25,6 +25,17 @@ public final class RecipeTypeDisplayNameResolver {
     }
     public String name(final String type,final String language){final var value=registered.get(type);return value==null?type:localized(value.type(),language,type);}
     public String machine(final String type,final String language){final var value=registered.get(type);return value==null?type:localized(value.machine(),language,type);}
+    String machine(final String type,final String language,final dev.recipeeditor.registry.RegistryIndex registry){
+        final String declared=machine(type,language);
+        if(!declared.equals(type))return declared;
+        try{
+            final var id=ResourceLocation.parse(type);
+            if(!Set.of("nuclearcraft","ad_astra","bloodmagic").contains(id.namespace()))return declared;
+            return registry.find(id).stream().filter(entry->entry.kind()==dev.recipeeditor.registry.ResourceKind.BLOCK)
+                    .map(entry->entry.localizedNames().getOrDefault(language,entry.localizedNames().getOrDefault("en_us",type)))
+                    .filter(name->!name.equals(type)).findFirst().orElse(declared);
+        }catch(IllegalArgumentException invalid){return declared;}
+    }
     private String localized(final Map<String,String> names,final String language,final String fallback){return names.getOrDefault(language,names.getOrDefault("en_us",fallback));}
     private void vanilla(final String path,final String en,final String ru,final String enMachine,final String ruMachine){register("minecraft:"+path,Map.of("en_us",en,"ru_ru",ru),Map.of("en_us",enMachine,"ru_ru",ruMachine));}
 }

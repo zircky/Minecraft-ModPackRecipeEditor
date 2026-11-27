@@ -16,6 +16,10 @@ public final class RecipeSlotView extends ToggleButton {
         this(content,discovery,textures,size,Locale.getDefault().getLanguage().equals("ru")?"ru_ru":"en_us");
     }
     public RecipeSlotView(final RecipeSlotContent content,final DiscoveryResult discovery,final TextureResourceService textures,final double size,final String language) {
+        this(content,discovery,textures,size,language,ResourceKind.ITEM);
+    }
+    RecipeSlotView(final RecipeSlotContent content,final DiscoveryResult discovery,final TextureResourceService textures,final double size,
+            final String language,final ResourceKind tagKind) {
         setUserData(content);
         if(size<24||size>144)throw new IllegalArgumentException("Slot size must be 24..144");
         getStyleClass().add("minecraft-recipe-slot");setMinSize(size,size);setPrefSize(size,size);setMaxSize(size,size);setMnemonicParsing(false);
@@ -26,14 +30,14 @@ public final class RecipeSlotView extends ToggleButton {
         final var entries=sample.id()==null||sample.kind()==RecipeSlotContent.Kind.CHEMICAL?List.<RegistryEntry>of():discovery.registry().find(sample.id()).stream().filter(entry->entry.kind()==kind).toList();
         final Optional<RegistryEntry> entry;
         if(sample.kind()==RecipeSlotContent.Kind.TAG) {
-            final var members=discovery.recipes().tagIndex().members(ResourceKind.ITEM,sample.id());
+            final var members=discovery.recipes().tagIndex().members(tagKind,sample.id());
             final var tagId=sample.id();
             entry=members.stream().sorted(Comparator.comparingInt((dev.recipeeditor.core.ResourceLocation id)->{
                         if(id.equals(tagId))return 0;
                         if(id.namespace().equals("minecraft"))return id.path().equals(tagId.path())?1:2;
                         return 3;
                     }).thenComparing(id->id))
-                    .flatMap(id->discovery.registry().find(id).stream()).filter(value->value.kind()==ResourceKind.ITEM).findFirst();
+                    .flatMap(id->discovery.registry().find(id).stream()).filter(value->value.kind()==tagKind).findFirst();
         } else entry=entries.stream().findFirst();
         baseState=content.state()==RecipeSlotState.FILLED&&entry.isEmpty()&&content.kind()!=RecipeSlotContent.Kind.TAG&&content.kind()!=RecipeSlotContent.Kind.ALTERNATIVES?RecipeSlotState.UNKNOWN:content.state();
         String name=content.kind().name();
@@ -49,15 +53,15 @@ public final class RecipeSlotView extends ToggleButton {
         entry.ifPresent(value->tooltip.append("\n").append(new ResourceBrowserViewModel(discovery.registry()).source(value)).append("\n").append(value.confidence()).append("\n").append(value.visual().status()));
         if(content.kind()==RecipeSlotContent.Kind.TAG) {
             entry.ifPresent(value->tooltip.append("\nPreview variant (indexed member): ").append(value.id()));
-            final var members=discovery.recipes().tagIndex().members(ResourceKind.ITEM,content.id());
-            final long available=members.stream().filter(id->discovery.registry().find(id).stream().anyMatch(value->value.kind()==ResourceKind.ITEM)).count();
+            final var members=discovery.recipes().tagIndex().members(tagKind,content.id());
+            final long available=members.stream().filter(id->discovery.registry().find(id).stream().anyMatch(value->value.kind()==tagKind)).count();
             tooltip.append("\nIndexed variants: ").append(available).append(available==0?"; unresolved tag":"; registration confidence depends on index");
         }
         if(content.kind()==RecipeSlotContent.Kind.ALTERNATIVES)tooltip.append("\nAlternatives: ").append(content.alternatives());
         setTooltip(new Tooltip(tooltip.toString()));selectedProperty().addListener((o,a,b)->refreshState());disabledProperty().addListener((o,a,b)->refreshState());refreshState();
         if(content.kind()==RecipeSlotContent.Kind.TAG&&entry.isPresent()){
-            final var variants=discovery.recipes().tagIndex().members(ResourceKind.ITEM,content.id()).stream().sorted()
-                    .flatMap(id->discovery.registry().find(id).stream()).filter(value->value.kind()==ResourceKind.ITEM).toList();
+            final var variants=discovery.recipes().tagIndex().members(tagKind,content.id()).stream().sorted()
+                    .flatMap(id->discovery.registry().find(id).stream()).filter(value->value.kind()==tagKind).toList();
             if(variants.size()>1){
                 final var next=new MenuItem("Next tag preview");
                 final int[] selected={variants.indexOf(entry.get())};

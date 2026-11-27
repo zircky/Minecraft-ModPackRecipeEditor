@@ -12,17 +12,31 @@ public final class RecipeLayoutResolver {
     private final RecipeLayoutProvider vanilla=new RecipeLayoutProvider();
     private final CookingRecipeLayoutProvider cooking=new CookingRecipeLayoutProvider();
     private final RecipeFormService forms=new RecipeFormService();
+    private final dev.recipeeditor.integrations.MachineRecipeAdapter machineSchemas=new dev.recipeeditor.integrations.MachineRecipeAdapter();
     private final Map<String,Function<RecipeDefinition,RecipeLayoutModel>> integrations=new HashMap<>();
     public void register(final String type,final Function<RecipeDefinition,RecipeLayoutModel> adapter){ResourceLocation.parse(type);if(modded.supports(ResourceLocation.parse(type))||vanilla.find(type).isPresent()||integrations.putIfAbsent(type,Objects.requireNonNull(adapter))!=null)throw new IllegalArgumentException("Layout already registered: "+type);}
     public Optional<RecipeLayoutModel> resolve(final RecipeDefinition recipe) {
         final String type=recipe.type().displayId();
+        if(type.startsWith("minecraft:crafting_special_")||type.equals("minecraft:crafting_decorated_pot"))
+            return Optional.of(new RecipeLayoutModel(type,RecipeLayoutProvider.Kind.PROCESSING,List.of(),RecipeSlotContent.parse(""),true,
+                    Map.of("Result","Determined by the crafting context"),Optional.of(new RecipeMachineLayout(
+                            RecipeMachineLayout.Style.LINEAR,List.of(),Map.of("Result","Determined by the crafting context"),Optional.empty()))));
         if(integrations.containsKey(type)){final var value=integrations.get(type).apply(recipe);if(!value.recipeType().equals(type))throw new IllegalArgumentException("Layout type mismatch");return Optional.of(value);}
         final var adapter=recipe.type().location().flatMap(modded::find);
         if(adapter.isPresent()) {
             if(!adapter.get().capabilities(recipe).supports(dev.recipeeditor.integrations.api.RecipeTypeCapabilities.Feature.CAN_VIEW))return Optional.empty();
             return Optional.of(new RecipeLayoutModel(type,RecipeLayoutProvider.Kind.PROCESSING,List.of(),RecipeSlotContent.parse(""),false,Map.of(),Optional.of(adapter.get().layout(recipe))));
         }
-        final var layout=vanilla.find(type);if(layout.isEmpty())return new SemanticRecipeLayout().resolve(recipe);
+        if(recipe.layout().machine().isPresent())return Optional.of(new RecipeLayoutModel(type,RecipeLayoutProvider.Kind.PROCESSING,
+                List.of(),RecipeSlotContent.parse(""),false,Map.of(),recipe.layout().machine()));
+        final var layout=vanilla.find(type);
+        if(layout.isEmpty()){
+            final var semantic=new SemanticRecipeLayout().resolve(recipe);
+            if(semantic.isPresent()||type.startsWith("gtceu:"))return semantic;
+            return machineSchemas.generic(recipe.rawJson())
+                    .map(machine->new RecipeLayoutModel(type,RecipeLayoutProvider.Kind.PROCESSING,List.of(),
+                            RecipeSlotContent.parse(""),false,Map.of(),Optional.of(machine)));
+        }
         if(recipe.source().type()==dev.recipeeditor.registry.SourceType.RUNTIME &&
                 !new dev.recipeeditor.recipeengine.editor.RuntimeRecipeBase().matches(recipe.source()))
             return observedVanilla(recipe,layout.get().kind()).or(()->new SemanticRecipeLayout().resolve(recipe));
