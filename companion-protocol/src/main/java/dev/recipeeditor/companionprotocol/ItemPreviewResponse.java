@@ -3,7 +3,15 @@ package dev.recipeeditor.companionprotocol;
 import java.util.*;
 import java.nio.ByteBuffer;
 /** PNG is bounded before desktop decoding; successful capture carries its resource-pack context. */
-public record ItemPreviewResponse(ItemPreviewRequest request,String source,String status,String context,String pngBase64,String diagnostic) {
+public record ItemPreviewResponse(ItemPreviewRequest request,String source,String status,String context,String pngBase64,String diagnostic,LocalizedName localizedName) {
+    public record LocalizedName(String language,String translationKey,String displayName) {
+        public LocalizedName {
+            if(language==null||!language.matches("[a-z0-9_]{1,32}")||translationKey==null||translationKey.length()>256
+                    ||displayName==null||displayName.isBlank()||displayName.length()>512)throw new IllegalArgumentException("Invalid client item localization");
+        }
+    }
+    public ItemPreviewResponse(final ItemPreviewRequest request,final String source,final String status,final String context,
+            final String pngBase64,final String diagnostic){this(request,source,status,context,pngBase64,diagnostic,null);}
     public static final int MAX_PNG_BYTES=96*1024;
     public ItemPreviewResponse {
         Objects.requireNonNull(request);Objects.requireNonNull(source);Objects.requireNonNull(status);Objects.requireNonNull(context);Objects.requireNonNull(pngBase64);Objects.requireNonNull(diagnostic);

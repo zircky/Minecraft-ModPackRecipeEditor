@@ -7,6 +7,9 @@ import java.util.function.BooleanSupplier;
 /** Installed by client-only code. Dedicated servers never link Minecraft renderer classes. */
 public interface ItemPreviewProvider {
     boolean available();
+    default String rendererState(){return available()?"READY":"UNAVAILABLE";}
+    default boolean localizedNames(){return false;}
+    default String clientLanguage(){return "";}
     String context();
     CompletableFuture<List<ItemPreviewResponse>> capture(List<ItemPreviewRequest> requests,BooleanSupplier cancelled);
     static ItemPreviewProvider unavailable(){return new ItemPreviewProvider(){

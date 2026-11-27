@@ -13,6 +13,14 @@ import java.util.function.*;
 public final class ForgeSnapshotProvider implements SnapshotProvider {
     private volatile MinecraftServer server;
     private volatile long generation;
+    private volatile String build="UNKNOWN";
+    void build(final String value){build=value;}
+    @Override public Map<String,String> connectionMetadata(){
+        final boolean client=FMLEnvironment.dist.isClient();
+        return Map.of("physicalDistribution",client?"CLIENT":"DEDICATED_SERVER","sessionType",
+                server==null?(client?"CLIENT_WITHOUT_LOCAL_WORLD":"SERVER_STARTING"):(client?"INTEGRATED_SERVER":"DEDICATED_SERVER"),
+                "minecraftVersion","1.20.1","loaderVersion",FMLLoader.versionInfo().forgeVersion(),"companionBuild",build);
+    }
     private CollectionJob active;
     public void start(final MinecraftServer server){this.server=server;generation++;}
     public void invalidate(){generation++;if(active!=null){active.future.completeExceptionally(new IllegalStateException("Datapacks/world changed during collection"));active=null;}}

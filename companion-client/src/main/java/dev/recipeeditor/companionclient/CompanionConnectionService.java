@@ -31,6 +31,12 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
     private volatile boolean gregTechRefreshSupported;
     private volatile boolean previewsSupported;
     private volatile String previewContext="";
+    private volatile String rendererState="UNKNOWN", lastPreviewError="";
+    private volatile String clientLanguage="";
+    private volatile Set<String> capabilityIds=Set.of();
+    private volatile Map<String,String> connectionEnvironment=Map.of();
+    private volatile int connectionProtocol;
+    private volatile boolean snapshotReady;
     private final java.util.concurrent.atomic.AtomicLong previewRequested=new java.util.concurrent.atomic.AtomicLong(),previewSent=new java.util.concurrent.atomic.AtomicLong(),previewTransferred=new java.util.concurrent.atomic.AtomicLong(),previewFailed=new java.util.concurrent.atomic.AtomicLong();
     public String previewStatistics(){return "requested="+previewRequested.get()+", sent="+previewSent.get()+", PNG transferred="+previewTransferred.get()+", failed="+previewFailed.get();}
     private final Semaphore previewSlots=new Semaphore(8);
@@ -68,12 +74,54 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
         if(!session.sessionId().equals(ProtocolCodec.required(challenge,"sessionId"))||!session.matches(session.proof("server",nonce,server),ProtocolCodec.required(challenge,"proof")))throw new ProtocolException("Companion server authentication failed");
         final var auth=new JsonObject();auth.addProperty("proof",session.proof("client",nonce,server));final var response=request(MessageType.HANDSHAKE,auth,MessageType.HANDSHAKE_RESPONSE);
         if(!response.has("authenticated")||!response.get("authenticated").getAsBoolean())throw new ProtocolException("Authentication rejected");
-        previewsSupported=response.has("capabilities")&&response.getAsJsonArray("capabilities").contains(new com.google.gson.JsonPrimitive("item-previews-v1"));previewContext=response.has("previewContext")?response.get("previewContext").getAsString():"";
-        companionVersion=ProtocolCodec.required(response,"companionVersion");materialsSupported=response.has("capabilities")&&response.getAsJsonArray("capabilities").contains(new com.google.gson.JsonPrimitive("materials-v1"));
-        gregTechRefreshSupported=response.has("capabilities")&&response.getAsJsonArray("capabilities").contains(new com.google.gson.JsonPrimitive("gtceu-refresh-v1"));
+        capabilityIds=Set.of();connectionEnvironment=Map.of();connectionProtocol=session.protocolVersion();
+        rendererState="UNKNOWN";snapshotReady=false;lastPreviewError="";previewContext="";clientLanguage="";
+        companionVersion=ProtocolCodec.required(response,"companionVersion");
+        updateCapabilities(response);
         connected.setSoTimeout(15000);connected();
     }
     public boolean itemPreviewsAvailable(){return status==CompanionConnectionStatus.CONNECTED&&previewsSupported;}
+    private void updateCapabilities(final JsonObject payload){
+        final var previous=capabilityIds;
+        final String oldState=rendererState,oldContext=previewContext,oldLanguage=clientLanguage;
+        final boolean previousSnapshot=snapshotReady;
+        final var oldEnvironment=connectionEnvironment;
+        if(payload.has("capabilities")){
+            final var ids=new TreeSet<String>();payload.getAsJsonArray("capabilities").forEach(id->ids.add(id.getAsString()));
+            capabilityIds=Set.copyOf(ids);
+            previewsSupported=ids.contains("item-previews-v1");
+            materialsSupported=ids.contains("materials-v1");gregTechRefreshSupported=ids.contains("gtceu-refresh-v1");
+        }
+        if(payload.has("rendererState"))rendererState=payload.get("rendererState").getAsString();
+        if(payload.has("clientLanguage"))clientLanguage=payload.get("clientLanguage").getAsString();
+        if(payload.has("previewContext"))previewContext=payload.get("previewContext").getAsString();
+        if(payload.has("snapshotReady"))snapshotReady=payload.get("snapshotReady").getAsBoolean();
+        if(payload.has("protocolVersion"))connectionProtocol=payload.get("protocolVersion").getAsInt();
+        if(payload.has("environment")){
+            final var entries=new TreeMap<String,String>();
+            payload.getAsJsonObject("environment").entrySet().forEach(e->entries.put(e.getKey(),e.getValue().getAsString()));
+            connectionEnvironment=Map.copyOf(entries);
+        }
+        if(status==CompanionConnectionStatus.CONNECTED&&(!previous.equals(capabilityIds)||!oldState.equals(rendererState)
+                ||!oldContext.equals(previewContext)||!oldLanguage.equals(clientLanguage)||previousSnapshot!=snapshotReady||!oldEnvironment.equals(connectionEnvironment)))state(status);
+    }
+    public boolean itemLocalizationAvailable(){return itemPreviewsAvailable()&&capabilityIds.contains("item-localization-v1");}
+    public String clientLanguage(){return clientLanguage;}
+    public String capabilitySummary(){
+        if(status!=CompanionConnectionStatus.CONNECTED&&status!=CompanionConnectionStatus.SYNCHRONIZING)return "Companion: "+status;
+        return "Companion "+companionVersion+" · Protocol "+connectionProtocol+" · Authenticated\nMinecraft "+connectionEnvironment.getOrDefault("minecraftVersion","UNKNOWN")
+                +" · Forge "+connectionEnvironment.getOrDefault("loaderVersion","UNKNOWN")+" · "+connectionEnvironment.getOrDefault("physicalDistribution","UNKNOWN")
+                +" / "+connectionEnvironment.getOrDefault("sessionType","UNKNOWN")+"\nBuild SHA-256: "+connectionEnvironment.getOrDefault("companionBuild","UNKNOWN")
+                +"\nRegistry/recipes: "+(snapshotReady?"READY":"Awaiting local world or server status")+" · Renderer: "+rendererState
+                +"\nCapabilities: "+new TreeSet<>(capabilityIds)+(lastPreviewError.isBlank()?"":"\nLast preview error: "+lastPreviewError);
+    }
+    public CompletableFuture<Void> refreshCapabilities(){
+        return CompletableFuture.runAsync(()->{
+            if(status!=CompanionConnectionStatus.CONNECTED)return;
+            try{request(MessageType.PING,new JsonObject(),MessageType.PONG);}
+            catch(IOException failure){fail(failure);}
+        },worker);
+    }
     public String previewContext(){return previewContext;}
     public boolean matchesPreviewSession(final String sessionId) {
         final var current=credentials;
@@ -83,7 +131,11 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
         return itemPreviewsAvailable()&&instance.equals(previewInstance);
     }
     @Override public String previewUnavailableReason(){
-        if(status==CompanionConnectionStatus.CONNECTED)return previewsSupported?"CLIENT_CONNECTED; item-previews-v1 available":"CLIENT_PREVIEW_CAPABILITY_MISSING: authenticated Companion has no client item renderer; update the client Companion (dedicated server cannot render)";
+        if(status==CompanionConnectionStatus.CONNECTED)return previewsSupported?"CLIENT_CONNECTED; item-previews-v1 available":switch(rendererState){
+            case "DEDICATED_SERVER"->"DEDICATED_SERVER: use the physical Minecraft client for images";
+            case "RESOURCE_INITIALIZATION_PENDING","CLIENT_MODULE_PENDING","RESOURCE_RELOAD_IN_PROGRESS","INITIALIZATION_FAILED","CLOSED"->rendererState;
+            default->"CLIENT_PREVIEW_CAPABILITY_MISSING: Companion "+companionVersion+" (protocol "+connectionProtocol+") did not advertise item-previews-v1";
+        };
         if(status==CompanionConnectionStatus.SYNCHRONIZING)return "CLIENT_SYNCHRONIZING: previews resume after synchronization";
         return "CLIENT_"+status+": connect the running Minecraft client session in Runtime; a saved snapshot is not a live renderer";
     }
@@ -95,14 +147,14 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
         final var result=new CompletableFuture<List<ItemPreviewResponse>>();previewFutures.add(result);result.whenComplete((value,error)->{previewFutures.remove(result);if(error!=null)previewFailed.addAndGet(requests.size());});
         try{worker.execute(()->{
             try{
-                if(result.isDone())return;if(!itemPreviewsAvailable())throw new IOException("Runtime disconnected or synchronizing");
+                if(result.isDone())return;if(!itemPreviewsAvailable())throw new PreviewUnavailable(previewUnavailableReason());
                 final var payload=new JsonObject();payload.add("items",ProtocolCodec.GSON.toJsonTree(requests));socket.setSoTimeout(6000);
                 final var response=request(MessageType.ITEM_PREVIEW_REQUEST,payload,MessageType.ITEM_PREVIEW_RESPONSE);
                 if(!response.keySet().equals(Set.of("items"))||!response.get("items").isJsonArray()||response.getAsJsonArray("items").size()!=requests.size())throw new ProtocolException("Invalid preview batch response");
                 final var rows=new ArrayList<ItemPreviewResponse>();int index=0;
-                for(final var item:response.getAsJsonArray("items")){final var row=ProtocolCodec.GSON.fromJson(item,ItemPreviewResponse.class);if(!row.request().equals(requests.get(index++)))throw new ProtocolException("Preview identity mismatch");rows.add(row);if(row.status().equals("READY")){previewContext=row.context();previewTransferred.incrementAndGet();}else previewFailed.incrementAndGet();}
+                for(final var item:response.getAsJsonArray("items")){final var row=ProtocolCodec.GSON.fromJson(item,ItemPreviewResponse.class);if(!row.request().equals(requests.get(index++)))throw new ProtocolException("Preview identity mismatch");rows.add(row);if(row.status().equals("READY")){previewContext=row.context();previewTransferred.incrementAndGet();}else{lastPreviewError=row.diagnostic();previewFailed.incrementAndGet();}}
                 result.complete(List.copyOf(rows));
-            }catch(PreviewUnavailable unavailable){result.completeExceptionally(unavailable);}
+            }catch(PreviewUnavailable unavailable){lastPreviewError=unavailable.getMessage();result.completeExceptionally(unavailable);}
             catch(Exception failure){closeSocket();state(cancelled?CompanionConnectionStatus.DISCONNECTED:CompanionConnectionStatus.ERROR);result.completeExceptionally(failure);}
             finally{previewSlots.release();final var connected=socket;if(connected!=null)try{connected.setSoTimeout(15000);}catch(IOException ignored){}}
         });}catch(RejectedExecutionException ended){previewSlots.release();result.completeExceptionally(ended);}return result.orTimeout(8,TimeUnit.SECONDS);
@@ -183,7 +235,7 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
         },id,response,type,p->progress.accept(p.has("stage")?p.get("stage").getAsString():"Synchronizing"));
     }
     private JsonObject request(final MessageType type,final JsonObject payload,final MessageType expected)throws IOException {
-        final String id=UUID.randomUUID().toString();codec.write(socket.getOutputStream(),new ProtocolMessage(type,id,payload));if(type==MessageType.ITEM_PREVIEW_REQUEST)previewSent.addAndGet(payload.getAsJsonArray("items").size());final var response=readMessage();if(type==MessageType.ITEM_PREVIEW_REQUEST&&response.requestId().equals(id)&&(response.messageType()==MessageType.ITEM_PREVIEW_ERROR||response.messageType()==MessageType.ERROR))throw new PreviewUnavailable(response.payload().has("code")?response.payload().get("code").getAsString():"Preview temporarily unavailable");if(type==MessageType.PING&&response.payload().has("previewContext"))previewContext=response.payload().get("previewContext").getAsString();if(!response.requestId().equals(id)||response.messageType()!=expected)throw new ProtocolException("Unexpected response to "+type);return response.payload();
+        final String id=UUID.randomUUID().toString();codec.write(socket.getOutputStream(),new ProtocolMessage(type,id,payload));if(type==MessageType.ITEM_PREVIEW_REQUEST)previewSent.addAndGet(payload.getAsJsonArray("items").size());final var response=readMessage();if(type==MessageType.ITEM_PREVIEW_REQUEST&&response.requestId().equals(id)&&(response.messageType()==MessageType.ITEM_PREVIEW_ERROR||response.messageType()==MessageType.ERROR))throw new PreviewUnavailable(response.payload().has("code")?response.payload().get("code").getAsString():"Preview temporarily unavailable");if(!response.requestId().equals(id)||response.messageType()!=expected)throw new ProtocolException("Unexpected response to "+type);if(type==MessageType.PING)updateCapabilities(response.payload());return response.payload();
     }
     private ProtocolMessage readMessage() throws IOException {
         while(true) {
