@@ -94,3 +94,7 @@
 ## Phase 25 — Визуализация рецептов вне GregTech
 
 - [Архитектура и результаты](PHASE25_REPORT.md)
+
+## Phase 26 — Превью вариантов ItemStack
+
+- [Blood Magic, кэш и аудит ISG](PHASE26_REPORT.md)
