@@ -2,53 +2,26 @@ package dev.recipeeditor.ui;
 
 import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog.Machine;
-import java.util.*;
+import java.util.List;
 import java.util.function.Consumer;
 import javafx.collections.FXCollections;
-import javafx.collections.transformation.FilteredList;
 import javafx.scene.control.*;
-import javafx.scene.layout.VBox;
+import javafx.scene.layout.HBox;
 
-final class GregTechMachineSelector extends VBox {
-    GregTechMachineSelector(final List<Machine> machines, final ResourceLocation selected,
-            final Consumer<Machine> onChange, final boolean editable) {
-        super(5);
-        final var search=new TextField();
-        search.setPromptText("Search discovered machine types");
-        final var rows=new FilteredList<>(FXCollections.observableArrayList(machines));
-        final var namespace=new ComboBox<String>();
-        namespace.getItems().add("All namespaces");
-        namespace.getItems().addAll(machines.stream().map(machine->machine.id().namespace()).distinct().sorted().toList());
-        namespace.getSelectionModel().selectFirst();
-        final var combo=new ComboBox<>(rows);
+/** Target selection belongs to the editor. Applying a change remains explicit. */
+final class GregTechMachineSelector extends HBox {
+    GregTechMachineSelector(final List<Machine> machines,final ResourceLocation selected,final Consumer<Machine> onChange) {
+        super(8);
+        final var combo=new ComboBox<>(FXCollections.observableArrayList(machines));
         combo.setId("gt-machine-type");
-        combo.setMaxWidth(Double.MAX_VALUE);
         combo.setCellFactory(list->machineCell());
         combo.setButtonCell(machineCell());
-        final var details=new Label();
-        details.setWrapText(true);
-        final var apply=new Button("Use machine type");
-        apply.setDisable(true);
-        combo.valueProperty().addListener((observable,old,value)->{
-            apply.setDisable(!editable||value==null||value.id().equals(selected));
-            details.setText(value==null?"No machine selected.":value.id()+" · Source: "+value.sourceMod()
-                    +" · "+(value.confirmed()?"Captured GTCEu registry":"Legacy snapshot evidence")
-                    +"\nMachines: "+value.registeredMachines().size()+" · Recipes: "+value.recipeCount()
-                    +"\n"+(value.limits().isEmpty()?"No verified limits in this snapshot":new TreeMap<>(value.limits()).toString())
-                    +(editable?"":"\nInspection only for this project/adapter."));
-        });
-        final Runnable filter=()->{
-            final String query=search.getText().strip().toLowerCase(Locale.ROOT);
-            final String selectedNamespace=namespace.getValue();
-            rows.setPredicate(machine->("All namespaces".equals(selectedNamespace)||machine.id().namespace().equals(selectedNamespace))
-                    &&(machine.id().toString().contains(query)||machine.label().toLowerCase(Locale.ROOT).contains(query)));
-        };
-        search.textProperty().addListener((observable,old,value)->filter.run());
-        namespace.valueProperty().addListener((observable,old,value)->filter.run());
+        final var apply=new Button("Use machine");
+        apply.disableProperty().bind(javafx.beans.binding.Bindings.createBooleanBinding(
+                ()->combo.getValue()==null||combo.getValue().id().equals(selected),combo.valueProperty()));
         machines.stream().filter(machine->machine.id().equals(selected)).findFirst().ifPresent(combo::setValue);
-        apply.setOnAction(event->{if(combo.getValue()!=null)onChange.accept(combo.getValue());});
-        getChildren().addAll(new Label("Machine Recipe Type"),search,namespace,combo,details);
-        if(editable)getChildren().add(apply);
+        apply.setOnAction(event->onChange.accept(combo.getValue()));
+        getChildren().addAll(new Label("Machine"),combo,apply);
     }
 
     private ListCell<Machine> machineCell() {

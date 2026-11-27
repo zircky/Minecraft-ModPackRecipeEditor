@@ -150,21 +150,25 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
         if(value.validation().recipe()==null){visual.getChildren().add(new Label("Repair the recipe using Raw JSON; validation details are shown below."));return;}
         if(!canAuthor(value.validation().recipe())) {
             visual.getChildren().add(new Label("Read-only mod adapter: authoring/export require a separately verified implementation."));
-            machines.stream().filter(machine->machine.id().toString().equals(value.type())).findFirst()
-                    .ifPresent(machine->visual.getChildren().add(new GregTechMachineSelector(machines,machine.id(),ignored->{},false)));
             layoutResolver.resolve(value.validation().recipe()).ifPresent(model->visual.getChildren().add(new RecipeLayoutRenderer(model,discovery,textures,slotSize,language,RecipeLayoutRenderer.Mode.VIEWER,null)));
             return;
         }
         if(modEditor.supports(value.validation().recipe(),integration)) {
             final var selected=ResourceLocation.parse(value.type());
-            visual.getChildren().add(new GregTechMachineSelector(machines,selected,machine->{
+            final var targets=machines.stream().filter(machine->machine.id().equals(selected)||
+                    "7.1.4".equals(machine.observedVersion())&&!machine.limits().isEmpty()
+                    &&new GregTechRecipeExporter().supportsMachine(machine.id().toString())).toList();
+            final boolean canSwitch=!migrationSaved&&"2001.6.4-build.120".equals(integration.mods().get("kubejs"))
+                    &&targets.stream().anyMatch(machine->!machine.id().equals(selected));
+            if(canSwitch)visual.getChildren().add(new GregTechMachineSelector(targets,selected,machine->{
                 if(!pendingAdvanced.isEmpty()) { issues.setText("Apply or reset pending fields before changing the machine.");return; }
                 patch(text->{
                     final var root=(com.fasterxml.jackson.databind.node.ObjectNode)new GregTechRecipeMapper().object(text).deepCopy();
                     root.put("type",machine.id().toString());
                     return root.toString();
                 });
-            },!migrationSaved));
+            }));
+            else visual.getChildren().add(new Label("Changing machine requires a compatible target and captured slot limits."));
             final var target=machines.stream().filter(machine->machine.id().equals(selected)).findFirst();
             target.ifPresent(machine->visual.getChildren().add(slotLimits(machine,value.validation().recipe())));
             if(!forms.type(session.originalJson()).equals(value.type())) {

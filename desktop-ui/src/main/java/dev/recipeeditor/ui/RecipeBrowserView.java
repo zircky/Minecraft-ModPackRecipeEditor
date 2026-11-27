@@ -93,6 +93,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     type.getItems().add("All types");
     result.recipes().recipes().stream().map(r -> r.type().displayId()).filter(id -> !id.isBlank()).distinct().sorted().forEach(type.getItems()::add);
     type.getSelectionModel().selectFirst();
+    localizeTypeChoice(type);
     final var reset = new Button("All recipes");
     reset.setOnAction(e -> all());
     modification.getItems().addAll("All changes", "UNCHANGED", "CREATED", "MODIFIED", "DELETED", "Conflicts");
@@ -174,6 +175,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     });
     language.valueProperty().addListener((o,a,b)->{
       if(staticDraft!=null)staticDraft.language(b);
+      localizeTypeChoice(type);
       displayCache.clear();table.refresh();filter();select(table.getSelectionModel().getSelectedItem());
     });
     all();
@@ -189,6 +191,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         .collect(java.util.stream.Collectors.toUnmodifiableMap(machine->machine.id().toString(),machine->machine.label())));
     displayCache.clear();
     this.machines = List.copyOf(machines);
+    localizeTypeChoice(type);
     runtimeIds = catalog.evidence().keySet();
     showSource();
   }
@@ -433,7 +436,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final String reason=recipe==null?"Select a recipe":"No verified editable base, or this change is blocked, deleted or linked";
     availability(editButton,edit,reason);
     availability(duplicateButton,recipe!=null&&canDuplicate(recipe),"Select a recipe with a verified copy adapter");
-    availability(deleteButton,edit&&canDelete(recipe),edit?"No verified removal strategy for this instance":reason);
+    availability(deleteButton,recipe!=null&&canDelete(recipe),recipe==null?"Select a recipe":"No verified removal strategy for this instance");
     availability(resetButton,recipe!=null&&editor.canReset(recipe.id()),"No independent change to reset");
   }
 
@@ -484,6 +487,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
 
   private void create() {
     final var types = new ComboBox<String>();
+    localizeTypeChoice(types);
     types.getItems().addAll(new RecipeFormService().types());
     if(new dev.recipeeditor.integrations.gregtech.GregTechIntegration().capabilities(integration).enabled("Visual Editing")
         && "2001.6.4-build.120".equals(integration.mods().get("kubejs"))) {
@@ -534,9 +538,9 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   }
 
   private boolean canDelete(final RecipeDefinition recipe) {
-    if(!canEdit(recipe))return false;
+    if(!editor.canChange(recipe.id()))return false;
     final boolean runtimeBase=editor.authoringBases().findById(recipe.id()).stream().anyMatch(base->base.source().type()==SourceType.RUNTIME);
-    if(!runtimeBase)return true;
+    if(!runtimeBase)return !readOnlyModRecipe(recipe);
     final String kubejs=integration.mods().getOrDefault("kubejs","");
     return recipe.type().displayId().startsWith("gtceu:")?kubejs.equals("2001.6.4-build.120"):
         Set.of("2001.6.4-build.120","2001.6.5-build.26").contains(kubejs);
@@ -652,6 +656,21 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
 
   private RecipeDisplayNameResolver.Display display(final RecipeDefinition recipe){return displayCache.computeIfAbsent(recipe,r->displayNames.resolve(r,language.getValue()));}
 
+  private void localizeTypeChoice(final ComboBox<String> choice) {
+    choice.setCellFactory(list->typeCell());
+    choice.setButtonCell(typeCell());
+  }
+
+  private ListCell<String> typeCell() {
+    return new ListCell<>() {
+      @Override protected void updateItem(final String id,final boolean empty) {
+        super.updateItem(id,empty);
+        setText(empty||id==null?null:id.contains(":")?displayNames.typeName(id,language.getValue()):id);
+        setTooltip(!empty&&id!=null&&id.contains(":")?new Tooltip(id):null);
+      }
+    };
+  }
+
   private String parseStatus(final RecipeDefinition recipe) {
     final var observed=observation(recipe);
     return observed!=null && (recipe.source().type()==SourceType.RUNTIME||sourceFilter.getValue().equals("Runtime"))
@@ -751,7 +770,12 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     }
     final var presentation=display(recipe);
     final var observed=observation(recipe);
-    viewer.getChildren().addAll(label(presentation.name()),label("Type: "+presentation.type()+" · "+presentation.machine()),label("Recipe ID: "+recipe.id()),label("Recipe status: "+editor.status(recipe.id())+(editor.hasConflict(recipe.id())?" · SOURCE CONFLICT":"")));
+    final boolean gregTech=recipe.type().displayId().startsWith("gtceu:") || observed!=null&&new GregTechRecipeVisualization().supports(observed.runtime());
+    final var machineName=label(gregTech?"Machine: "+presentation.machine():"Type: "+presentation.type()+" · "+presentation.machine());
+    machineName.setTooltip(new Tooltip(recipe.type().displayId()));
+    final String quantity=gregTech?presentation.previewOutput().map(out->out.kind()==dev.recipeeditor.registry.ResourceKind.FLUID
+        ?" · "+out.amount()+" mB":" · ×"+out.amount()).orElse(""):"";
+    viewer.getChildren().addAll(label(presentation.name()+quantity),machineName,label("Recipe ID: "+recipe.id()),label("Recipe status: "+editor.status(recipe.id())+(editor.hasConflict(recipe.id())?" · SOURCE CONFLICT":"")));
     presentation.previewOutput().ifPresent(output->editorDiscovery.registry().find(output.id()).stream()
         .filter(entry->entry.kind()==output.kind()).findFirst().ifPresent(entry->viewer.getChildren().addFirst(
             new ResourcePreview(entry,editorDiscovery,textures,48,()->table.getSelectionModel().getSelectedItem()==recipe,preview->{},output.nbt()))));
@@ -762,16 +786,15 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       if(layout.isPresent()) {
         final var drawing=new VBox();
         final var scale=new Spinner<Integer>(40,80,64,8);scale.setPrefWidth(100);scale.setAccessibleText("Recipe slot size in pixels");
-        final Runnable render=()->{final var view=new RecipeLayoutRenderer(layout.get(),editorDiscovery,textures,scale.getValue(),language.getValue(),RecipeLayoutRenderer.Mode.VIEWER,null);view.resourceNavigation(resourceNavigation);drawing.getChildren().setAll(view);};
+        final Runnable render=()->{final var view=new RecipeLayoutRenderer(layout.get(),editorDiscovery,textures,scale.getValue(),language.getValue(),RecipeLayoutRenderer.Mode.VIEWER,null,presentation.machine());view.resourceNavigation(resourceNavigation);drawing.getChildren().setAll(view);};
         scale.valueProperty().addListener((o,a,b)->render.run());render.run();
         viewer.getChildren().addAll(drawing,new HBox(8,new Label("Slot size"),scale));
       } else {
-        viewer.getChildren().add(label("No verified visual layout. Inspect Raw JSON for inputs and outputs."));
+        viewer.getChildren().add(label(gregTech?"Recipe ingredients are unavailable. See Diagnostics.":"No verified visual layout. Inspect Raw JSON for inputs and outputs."));
         recipe.properties().forEach(property->viewer.getChildren().add(label(property.name()+": "+property.rawValue())));
       }
     }
     final var machine=machines.stream().filter(row->row.id().toString().equals(recipe.type().displayId())).findFirst();
-    machine.ifPresent(row->viewer.getChildren().add(new GregTechMachineSelector(machines,row.id(),ignored->{},false)));
     final var editAction=new Button("Edit recipe");availability(editAction,canEdit(recipe),"No verified editable base");
     editAction.setOnAction(event->edit(recipe));
     final var copyAction=new Button("Duplicate");availability(copyAction,canDuplicate(recipe),"No verified copy adapter");
@@ -784,6 +807,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       jsonPayloads.put("Current project JSON",recipe.rawJson());
     if(observed!=null) {
       jsonPayloads.put("Normalized runtime JSON",observed.runtime().properties().toString());
+      final var codec=observed.runtime().properties().get("codecPayload");
+      if(codec!=null)jsonPayloads.put("GTCEu runtime codec payload",codec.toString());
       for(int i=0;i<observed.staticDefinitions().size();i++)
         jsonPayloads.put("Original static JSON · candidate "+(i+1),observed.staticDefinitions().get(i).rawJson());
     } else if(!recipe.source().internalPath().startsWith("changes/"))jsonPayloads.put("Original JSON",recipe.rawJson());
@@ -792,7 +817,9 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     jsonVersion.getItems().setAll(jsonPayloads.keySet());
     jsonVersion.getSelectionModel().selectFirst();
     final var provenance = currentChange == null ? editor.originals().provenance(recipe.id()) : new dev.recipeeditor.exporters.ExportSourceMapping().resolve(currentChange, editor.authoringBases(), projectFile, editor.hasConflict(recipe.id()));
-    source.setText((observed==null?provenance.describe():"Minecraft: "+runtime.minecraftVersion()+"\n"+observed.provenance().describe()
+    source.setText((observed==null?provenance.describe():"Minecraft: "+runtime.minecraftVersion()+"\nSnapshot: "+runtime.snapshotId()
+        +"\nRecipe ID: "+recipe.id()+"\nRecipe type: "+observed.runtime().type()+"\nSerializer: "+observed.runtime().serializer()
+        +(gregTech?"\nGTCEu: "+runtime.gtVersion():"")+"\n"+observed.provenance().describe()
         +(currentChange==null?"":"\nProject overlay\n"+provenance.describe())));
     final var messages=new ArrayList<String>();
     messages.add("Parsing: "+parseStatus(recipe));
@@ -803,6 +830,12 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       messages.addAll(observed.diagnostics());
       messages.addAll(observed.runtime().diagnostics());
     }
+    if(gregTech&&observed!=null&&recipe.inputs().isEmpty()&&recipe.outputs().isEmpty())
+      messages.add("The snapshot has no decoded GTCEu ingredient data. Use Runtime → Refresh GregTech Data with an updated Companion.");
+    machine.ifPresent(row->messages.add("GTCEu registry: "+(row.confirmed()?"Captured registry":"Legacy snapshot evidence")
+        +" · Source: "+row.sourceMod()+" · Machines: "+row.registeredMachines().size()+" · Recipes: "+row.recipeCount()
+        +"\nLimits: "+(row.limits().isEmpty()?"Unavailable":new TreeMap<>(row.limits()))
+        +" · KubeJS schema: "+row.metadata().getOrDefault("gt.schemaStatus","UNKNOWN")));
     diagnostics.setText(String.join("\n",messages));
   }
 

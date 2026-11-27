@@ -15,9 +15,11 @@ public final class RecipeDisplayNameResolver {
     private final RecipeTypeDisplayNameResolver types;
     private final ResourceBrowserViewModel resources;
     private final Map<String,String> machines;
+    private final LocalizationService localization;
     public RecipeDisplayNameResolver(final RegistryIndex registry,final RecipeTypeDisplayNameResolver types){this(registry,types,Map.of());}
     public RecipeDisplayNameResolver(final RegistryIndex registry, final RecipeTypeDisplayNameResolver types, final Map<String,String> machines) {
         this.registry=registry;this.types=types;this.machines=Map.copyOf(machines);resources=new ResourceBrowserViewModel(registry);
+        localization=new LocalizationService(registry.assets().documents());
     }
     public Display resolve(final RecipeDefinition recipe,final String language) {
         if(recipe.outputs().size()==1&&recipe.outputs().getFirst() instanceof RecipeOutput.Brew value)
@@ -29,12 +31,22 @@ public final class RecipeDisplayNameResolver {
                 .map(entry->resources.displayName(entry,language)).orElse(value.id().toString()))
                 .orElseGet(()->fallback(recipe,language));
         final String type=recipe.type().displayId();
-        final String machine=machines.getOrDefault(type,types.machine(type,language,registry));
+        final String machine=typeName(type,language);
         final String category=types.name(type,language);
         return new Display(name.equals(type)?machine:name,category.equals(type)?machine:category,machine,output,Math.max(0,recipe.outputs().size()-1));
     }
+    String typeName(final String type,final String language) {
+        if(type.startsWith("gtceu:")||machines.containsKey(type)) {
+            final var id=ResourceLocation.parse(type);
+            final var names=localization.translations(id.namespace()+"."+id.path().replace('/','.'));
+            final String observed=machines.getOrDefault(type,type);
+            return names.getOrDefault(language,observed.equals(type)?names.getOrDefault("en_us",type):observed);
+        }
+        return types.machine(type,language,registry);
+    }
     private String fallback(final RecipeDefinition recipe,final String language) {
         final String type=recipe.type().displayId();
+        if(type.startsWith("gtceu:")||machines.containsKey(type))return language.equals("ru_ru")?"Неизвестный результат":"Unknown result";
         if(type.startsWith("minecraft:crafting_special_")||type.equals("minecraft:crafting_decorated_pot"))
             return language.equals("ru_ru")?"Особый крафт":"Special Crafting";
         if(recipe.source().type()==SourceType.RUNTIME||recipe.type().displayId().equals("bloodmagic:array")

@@ -41,7 +41,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     private final SnapshotLifecycle lifecycle=new SnapshotLifecycle(store);
     private final RecipeTypeCatalogView recipeTypes=new RecipeTypeCatalogView();
     private final Button offline=new Button("Open Cached Snapshot");
-    private final Button refreshGregTech=new Button("Refresh GTCEu");
+    private final Button refreshGregTech=new Button("Refresh GregTech Data");
     private ModpackDefinition pack;
     private long inspectionRevision;
     private CompletableFuture<?> previewRequest;
