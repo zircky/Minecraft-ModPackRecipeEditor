@@ -18,6 +18,7 @@ public final class GregTechRuntimeRecipeAdapter implements RuntimeRecipeAdapter 
     private final Object registry;
     private final boolean legacyCodec;
     private final String adapterId;
+    private final GregTechObservedContents observedContents=new GregTechObservedContents();
     private final Map<String,java.lang.reflect.Field> roleFields=new LinkedHashMap<>();
     private final java.lang.reflect.Field chance,maxChance,tierChanceBoost,capabilityName;
     @SuppressWarnings("unchecked") public GregTechRuntimeRecipeAdapter()throws ReflectiveOperationException {
@@ -75,13 +76,19 @@ public final class GregTechRuntimeRecipeAdapter implements RuntimeRecipeAdapter 
 
     private RuntimeData.Recipe inspectCodec(final Recipe<?> recipe,final RegistryAccess registries) {
         final var notes=new ArrayList<String>();
-        final var encoded=codec.encodeStart(RegistryOps.create(JsonOps.INSTANCE,registries),recipe)
-                .resultOrPartial(notes::add);
+        final var ops=RegistryOps.create(JsonOps.INSTANCE,registries);
         final var properties=new JsonObject();
-        if(notes.isEmpty()&&encoded.isPresent()&&encoded.get().isJsonObject()) {
-            // Preserve the codec output as emitted, including chance logic, conditions and extra IO.
-            properties.add("codecPayload",encoded.get());
+        try {
+            final var encoded=codec.encodeStart(ops,recipe).resultOrPartial(notes::add);
+            if(encoded.isPresent()&&encoded.get().isJsonObject()) {
+                properties.add("codecPayload",encoded.get());
+                if(!notes.isEmpty())properties.addProperty("partialCodecPayload",true);
+            }
+        } catch(RuntimeException|LinkageError failure) {
+            notes.add("Full GTCEu codec failed: "+failure.getClass().getSimpleName());
         }
+        if(!properties.has("codecPayload")||properties.has("partialCodecPayload"))
+            properties.add("visualPayload",observedContents.capture(recipe,recipeClass,ops,notes));
         notes.add("GTCEu codec inspection only. No verified editor or export round trip for this build.");
         return new GenericRecipeAdapter().metadata(recipe,adapterId,RuntimeData.Support.PARTIALLY_SUPPORTED,properties,notes);
     }

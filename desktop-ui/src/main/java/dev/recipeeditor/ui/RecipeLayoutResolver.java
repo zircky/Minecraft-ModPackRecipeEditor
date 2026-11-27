@@ -22,6 +22,8 @@ public final class RecipeLayoutResolver {
                     Map.of("Result","Determined by the crafting context"),Optional.of(new RecipeMachineLayout(
                             RecipeMachineLayout.Style.LINEAR,List.of(),Map.of("Result","Determined by the crafting context"),Optional.empty()))));
         if(integrations.containsKey(type)){final var value=integrations.get(type).apply(recipe);if(!value.recipeType().equals(type))throw new IllegalArgumentException("Layout type mismatch");return Optional.of(value);}
+        if(recipe.layout().machine().isPresent())return Optional.of(new RecipeLayoutModel(type,RecipeLayoutProvider.Kind.PROCESSING,
+                List.of(),RecipeSlotContent.parse(""),false,Map.of(),recipe.layout().machine()));
         final var adapter=recipe.type().location().flatMap(modded::find);
         if(adapter.isPresent()) {
             if(!adapter.get().capabilities(recipe).supports(dev.recipeeditor.integrations.api.RecipeTypeCapabilities.Feature.CAN_VIEW))return Optional.empty();
@@ -33,8 +35,6 @@ public final class RecipeLayoutResolver {
                 return new SemanticRecipeLayout().resolve(recipe);
             }
         }
-        if(recipe.layout().machine().isPresent())return Optional.of(new RecipeLayoutModel(type,RecipeLayoutProvider.Kind.PROCESSING,
-                List.of(),RecipeSlotContent.parse(""),false,Map.of(),recipe.layout().machine()));
         final var layout=vanilla.find(type);
         if(layout.isEmpty()){
             final var semantic=new SemanticRecipeLayout().resolve(recipe);

@@ -18,8 +18,9 @@ import java.util.*;
 final class RuntimeRecipeCatalog {
     private final dev.recipeeditor.integrations.MachineRecipeAdapter machineSchemas=new dev.recipeeditor.integrations.MachineRecipeAdapter();
     private final dev.recipeeditor.integrations.api.ModdedRecipeAdapterRegistry modded=new dev.recipeeditor.integrations.ProjectRecipeAdapters().registry();
+    private final GregTechRecipeVisualization gregTech=new GregTechRecipeVisualization();
     record Catalog(RecipeIndex visible, RecipeIndex authorable, Map<ResourceLocation, RecipeMergeService.Entry> evidence,
-                   Set<ResourceLocation> incompatible, String minecraftVersion) {}
+                   Set<ResourceLocation> incompatible, String minecraftVersion, String snapshotId, String gtVersion) {}
 
     Catalog prepare(final RecipeMergeService.Result merge, final RuntimeData.Snapshot snapshot, final TagIndex tags,
                     final RecipeValidator validator, final IntegrationContext integration) {
@@ -40,6 +41,10 @@ final class RuntimeRecipeCatalog {
                 if (entry.staticDefinitions().isEmpty()) bases.add(projected.get());
                 else if (singleStatic) bases.add(entry.staticDefinitions().getFirst());
                 else incompatible.add(entry.id());
+            } else if (gregTech.supports(observed)) {
+                final var semantic=gregTech.project(entry.id(),observed,observed.properties(),entry.provenance().activeDefinition().orElseThrow());
+                visible.add(semantic.orElseGet(()->singleStatic&&entry.staticDefinitions().getFirst().layout().machine().isPresent()
+                        ?entry.staticDefinitions().getFirst():inspect(entry)));
             } else if (singleStatic && entry.staticDefinitions().getFirst().type().displayId().equals(observed.serializer())) {
                 visible.add(observedOutput(entry.staticDefinitions().getFirst(),observed.properties()));
             } else {
@@ -47,7 +52,8 @@ final class RuntimeRecipeCatalog {
             }
         }
         return new Catalog(new RecipeIndex(visible, tags), new RecipeIndex(bases, tags), Collections.unmodifiableMap(evidence),
-                Set.copyOf(incompatible), snapshot.environment().minecraftVersion());
+                Set.copyOf(incompatible), snapshot.environment().minecraftVersion(),snapshot.snapshotId(),
+                snapshot.mods().stream().filter(mod->mod.id().equals("gtceu")).map(RuntimeData.Mod::version).findFirst().orElse("UNKNOWN"));
     }
 
     private Optional<RecipeDefinition> verified(final ResourceLocation id, final RuntimeData.Recipe observed,
@@ -113,17 +119,8 @@ final class RuntimeRecipeCatalog {
                     outputs.add(new RecipeOutput.Fixed(ResourceLocation.parse(item.get("item").getAsString()),
                             item.get("count").getAsInt(), false, item.toString()));
             }
-            final var machine = state.has("codecPayload") && state.get("codecPayload").isJsonObject()
-                    ? state.getAsJsonObject("codecPayload") : state;
-            if (observed.adapter().startsWith("gtceu-")) {
-                slots(machine, "inputs", inputs, outputs);
-                slots(machine, "outputs", inputs, outputs);
-                for (final String key : List.of("duration","inputEUt","outputEUt","category","recipeConditions","conditions","data","tickInputs","tickOutputs"))
-                    if (machine.has(key)) properties.add(new RecipeProperty(key,machine.get(key).toString()));
-            } else {
-                for (final String key : List.of("cookingTime","experience","group"))
-                    if (state.has(key)) properties.add(new RecipeProperty(key,state.get(key).toString()));
-            }
+            for (final String key : List.of("cookingTime","experience","group"))
+                if (state.has(key)) properties.add(new RecipeProperty(key,state.get(key).toString()));
         } catch (RuntimeException malformed) {
             properties.add(new RecipeProperty("Runtime projection", "Some properties could not be interpreted; see the normalized payload."));
         }
@@ -153,21 +150,6 @@ final class RuntimeRecipeCatalog {
             return new RecipeDefinition(base.id(),base.type(),base.inputs(),List.of(output),new RecipeLayout(old.pattern(),old.slots(),machine),
                     base.properties(),base.source(),base.rawJson(),base.status(),base.diagnostics());
         }catch(RuntimeException invalid){return base;}
-    }
-
-    private void slots(final JsonObject state, final String role, final List<IngredientDefinition> inputs, final List<RecipeOutput> outputs) {
-        if (!state.has(role) || !state.get(role).isJsonObject()) return;
-        for (final var capability : state.getAsJsonObject(role).entrySet()) {
-            if (!capability.getValue().isJsonArray()) continue;
-            final var key = capability.getKey().replaceFirst("^gtceu:", "");
-            if (!key.equals("item") && !key.equals("fluid")) continue;
-            for (final var slot : capability.getValue().getAsJsonArray()) {
-                if (!slot.isJsonObject() || !slot.getAsJsonObject().has("content")) continue;
-                final var value = ingredient(slot.getAsJsonObject().get("content"));
-                if (role.equals("inputs")) inputs.add(value);
-                else outputs.add(new RecipeOutput.Capability(key,value,slot.toString()));
-            }
-        }
     }
 
     private IngredientDefinition ingredient(final JsonElement value) {
