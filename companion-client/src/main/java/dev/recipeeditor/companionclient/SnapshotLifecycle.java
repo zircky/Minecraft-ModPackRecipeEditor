@@ -26,12 +26,18 @@ public final class SnapshotLifecycle {
 
     public Inspection inspect(final ModpackFingerprint current, final ModpackFingerprint candidate) {
         try {
-            if (store.loadLatest(candidate).isEmpty()) {
+            final var saved=store.loadLatest(candidate);
+            if (saved.isEmpty()) {
                 return new Inspection(SnapshotStatus.NOT_AVAILABLE, "No saved snapshot. Connect Minecraft to collect one.");
             }
             if (!current.equals(candidate)) {
                 return new Inspection(SnapshotStatus.STALE, "This snapshot was collected with a different modpack fingerprint.");
             }
+            final var snapshot=saved.orElseThrow();
+            if (snapshot.mods().stream().anyMatch(mod->mod.id().equals("gtceu"))
+                    && snapshot.registries().stream().noneMatch(row->"GTCEU".equals(row.metadata().get("gt.registry"))))
+                return new Inspection(SnapshotStatus.STALE,
+                        "The cached GTCEu registry predates verified type discovery. Use it as legacy evidence or refresh with the updated Companion.");
             return new Inspection(SnapshotStatus.AVAILABLE, "A verified snapshot is stored locally.");
         } catch (SqliteSnapshotStore.IncompatibleSchema failure) {
             return new Inspection(SnapshotStatus.INCOMPATIBLE, failure.getMessage());
@@ -64,6 +70,13 @@ public final class SnapshotLifecycle {
                     && !version.equals(loaded.version()))) {
                 throw new IOException("Runtime mod does not match imported metadata: " + metadata.id());
             }
+        }
+        final var gtHashes=snapshot.registries().stream().map(row->row.metadata().get("gt.jarSha256"))
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        if(!gtHashes.isEmpty()) {
+            final var installed=pack.mods().stream().filter(mod->mod.metadata().id().equals("gtceu")).toList();
+            if(gtHashes.size()!=1||installed.size()!=1||!gtHashes.getFirst().equals(ModpackFingerprint.hashFile(installed.getFirst().sourceJar())))
+                throw new IOException("Running GTCEu JAR checksum does not match the imported JAR");
         }
         if (!before.equals(ModpackFingerprint.calculate(pack))) {
             throw new IOException("Modpack inputs changed during collection. Try again with the current installation.");

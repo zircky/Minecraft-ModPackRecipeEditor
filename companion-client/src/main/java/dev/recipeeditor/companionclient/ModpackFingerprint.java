@@ -79,7 +79,7 @@ public record ModpackFingerprint(String value) {
         });
     }
 
-    private static String hashFile(final Path file) throws IOException {
+    static String hashFile(final Path file) throws IOException {
         final var digest = sha256();
         if (file.getFileName().toString().equals("options.txt")) {
             // The ordered selected resource packs affect rendering. Other client preferences do not.

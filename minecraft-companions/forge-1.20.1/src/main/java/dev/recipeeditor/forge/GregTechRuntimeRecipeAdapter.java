@@ -9,25 +9,24 @@ import net.minecraft.resources.RegistryOps;
 import net.minecraftforge.fml.ModList;
 import java.util.*;
 
-/** Public read APIs for two inspected GTCEu builds. No setAccessible, writes or network-selected class names.
+/** Public read APIs for GTCEu. No setAccessible, writes or network-selected class names.
  * Reflection isolates the optional mod from class linking and keeps the base JAR loadable without GTCEu.
  */
 public final class GregTechRuntimeRecipeAdapter implements RuntimeRecipeAdapter {
     private final Class<?> recipeClass,typeClass,categoryClass;
     private final Codec<Object> codec;
     private final Object registry;
-    private final boolean snapshot8;
+    private final boolean legacyCodec;
     private final String adapterId;
     private final Map<String,java.lang.reflect.Field> roleFields=new LinkedHashMap<>();
     private final java.lang.reflect.Field chance,maxChance,tierChanceBoost,capabilityName;
     @SuppressWarnings("unchecked") public GregTechRuntimeRecipeAdapter()throws ReflectiveOperationException {
         final String version=ModList.get().getModContainerById("gtceu").orElseThrow().getModInfo().getVersion().toString();
-        snapshot8=version.equals("8.0.0-SNAPSHOT+e24b238");
-        if(!snapshot8&&!version.equals("7.1.4"))throw new IllegalArgumentException("No inspected GTCEu public codec profile for "+version);
-        adapterId=snapshot8?"gtceu-8.0-e24b238":"gtceu-7.1.4";
+        legacyCodec=version.equals("7.1.4");
+        adapterId=legacyCodec?"gtceu-7.1.4":"gtceu-runtime-codec";
         recipeClass=Class.forName("com.gregtechceu.gtceu.api.recipe.GTRecipe");typeClass=Class.forName("com.gregtechceu.gtceu.api.recipe.GTRecipeType");categoryClass=Class.forName("com.gregtechceu.gtceu.api.recipe.category.GTRecipeCategory");
         codec=(Codec<Object>)Class.forName("com.gregtechceu.gtceu.api.recipe.GTRecipeSerializer").getField("CODEC").get(null);
-        if(snapshot8) {
+        if(!legacyCodec) {
             chance=null;maxChance=null;tierChanceBoost=null;capabilityName=null;
         } else {
             for(final String role:List.of("inputs","outputs","tickInputs","tickOutputs"))roleFields.put(role,recipeClass.getField(role));
@@ -61,7 +60,7 @@ public final class GregTechRuntimeRecipeAdapter implements RuntimeRecipeAdapter 
     }
     private List<String> messages(final List<String> errors,final String explanation){final var result=new ArrayList<>(errors);result.add(explanation);return result;}
     @Override public RuntimeData.Recipe convert(final Recipe<?> recipe,final RegistryAccess registries) {
-        if(snapshot8)return inspectSnapshot8(recipe,registries);
+        if(!legacyCodec)return inspectCodec(recipe,registries);
         try {
             final var conversionDiagnostics=new ArrayList<String>();
             final var encoded=codec.encodeStart(JsonOps.INSTANCE,recipe).resultOrPartial(conversionDiagnostics::add);
@@ -74,7 +73,7 @@ public final class GregTechRuntimeRecipeAdapter implements RuntimeRecipeAdapter 
         }catch(ReflectiveOperationException|RuntimeException failure){return new GenericRecipeAdapter().metadata(recipe,"gtceu-7.1.4",RuntimeData.Support.PARTIALLY_SUPPORTED,new JsonObject(),List.of("GT conversion unavailable: "+failure.getClass().getSimpleName()));}
     }
 
-    private RuntimeData.Recipe inspectSnapshot8(final Recipe<?> recipe,final RegistryAccess registries) {
+    private RuntimeData.Recipe inspectCodec(final Recipe<?> recipe,final RegistryAccess registries) {
         final var notes=new ArrayList<String>();
         final var encoded=codec.encodeStart(RegistryOps.create(JsonOps.INSTANCE,registries),recipe)
                 .resultOrPartial(notes::add);
@@ -83,7 +82,7 @@ public final class GregTechRuntimeRecipeAdapter implements RuntimeRecipeAdapter 
             // Preserve the codec output as emitted, including chance logic, conditions and extra IO.
             properties.add("codecPayload",encoded.get());
         }
-        notes.add("GTCEu 8 codec inspection only. No verified editor or export round trip for this build.");
+        notes.add("GTCEu codec inspection only. No verified editor or export round trip for this build.");
         return new GenericRecipeAdapter().metadata(recipe,adapterId,RuntimeData.Support.PARTIALLY_SUPPORTED,properties,notes);
     }
 }

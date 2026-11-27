@@ -63,33 +63,47 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
                     }catch(RuntimeException invalid){inFlight.compareAndSet(request.requestId(),null);error(codec,output,request,"INVALID_PREVIEW",safeMessage(invalid));}
                     continue;
                 }
-                if(request.payload().size()!=0) {error(codec,output,request,"INVALID_REQUEST","Read-only requests accept no arguments");continue;}
+                final boolean includeMachines = request.messageType()==MessageType.GET_REGISTRIES
+                        && request.payload().keySet().equals(Set.of("includeGregTechMachines"))
+                        && new com.google.gson.JsonPrimitive(true).equals(request.payload().get("includeGregTechMachines"));
+                if(request.payload().size()!=0&&!includeMachines) {error(codec,output,request,"INVALID_REQUEST","Unsupported request options");continue;}
                 if(request.messageType()==MessageType.PING){final var p=new JsonObject();p.addProperty("generation",provider.generation());p.addProperty("ready",provider.ready());p.addProperty("previewContext",previews.context());codec.write(output,new ProtocolMessage(MessageType.PONG,request.requestId(),p));continue;}
-                if(!Set.of(MessageType.GET_REGISTRIES,MessageType.GET_TAGS,MessageType.GET_RECIPES,MessageType.GET_MOD_LIST,MessageType.GET_MATERIALS).contains(request.messageType())){error(codec,output,request,"UNSUPPORTED_REQUEST","Command is not available");continue;}
+                if(!Set.of(MessageType.GET_REGISTRIES,MessageType.GET_TAGS,MessageType.GET_RECIPES,MessageType.GET_MOD_LIST,MessageType.GET_MATERIALS,MessageType.GET_GTCEU).contains(request.messageType())){error(codec,output,request,"UNSUPPORTED_REQUEST","Command is not available");continue;}
                 if(!inFlight.compareAndSet(null,request.requestId())){error(codec,output,request,"BUSY","One synchronization request at a time");continue;}
                 worker.execute(()->{
                     try {
-                        if(request.messageType()==MessageType.GET_REGISTRIES) {
+                        final boolean scoped = request.messageType()==MessageType.GET_GTCEU;
+                        RuntimeData.Snapshot data = snapshot.get();
+                        if(request.messageType()==MessageType.GET_REGISTRIES || scoped) {
                             final var collectingStage=new AtomicReference<String>("Collecting on the server thread");
-                            final var capture=provider.capture(credentials.sessionId(),cancelled::get,collectingStage::set);pending.set(capture);
+                            final var capture=scoped ? provider.captureGregTech(credentials.sessionId(),cancelled::get,collectingStage::set)
+                                    : provider.capture(credentials.sessionId(),cancelled::get,collectingStage::set);
+                            pending.set(capture);
                             final long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(300);RuntimeData.Snapshot captured;
                             while(true){if(cancelled.get()||System.nanoTime()>deadline){capture.cancel(false);throw new IOException("Collection cancelled/timed out");}try{captured=capture.get(500,TimeUnit.MILLISECONDS);break;}catch(TimeoutException waiting){final var p=new JsonObject();p.addProperty("stage",collectingStage.get());codec.write(output,new ProtocolMessage(MessageType.SYNC_PROGRESS,request.requestId(),p));}}
                             pending.set(null);
-                            if(!captured.complete())throw new IOException("Collector returned partial snapshot");snapshot.set(captured);
+                            if(!captured.complete())throw new IOException("Collector returned partial snapshot");
+                            data=captured;
+                            if(!scoped)snapshot.set(captured);
                         }
-                        final var data=snapshot.get();if(data==null)throw new IOException("Request registries first");
+                        if(data==null)throw new IOException("Request registries first");
                         if(!provider.ready()||provider.generation()!=data.environment().generation())throw new IOException("Snapshot is stale after reload/world change; synchronize again");
                         final var meta=new JsonObject();meta.add("environment",ProtocolCodec.GSON.toJsonTree(data.environment()));meta.add("diagnostics",ProtocolCodec.GSON.toJsonTree(data.diagnostics()));
                         final Iterable<?> rows;final MessageType response;
                         switch(request.messageType()) {
-                            case GET_REGISTRIES -> {rows=data.registries();response=MessageType.REGISTRY_DATA;}
+                            case GET_REGISTRIES -> {rows=includeMachines ? data.registries() : data.registries().stream()
+                                    .filter(row->row.kind()!=RuntimeData.Kind.GTCEU_MACHINE).toList();response=MessageType.REGISTRY_DATA;}
                             case GET_TAGS -> {rows=data.tags();response=MessageType.TAG_DATA;}
                             case GET_RECIPES -> {rows=data.recipes();response=MessageType.RECIPE_DATA;}
                             case GET_MOD_LIST -> {rows=data.mods();response=MessageType.MOD_LIST_DATA;}
                             case GET_MATERIALS -> {rows=data.materials();response=MessageType.MATERIAL_DATA;}
+                            case GET_GTCEU -> {rows=java.util.stream.Stream.concat(
+                                    data.registries().stream().map(row->new RuntimeData.GregTechRow(row,null)),
+                                    data.recipes().stream().map(row->new RuntimeData.GregTechRow(null,row))).toList();response=MessageType.GTCEU_DATA;}
                             default -> throw new IOException("Unsupported request");
                         }
-                        new RecordTransfer().send(message->{if(message.messageType()==MessageType.SYNC_COMPLETED)inFlight.compareAndSet(request.requestId(),null);codec.write(output,message);},request.requestId(),response,data.snapshotId(),rows,meta,()->cancelled.get()||!provider.ready()||provider.generation()!=data.environment().generation());
+                        final long generation=data.environment().generation();
+                        new RecordTransfer().send(message->{if(message.messageType()==MessageType.SYNC_COMPLETED)inFlight.compareAndSet(request.requestId(),null);codec.write(output,message);},request.requestId(),response,data.snapshotId(),rows,meta,()->cancelled.get()||!provider.ready()||provider.generation()!=generation);
                     }catch(Exception failure){try{error(codec,output,request,"SYNC_FAILED",safeMessage(failure));}catch(IOException gone){cancelled.set(true);}}
                     finally{inFlight.compareAndSet(request.requestId(),null);}
                 });
@@ -101,7 +115,7 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
         final var hello=codec.read(input);if(hello.messageType()!=MessageType.HANDSHAKE||!hello.payload().keySet().equals(Set.of("clientNonce")))throw new ProtocolException("Handshake required");
         final String client=ProtocolCodec.required(hello.payload(),"clientNonce"),server=SessionCredentials.nonce();final var challenge=new JsonObject();challenge.addProperty("serverNonce",server);challenge.addProperty("sessionId",credentials.sessionId());challenge.addProperty("proof",credentials.proof("server",client,server));codec.write(output,new ProtocolMessage(MessageType.HANDSHAKE_RESPONSE,hello.requestId(),challenge));
         final var auth=codec.read(input);if(auth.messageType()!=MessageType.HANDSHAKE||!auth.payload().keySet().equals(Set.of("proof"))||!credentials.matches(credentials.proof("client",client,server),ProtocolCodec.required(auth.payload(),"proof")))throw new ProtocolException("Authentication failed");
-        final var ok=new JsonObject();ok.addProperty("authenticated",true);ok.addProperty("companionVersion",CompanionIdentity.version());final var capabilities=new ArrayList<>(List.of("materials-v1","resource-visuals-v1"));if(previews.available())capabilities.add("item-previews-v1");ok.add("capabilities",ProtocolCodec.GSON.toJsonTree(capabilities));ok.addProperty("previewContext",previews.context());codec.write(output,new ProtocolMessage(MessageType.HANDSHAKE_RESPONSE,auth.requestId(),ok));
+        final var ok=new JsonObject();ok.addProperty("authenticated",true);ok.addProperty("companionVersion",CompanionIdentity.version());final var capabilities=new ArrayList<>(List.of("materials-v1","resource-visuals-v1"));if(previews.available())capabilities.add("item-previews-v1");if(provider.supportsGregTechRefresh())capabilities.add("gtceu-refresh-v1");ok.add("capabilities",ProtocolCodec.GSON.toJsonTree(capabilities));ok.addProperty("previewContext",previews.context());codec.write(output,new ProtocolMessage(MessageType.HANDSHAKE_RESPONSE,auth.requestId(),ok));
     }
     private void error(final ProtocolCodec codec,final OutputStream output,final ProtocolMessage request,final String code,final String message)throws IOException {final var payload=new JsonObject();payload.addProperty("code",code);payload.addProperty("message",message);codec.write(output,new ProtocolMessage(MessageType.ERROR,request.requestId(),payload));}
     private String safeMessage(final Throwable error){Throwable cause=error;while(cause.getCause()!=null)cause=cause.getCause();return cause.getClass().getSimpleName()+": "+Objects.toString(cause.getMessage(),"Synchronization failed").replace(credentials.token(),"[redacted]");}

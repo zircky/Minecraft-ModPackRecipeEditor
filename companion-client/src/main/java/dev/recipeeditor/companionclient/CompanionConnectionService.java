@@ -28,6 +28,7 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
     private volatile Path previewInstance;
     private String companionVersion="";
     private boolean materialsSupported;
+    private volatile boolean gregTechRefreshSupported;
     private volatile boolean previewsSupported;
     private volatile String previewContext="";
     private final java.util.concurrent.atomic.AtomicLong previewRequested=new java.util.concurrent.atomic.AtomicLong(),previewSent=new java.util.concurrent.atomic.AtomicLong(),previewTransferred=new java.util.concurrent.atomic.AtomicLong(),previewFailed=new java.util.concurrent.atomic.AtomicLong();
@@ -68,7 +69,9 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
         final var auth=new JsonObject();auth.addProperty("proof",session.proof("client",nonce,server));final var response=request(MessageType.HANDSHAKE,auth,MessageType.HANDSHAKE_RESPONSE);
         if(!response.has("authenticated")||!response.get("authenticated").getAsBoolean())throw new ProtocolException("Authentication rejected");
         previewsSupported=response.has("capabilities")&&response.getAsJsonArray("capabilities").contains(new com.google.gson.JsonPrimitive("item-previews-v1"));previewContext=response.has("previewContext")?response.get("previewContext").getAsString():"";
-        companionVersion=ProtocolCodec.required(response,"companionVersion");materialsSupported=response.has("capabilities")&&response.getAsJsonArray("capabilities").contains(new com.google.gson.JsonPrimitive("materials-v1"));connected.setSoTimeout(15000);connected();
+        companionVersion=ProtocolCodec.required(response,"companionVersion");materialsSupported=response.has("capabilities")&&response.getAsJsonArray("capabilities").contains(new com.google.gson.JsonPrimitive("materials-v1"));
+        gregTechRefreshSupported=response.has("capabilities")&&response.getAsJsonArray("capabilities").contains(new com.google.gson.JsonPrimitive("gtceu-refresh-v1"));
+        connected.setSoTimeout(15000);connected();
     }
     public boolean itemPreviewsAvailable(){return status==CompanionConnectionStatus.CONNECTED&&previewsSupported;}
     public String previewContext(){return previewContext;}
@@ -129,8 +132,39 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
             finally{if(status==CompanionConnectionStatus.SYNCHRONIZING){closeSocket();state(cancelled?CompanionConnectionStatus.DISCONNECTED:CompanionConnectionStatus.ERROR);}}
         },worker);
     }
+    public boolean gregTechRefreshAvailable() {
+        return status==CompanionConnectionStatus.CONNECTED && gregTechRefreshSupported;
+    }
+
+    public CompletableFuture<Snapshot> refreshGregTech(final Snapshot base,final Consumer<String> progress) {
+        return CompletableFuture.supplyAsync(()->{
+            if(!gregTechRefreshAvailable())throw new CompletionException(new IOException("Connect an updated Companion for GTCEu refresh"));
+            try {
+                cancelled=false;
+                state(CompanionConnectionStatus.SYNCHRONIZING);
+                final var data=dataset(MessageType.GET_GTCEU,MessageType.GTCEU_DATA,GregTechRow.class,progress,
+                        System.nanoTime()+TimeUnit.SECONDS.toNanos(300),256L*1024*1024);
+                final var meta=data.completion();
+                final var environment=ProtocolCodec.GSON.fromJson(meta.get("environment"),Environment.class);
+                if(!environment.sessionId().equals(credentials.sessionId()) || runtimeProfiles.stream().noneMatch(profile->profile.matches(environment)))
+                    throw new ProtocolException("Unsupported or mismatched GTCEu runtime environment");
+                final var ping=request(MessageType.PING,new JsonObject(),MessageType.PONG);
+                if(!ping.get("ready").getAsBoolean()||ping.get("generation").getAsLong()!=environment.generation())
+                    throw new ProtocolException("Runtime reloaded during GTCEu refresh");
+                final var diagnostics=new ArrayList<String>();
+                meta.getAsJsonArray("diagnostics").forEach(message->diagnostics.add(message.getAsString()));
+                final var merged=new GregTechSnapshotRefresh().merge(base,ProtocolCodec.required(meta,"snapshotId"),environment,data.records(),diagnostics);
+                connected();
+                return merged;
+            } catch(Exception failure) { fail(failure);throw new AssertionError("unreachable"); }
+        },worker);
+    }
+
     private <T> RecordTransfer.Received<T> dataset(final MessageType request,final MessageType response,final Class<T> type,final Consumer<String> progress,final long deadline,final long byteBudget)throws IOException {
-        if(cancelled)throw new InterruptedIOException("Synchronization cancelled");progress.accept("Receiving "+request.name());final String id=UUID.randomUUID().toString();codec.write(socket.getOutputStream(),new ProtocolMessage(request,id,new JsonObject()));
+        if(cancelled)throw new InterruptedIOException("Synchronization cancelled");progress.accept("Receiving "+request.name());final String id=UUID.randomUUID().toString();
+        final var payload=new JsonObject();
+        if(request==MessageType.GET_REGISTRIES&&gregTechRefreshSupported)payload.addProperty("includeGregTechMachines",true);
+        codec.write(socket.getOutputStream(),new ProtocolMessage(request,id,payload));
         final long[] lastKeepalive={System.nanoTime()};
         return new RecordTransfer(byteBudget).receive(()->{
             if(cancelled||System.nanoTime()>deadline)throw new SocketTimeoutException("Synchronization deadline exceeded");

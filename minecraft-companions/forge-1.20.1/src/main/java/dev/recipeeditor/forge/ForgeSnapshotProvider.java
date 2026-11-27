@@ -19,13 +19,23 @@ public final class ForgeSnapshotProvider implements SnapshotProvider {
     public void stop(){invalidate();server=null;}
     @Override public boolean ready(){return server!=null;}
     @Override public long generation(){return generation;}
+    @Override public boolean supportsGregTechRefresh(){return true;}
     @Override public CompletableFuture<RuntimeData.Snapshot> capture(final String sessionId,final BooleanSupplier cancelled,final Consumer<String> progress) {
+        return capture(sessionId,cancelled,progress,false);
+    }
+    @Override public CompletableFuture<RuntimeData.Snapshot> captureGregTech(final String sessionId,
+            final BooleanSupplier cancelled,final Consumer<String> progress) {
+        return capture(sessionId,cancelled,progress,true);
+    }
+    private CompletableFuture<RuntimeData.Snapshot> capture(final String sessionId,final BooleanSupplier cancelled,
+            final Consumer<String> progress,final boolean gregTechOnly) {
         final var future=new CompletableFuture<RuntimeData.Snapshot>();final var current=server;
         if(current==null){future.completeExceptionally(new IllegalStateException("Open a local world / start a server first; remote client RecipeManager is not authoritative"));return future;}
-        final long expectedGeneration=generation;progress.accept("Collecting client texture/name metadata in bounded tick batches");
-        RuntimePresentation.capture().whenComplete((presentation,error)->{
+        final long expectedGeneration=generation;progress.accept(gregTechOnly ? "Collecting GTCEu registries and recipes" : "Collecting client texture/name metadata in bounded tick batches");
+        final var presentationTask=gregTechOnly ? CompletableFuture.completedFuture(Map.<String,Map<String,String>>of()) : RuntimePresentation.capture();
+        presentationTask.whenComplete((presentation,error)->{
             if(error!=null){future.completeExceptionally(error);return;}
-            current.execute(()->{try{if(future.isDone()||cancelled.getAsBoolean())return;if(active!=null)throw new IllegalStateException("Collection busy");if(current!=server||generation!=expectedGeneration)throw new IllegalStateException("Server changed during presentation capture");active=new CollectionJob(current,generation,sessionId,cancelled,progress,future,presentation);}catch(RuntimeException|LinkageError failure){future.completeExceptionally(failure);}});
+            current.execute(()->{try{if(future.isDone()||cancelled.getAsBoolean())return;if(active!=null)throw new IllegalStateException("Collection busy");if(current!=server||generation!=expectedGeneration)throw new IllegalStateException("Server changed during presentation capture");active=new CollectionJob(current,generation,sessionId,cancelled,progress,future,presentation,gregTechOnly);}catch(RuntimeException|LinkageError failure){future.completeExceptionally(failure);}});
         });return future;
     }
     public void tick() {
@@ -40,10 +50,25 @@ public final class ForgeSnapshotProvider implements SnapshotProvider {
         private final long generation;private final String session;private final BooleanSupplier cancelled;private final Consumer<String> progress;private final CompletableFuture<RuntimeData.Snapshot> future;
         private final List<RuntimeData.Registry> registries=new ArrayList<>();private final List<RuntimeData.Tag> tags=new ArrayList<>();private final List<RuntimeData.Recipe> recipes=new ArrayList<>();private final List<RuntimeData.Mod> mods;private final List<String> diagnostics=new ArrayList<>();private final Iterator<Runnable> jobs;private final int total;private int completed;
         private final List<RuntimeData.Material> materials=new ArrayList<>();
-        private CollectionJob(final MinecraftServer server,final long generation,final String session,final BooleanSupplier cancelled,final Consumer<String> progress,final CompletableFuture<RuntimeData.Snapshot> future,final Map<String,Map<String,String>> presentation) {
+        private CollectionJob(final MinecraftServer server,final long generation,final String session,final BooleanSupplier cancelled,final Consumer<String> progress,final CompletableFuture<RuntimeData.Snapshot> future,final Map<String,Map<String,String>> presentation,final boolean gregTechOnly) {
             this.generation=generation;this.session=session;this.cancelled=cancelled;this.progress=progress;this.future=future;
             mods=ModList.get().getMods().stream().map(m->new RuntimeData.Mod(m.getModId(),m.getVersion().toString(),m.getDisplayName())).toList();
-            final var tasks=new ArrayList<Runnable>();tasks.addAll(new RuntimeRegistryScanner().jobs(registries::add,presentation));tasks.addAll(new GregTechMaterialCollector().jobs(materials::add,diagnostics));tasks.addAll(new RuntimeTagCollector().jobs(server,tags::add));tasks.addAll(new RuntimeRecipeScanner().jobs(server,recipes::add,diagnostics));if(presentation.isEmpty())diagnostics.add("Client presentation unavailable: dedicated server/headless snapshot; runtime textures may be required");if(tasks.size()>500000)throw new IllegalStateException("Runtime collection record limit");total=tasks.size();jobs=tasks.iterator();
+            final var tasks=new ArrayList<Runnable>();
+            if(gregTechOnly) {
+                final var registry=new GregTechMachineMetadata().collect();
+                if(registry.types().isEmpty())throw new IllegalStateException("GTCEu recipe type registry unavailable");
+                if(!registry.machineRegistryAvailable())throw new IllegalStateException("GTCEu machine registry unavailable");
+                registries.addAll(registry.types().values());
+                registries.addAll(registry.machines());
+            } else {
+                tasks.addAll(new RuntimeRegistryScanner().jobs(registries::add,presentation));
+                tasks.addAll(new GregTechMaterialCollector().jobs(materials::add,diagnostics));
+                tasks.addAll(new RuntimeTagCollector().jobs(server,tags::add));
+                if(presentation.isEmpty())diagnostics.add("Client presentation unavailable: dedicated server/headless snapshot; runtime textures may be required");
+            }
+            tasks.addAll(new RuntimeRecipeScanner().jobs(server,recipes::add,diagnostics,gregTechOnly));
+            if(tasks.size()>500000)throw new IllegalStateException("Runtime collection record limit");
+            total=tasks.size();jobs=tasks.iterator();
         }
         private RuntimeData.Snapshot snapshot() {return new RuntimeData.Snapshot(2,UUID.randomUUID().toString(),true,new RuntimeData.Environment(session,FMLPaths.GAMEDIR.get().toAbsolutePath().normalize().toString(),"1.20.1","FORGE",FMLLoader.versionInfo().forgeVersion(),dev.recipeeditor.companionprotocol.CompanionIdentity.version(),generation,java.time.Instant.now().toString()),registries,tags,recipes,mods,diagnostics,materials);}
     }

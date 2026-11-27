@@ -12,14 +12,18 @@ import java.util.function.Consumer;
 
 public final class RuntimeRecipeScanner {
     public List<Runnable> jobs(final MinecraftServer server,final Consumer<RuntimeData.Recipe> output,final List<String> diagnostics) {
+        return jobs(server, output, diagnostics, false);
+    }
+    List<Runnable> jobs(final MinecraftServer server,final Consumer<RuntimeData.Recipe> output,final List<String> diagnostics,
+            final boolean gregTechOnly) {
         final var adapters=new ArrayList<RuntimeRecipeAdapter>();
         final var recipes=new LinkedHashMap<String,Recipe<?>>();
         final var variants=new LinkedHashMap<String,List<Recipe<?>>>();
         final var managerIds=new HashSet<String>();
-        server.getRecipeManager().getRecipes().forEach(recipe->{recipes.put(recipe.getId().toString(),recipe);managerIds.add(recipe.getId().toString());});
         if(ModList.get().isLoaded("gtceu")) {
             try {
                 final var gt=new GregTechRuntimeRecipeAdapter();adapters.add(gt);
+                addManagerRecipes(server,recipes,managerIds,gregTechOnly ? gt::supports : recipe -> true);
                 for(final var recipe:gt.additionalRecipes()) {
                     final String id=recipe.getId().toString();final var old=recipes.putIfAbsent(id,recipe);
                     if(old!=null&&old!=recipe) {
@@ -29,9 +33,11 @@ public final class RuntimeRecipeScanner {
                     }
                 }
             }catch(ReflectiveOperationException|RuntimeException|LinkageError unavailable) {
+                if(gregTechOnly)throw new IllegalStateException("GTCEu recipe collection incomplete",unavailable);
                 diagnostics.add("GT enumeration unavailable: "+unavailable.getClass().getSimpleName()+" "+unavailable.getMessage());
             }
         }else diagnostics.add("GTCEu absent; GT runtime collection not performed");
+        if(!gregTechOnly && managerIds.isEmpty())addManagerRecipes(server,recipes,managerIds,recipe -> true);
         adapters.add(new VanillaRecipeAdapter());adapters.add(new GenericRecipeAdapter());
         variants.forEach((id,values)->diagnostics.add("Runtime ID "+id+" has "+values.size()+" additional category/proxy definitions; variants retained, machine winner not inferred"));
         final var jobs=new ArrayList<Runnable>();
@@ -54,6 +60,15 @@ public final class RuntimeRecipeScanner {
             output.accept(new RuntimeData.Recipe(primary.id(),primary.type(),primary.serializer(),primary.runtimeClass(),primary.adapter(),alternatives.size()>0?RuntimeData.Support.PARTIALLY_SUPPORTED:primary.status(),properties,origin,notes));
         }));
         return jobs;
+    }
+    private void addManagerRecipes(final MinecraftServer server,final Map<String,Recipe<?>> recipes,
+            final Set<String> managerIds,final java.util.function.Predicate<Recipe<?>> filter) {
+        for(final var recipe:server.getRecipeManager().getRecipes()) {
+            if(!filter.test(recipe))continue;
+            final String id=recipe.getId().toString();
+            recipes.put(id,recipe);
+            managerIds.add(id);
+        }
     }
     private Optional<dev.recipeeditor.companionprotocol.ItemStackDescriptor> stack(final Recipe<?> recipe){
         try {
