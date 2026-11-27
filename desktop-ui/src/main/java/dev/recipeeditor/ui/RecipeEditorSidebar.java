@@ -150,6 +150,8 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
         if(value.validation().recipe()==null){visual.getChildren().add(new Label("Repair the recipe using Raw JSON; validation details are shown below."));return;}
         if(!canAuthor(value.validation().recipe())) {
             visual.getChildren().add(new Label("Read-only mod adapter: authoring/export require a separately verified implementation."));
+            machines.stream().filter(machine->machine.id().toString().equals(value.type())).findFirst()
+                    .ifPresent(machine->visual.getChildren().add(new GregTechMachineSelector(machines,machine.id(),ignored->{},false)));
             layoutResolver.resolve(value.validation().recipe()).ifPresent(model->visual.getChildren().add(new RecipeLayoutRenderer(model,discovery,textures,slotSize,language,RecipeLayoutRenderer.Mode.VIEWER,null)));
             return;
         }

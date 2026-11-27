@@ -156,6 +156,16 @@ public final class MainWindow {
     exportButton.setDisable(true);
     final var integrationInfo = new Button("GregTech capabilities");
     integrationInfo.setOnAction(event -> {
+      final var snapshot = runtime.gregTechSnapshot();
+      if (snapshot.isPresent()) {
+        final var details = new UiTheme().apply(new Alert(Alert.AlertType.INFORMATION, "", ButtonType.OK));
+        details.initOwner(stage);
+        details.setHeaderText("GregTech registry and recipe capabilities");
+        details.getDialogPane().setContent(new GregTechCapabilitiesView(snapshot.orElseThrow()));
+        details.setResizable(true);
+        details.showAndWait();
+        return;
+      }
       final var registry = new dev.recipeeditor.integrations.api.IntegrationRegistry();
       registry.register(new dev.recipeeditor.integrations.gregtech.GregTechIntegration());
       final var context = imported == null ? new dev.recipeeditor.integrations.api.IntegrationContext("UNKNOWN", ModLoaderType.UNKNOWN, Map.of(), Map.of()) : dev.recipeeditor.integrations.api.IntegrationContext.from(imported.modpack());
@@ -656,13 +666,14 @@ public final class MainWindow {
       if (!document.modpackDirectory().toAbsolutePath().normalize().equals(pack.selectedDirectory().toAbsolutePath().normalize()))
         throw new IllegalStateException("Saved project references a different modpack; re-open it before export");
       return new Object[]{document, workspace};
-    }).whenComplete((loaded, error) -> Platform.runLater(() -> {
+    }).thenCombine(runtime.gregTechExportSchemas(), (loaded, schemas) -> Map.entry(loaded,schemas)).whenComplete((inputs, error) -> Platform.runLater(() -> {
       if (closed || request != generation) return;
       if (error != null) {
         setBusy(false);
         new UiTheme().apply(new Alert(Alert.AlertType.ERROR, rootMessage(error), ButtonType.OK)).showAndWait();
         return;
       }
+      final var loaded=inputs.getKey();
       editorTasks.submit(() -> ((ProjectDocument) loaded[0]).materialize(current.validator(), file), saved -> {
         setBusy(false);
         if (closed || request != generation) return;
@@ -678,7 +689,7 @@ public final class MainWindow {
           copies.add(originals.getFirst());
         }
         final var blocked = current.conflicts().stream().map(SourceConflict::recipeId).collect(java.util.stream.Collectors.toSet());
-        new ExportWizard(stage, exports, pack, current.authoringBases(), saved, file, blocked, (ExportWorkspace) loaded[1], selected == null ? Set.of() : Set.of(selected.id()), format, copies, openDirectory).show();
+        new ExportWizard(stage, exports, pack, current.authoringBases(), saved, file, blocked, (ExportWorkspace) loaded[1], selected == null ? Set.of() : Set.of(selected.id()), format, copies, openDirectory,inputs.getValue()).show();
         status.setText("Export uses the project snapshot saved on disk. Unsaved edits are excluded.");
       }, failure -> {
         setBusy(false);

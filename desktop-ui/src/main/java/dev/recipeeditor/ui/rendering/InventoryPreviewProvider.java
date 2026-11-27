@@ -61,7 +61,7 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     public InventoryPreviewProvider(){this(dev.recipeeditor.core.ApplicationDirectories.current().cache().resolve("item-previews-v1"));}
     InventoryPreviewProvider(final Path directory){disk=new PersistentItemPreviews(directory);worker.scheduleWithFixedDelay(this::poll,2,2,TimeUnit.SECONDS);}
     public void bindSnapshot(final RegistryIndex registry,final RuntimeData.Snapshot data,final String fingerprint){
-        snapshot=new SnapshotScope(registry,String.join("|",data.environment().minecraftVersion(),fingerprint,data.snapshotId(),"native-renderer-1"),
+        snapshot=new SnapshotScope(registry,String.join("|",data.environment().minecraftVersion(),fingerprint,data.previewScopeId(),"native-renderer-1"),
                 data.environment().sessionId(),Path.of(data.environment().sourceInstance()).toAbsolutePath().normalize());
         notifyViews();
     }

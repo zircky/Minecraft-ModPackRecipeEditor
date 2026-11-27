@@ -32,6 +32,13 @@ final class GregTechMachineReplacementExportTest {
                 ExportFormat.KUBEJS,Map.of("gtceu","7.1.4","kubejs","2001.6.4-build.120"),List.of(),OverwritePolicy.REFUSE);
         final var plan=fixtures.planner.plan(fixtures.request(context));
         assertTrue(plan.valid(),plan.diagnostics().toString());
+        final var withoutSchema=new ExportContext(context.modpack(),context.originals(),context.savedChanges(),
+                context.projectFile(),context.profile(),context.previousManifests(),context.blockedIds(),
+                context.allowSourceDirectory(),Map.of("gtceu:assembler","OBSERVED","gtceu:macerator","ABSENT"));
+        final var rejected=fixtures.planner.plan(fixtures.request(withoutSchema));
+        assertFalse(rejected.valid());
+        assertTrue(rejected.files().isEmpty());
+        assertTrue(rejected.diagnostics().stream().anyMatch(diagnostic->diagnostic.message().contains("KubeJS schema not confirmed for gtceu:macerator")));
         final String script=plan.files().values().stream().filter(value->value.contains("ServerEvents.recipes")).findFirst().orElseThrow();
         final int remove=script.indexOf("event.remove({id: \"test:assembler/original\"})");
         final int add=script.indexOf("event.recipes.gtceu.macerator(\"test:new\")");

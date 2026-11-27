@@ -10,7 +10,6 @@ public final class KubeJsJavaScriptExporter implements RecipeExporter {
         final String version=new KubeJsCompatibility().check(context);if(!version.isEmpty())return ExportCapability.unsupported(version);
         final String error=new VanillaExportSupport().checkKubeJs(change,context);
         if(error.isEmpty())return ExportCapability.supported("JavaScript: exact-ID remove for UPDATE/DELETE; lossless event.custom(JSON).id for Vanilla serializers. Other scripts can override/remove the result.");
-        if(!context.modVersion("kubejs").equals("2001.6.4-build.120"))return ExportCapability.unsupported(error+"; custom/GT codecs are not verified with this KubeJS build");
         if(new Gtceu714Adapter().recognizes(change,context))return new Gtceu714Adapter().check(change,context);
         return ExportCapability.unsupported(error);
     }

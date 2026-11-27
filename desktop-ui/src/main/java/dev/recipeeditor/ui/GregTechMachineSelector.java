@@ -16,6 +16,10 @@ final class GregTechMachineSelector extends VBox {
         final var search=new TextField();
         search.setPromptText("Search discovered machine types");
         final var rows=new FilteredList<>(FXCollections.observableArrayList(machines));
+        final var namespace=new ComboBox<String>();
+        namespace.getItems().add("All namespaces");
+        namespace.getItems().addAll(machines.stream().map(machine->machine.id().namespace()).distinct().sorted().toList());
+        namespace.getSelectionModel().selectFirst();
         final var combo=new ComboBox<>(rows);
         combo.setId("gt-machine-type");
         combo.setMaxWidth(Double.MAX_VALUE);
@@ -28,16 +32,22 @@ final class GregTechMachineSelector extends VBox {
         combo.valueProperty().addListener((observable,old,value)->{
             apply.setDisable(!editable||value==null||value.id().equals(selected));
             details.setText(value==null?"No machine selected.":value.id()+" · Source: "+value.sourceMod()
+                    +" · "+(value.confirmed()?"Captured GTCEu registry":"Legacy snapshot evidence")
+                    +"\nMachines: "+value.registeredMachines().size()+" · Recipes: "+value.recipeCount()
                     +"\n"+(value.limits().isEmpty()?"No verified limits in this snapshot":new TreeMap<>(value.limits()).toString())
                     +(editable?"":"\nInspection only for this project/adapter."));
         });
-        search.textProperty().addListener((observable,old,value)->{
-            final String query=value.strip().toLowerCase(Locale.ROOT);
-            rows.setPredicate(machine->machine.id().toString().contains(query)||machine.label().toLowerCase(Locale.ROOT).contains(query));
-        });
+        final Runnable filter=()->{
+            final String query=search.getText().strip().toLowerCase(Locale.ROOT);
+            final String selectedNamespace=namespace.getValue();
+            rows.setPredicate(machine->("All namespaces".equals(selectedNamespace)||machine.id().namespace().equals(selectedNamespace))
+                    &&(machine.id().toString().contains(query)||machine.label().toLowerCase(Locale.ROOT).contains(query)));
+        };
+        search.textProperty().addListener((observable,old,value)->filter.run());
+        namespace.valueProperty().addListener((observable,old,value)->filter.run());
         machines.stream().filter(machine->machine.id().equals(selected)).findFirst().ifPresent(combo::setValue);
         apply.setOnAction(event->{if(combo.getValue()!=null)onChange.accept(combo.getValue());});
-        getChildren().addAll(new Label("Machine Recipe Type"),search,combo,details);
+        getChildren().addAll(new Label("Machine Recipe Type"),search,namespace,combo,details);
         if(editable)getChildren().add(apply);
     }
 

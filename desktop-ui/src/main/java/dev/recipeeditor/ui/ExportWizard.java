@@ -30,6 +30,7 @@ public final class ExportWizard {
     private final Set<ResourceLocation> blocked;
     private final List<RecipeDefinition> copies;
     private final Consumer<Path> openDirectory;
+    private final Map<String,String> gregTechSchemas;
     private ExportWorkspace workspace;
     private final ComboBox<ExportProfile> profiles = new ComboBox<>();
     private final TextField name = new TextField("Development"), target = new TextField();
@@ -62,10 +63,18 @@ public final class ExportWizard {
             final RecipeIndex originals, final RecipeChangeSet saved, final Path project, final Set<ResourceLocation> blocked,
             final ExportWorkspace workspace, final Set<ResourceLocation> selection, final ExportFormat initialFormat,
             final List<RecipeDefinition> copies, final Consumer<Path> openDirectory) {
+        this(owner,service,modpack,originals,saved,project,blocked,workspace,selection,initialFormat,copies,openDirectory,Map.of());
+    }
+
+    public ExportWizard(final Window owner, final RecipeExportService service, final ModpackDefinition modpack,
+            final RecipeIndex originals, final RecipeChangeSet saved, final Path project, final Set<ResourceLocation> blocked,
+            final ExportWorkspace workspace, final Set<ResourceLocation> selection, final ExportFormat initialFormat,
+            final List<RecipeDefinition> copies, final Consumer<Path> openDirectory,final Map<String,String> gregTechSchemas) {
         this.service=service; this.modpack=modpack; this.originals=originals; this.saved=saved; this.project=project;
         profileMinecraft=modpack.minecraftVersion().value();profileLoader=modpack.loader().type().name();
         version.setText("Profile target: "+profileMinecraft+" / "+profileLoader);
         this.blocked=Set.copyOf(blocked); this.workspace=workspace; this.copies=List.copyOf(copies); this.openDirectory=openDirectory;
+        this.gregTechSchemas=Map.copyOf(gregTechSchemas);
         stage.initOwner(owner); stage.initModality(Modality.WINDOW_MODAL); stage.setTitle("Recipe Export Wizard — saved project changes");
         kubeJsMode.setValue(KubeJsExportMode.AUTO);format.setValue(initialFormat); overwrite.setValue(OverwritePolicy.REFUSE);
         profiles.setCellFactory(list -> profileCell()); profiles.setButtonCell(profileCell());
@@ -137,7 +146,7 @@ public final class ExportWizard {
     private SplitPane filePreview() {files.getSelectionModel().selectedItemProperty().addListener((o,a,b)->{content.setText(plan==null||b==null?"":plan.files().getOrDefault(b,"This previously generated file will be removed after its ownership hash is rechecked."));content.positionCaret(0);}); return new SplitPane(files,content);}
     private ExportProfile profile() {return new ExportProfile(profileId,name.getText(),Path.of(target.getText()),format.getValue(),overwrite.getValue(),true,profileMinecraft,profileLoader,kubeJsMode.getValue());}
     private void loadProfile(final ExportProfile p) {loading=true;profileMinecraft=p.minecraftVersion();profileLoader=p.loader();version.setText("Profile target: "+profileMinecraft+" / "+profileLoader);profileId=p.id();name.setText(p.name());target.setText(p.targetDirectory().toString());format.setValue(p.preferredFormat());kubeJsMode.setValue(p.kubeJsMode());overwrite.setValue(p.overwritePolicy());loading=false;invalidate();}
-    private ExportRequest request() {final var context=new ExportContext(modpack,originals,saved,project,profile(),workspace.manifests(),blocked,sourceConsent.isSelected());return new ExportRequest(context,changes.getSelectionModel().getSelectedItems().stream().map(RecipeChange::id).collect(Collectors.toSet()),choices,copies);}
+    private ExportRequest request() {final var context=new ExportContext(modpack,originals,saved,project,profile(),workspace.manifests(),blocked,sourceConsent.isSelected(),gregTechSchemas);return new ExportRequest(context,changes.getSelectionModel().getSelectedItems().stream().map(RecipeChange::id).collect(Collectors.toSet()),choices,copies);}
     private void buildPreview(final boolean showFiles) {
         try {final var request=request();setBusy(true);status.setText("Validating saved changes and generating preview; no files are written…");progress.setProgress(-1);
             service.dryRun(request).whenComplete((result,error)->Platform.runLater(()->{setBusy(false);progress.setProgress(0);if(error!=null){failed(error);return;}plan=result;reviewed.setSelected(false);planned.getItems().setAll(result.recipes());files.getItems().setAll(result.files().keySet());result.obsoleteFiles().forEach(path->files.getItems().add(path));files.getSelectionModel().selectFirst();content.setText(files.getSelectionModel().getSelectedItem()==null?"No generated files. See Diagnostics.":result.files().getOrDefault(files.getSelectionModel().getSelectedItem(),"This obsolete file will be removed after its ownership hash is rechecked."));content.positionCaret(0);diagnostics.setText(describe(result.diagnostics())+"\n\nOverwrites (existing hashes):\n"+result.expectedHashes()+"\n\nRemovals:\n"+result.obsoleteFiles());status.setText("Dry Run: "+result.recipes().stream().filter(r->r.capability().supported()).count()+" supported / "+result.recipes().size()+" selected; "+result.files().size()+" generated files. "+(result.valid()?"Review files before Export.":"Errors block Export; see Diagnostics."));tabs.getSelectionModel().select(showFiles?2:1);updateButtons();}));
