@@ -98,3 +98,7 @@
 ## Phase 26 — Превью вариантов ItemStack
 
 - [Blood Magic, кэш и аудит ISG](PHASE26_REPORT.md)
+
+## Phase 27 — Динамический реестр GregTech
+
+- [Причина, архитектура и проверка](PHASE27_REPORT.md)
