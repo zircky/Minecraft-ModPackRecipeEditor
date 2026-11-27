@@ -75,7 +75,7 @@ final class NonGregTechCoverageTest {
             lines.add(String.join("\t",key.type(),key.serializer(),ids.isEmpty()?"UNKNOWN":String.join(",",ids),
                     ""+n.count(),""+n.nativeLayout(),""+n.generic(),""+missing,""+n.inputs(),""+n.outputs(),""+n.properties(),""+n.editable(),
                     n.editable()>0?"Validate specific operation in Export Wizard":"No verified runtime draft",
-                    missing==0?"":"No recognized semantic layout in preserved evidence"));
+                    missing==0?"—":"No recognized semantic layout in preserved evidence"));
         });
         lines.add("# Excluded GTCEu recipe rows: "+excluded);
         lines.add("# Observed non-GTCEu types: "+counts.keySet().stream().map(Key::type).distinct().count());

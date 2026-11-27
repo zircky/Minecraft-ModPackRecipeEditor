@@ -90,3 +90,7 @@
 - [Правая панель и смена типа машины GregTech](PHASE24_SIDEBAR_REPORT.md)
 - [Единый статический и Runtime-каталог](PHASE24_UNIFIED_REPORT.md)
 - [Рендеринг предметов и постоянный кэш](PHASE24_RENDERING_REPORT.md)
+
+## Phase 25 — Визуализация рецептов вне GregTech
+
+- [Архитектура и результаты](PHASE25_REPORT.md)
