@@ -76,7 +76,7 @@ final class GregTechRecipeVisualization {
         property(properties,"Duration (ticks)","duration",payload,captured);
         property(properties,"Energy input (EU/t)","inputEUt",payload,captured);
         property(properties,"Energy output (EU/t)","outputEUt",payload,captured);
-        for(final String key:List.of("recipeConditions","conditions","data","inputChanceLogics","outputChanceLogics",
+        for(final String key:List.of("recipeConditions","conditions","data","dataSnbt","researchData","inputChanceLogics","outputChanceLogics",
                 "tickInputChanceLogics","tickOutputChanceLogics","kubejs:actions"))property(properties,key,key,payload,captured);
         if(groups.isEmpty()&&properties.isEmpty())return Optional.empty();
         final var layout=new RecipeMachineLayout(Style.BATCH,groups,properties,Optional.empty());

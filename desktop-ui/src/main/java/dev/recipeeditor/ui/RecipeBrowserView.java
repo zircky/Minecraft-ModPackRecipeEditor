@@ -829,6 +829,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     if(observed!=null) {
       messages.addAll(observed.diagnostics());
       messages.addAll(observed.runtime().diagnostics());
+      final var extraction=observed.runtime().properties().get("gtExtraction");
+      if(extraction!=null)messages.add("GTCEu extraction: "+extraction);
     }
     if(gregTech&&observed!=null&&recipe.inputs().isEmpty()&&recipe.outputs().isEmpty())
       messages.add("The snapshot has no decoded GTCEu ingredient data. Use Runtime → Refresh GregTech Data with an updated Companion.");
