@@ -38,6 +38,9 @@ public final class RuntimeRecipeScanner {
         recipes.forEach((id,recipe)->jobs.add(()->{
             final var primary=convert(recipe,server,adapters);
             final var properties=primary.properties();final var notes=new ArrayList<>(primary.diagnostics());
+            if(primary.serializer().equals("bloodmagic:soulforge")
+                    &&primary.runtimeClass().equals("wayoftime.bloodmagic.recipe.RecipeTartaricForge"))
+                stack(recipe).ifPresent(result->properties.add("observedOutputStack",ProtocolCodec.GSON.toJsonTree(result)));
             if(primary.adapter().equals("generic")&&!primary.type().startsWith("gtceu:")&&!primary.serializer().startsWith("gtceu:")
                     &&!primary.runtimeClass().startsWith("com.gregtechceu.gtceu."))
                 candidate(recipe,server,primary.serializer()).ifPresent(json->{
@@ -51,6 +54,18 @@ public final class RuntimeRecipeScanner {
             output.accept(new RuntimeData.Recipe(primary.id(),primary.type(),primary.serializer(),primary.runtimeClass(),primary.adapter(),alternatives.size()>0?RuntimeData.Support.PARTIALLY_SUPPORTED:primary.status(),properties,origin,notes));
         }));
         return jobs;
+    }
+    private Optional<dev.recipeeditor.companionprotocol.ItemStackDescriptor> stack(final Recipe<?> recipe){
+        try {
+            final Object output=recipe.getClass().getMethod("getOutput").invoke(recipe);
+            if(!(output instanceof net.minecraft.world.item.ItemStack stack)||stack.isEmpty())return Optional.empty();
+            final var key=net.minecraftforge.registries.ForgeRegistries.ITEMS.getKey(stack.getItem());
+            if(key==null)return Optional.empty();
+            final String nbt=stack.hasTag()?stack.getTag().toString():"";
+            final var format=nbt.isEmpty()?dev.recipeeditor.companionprotocol.ItemStackDescriptor.PayloadFormat.NONE
+                    :dev.recipeeditor.companionprotocol.ItemStackDescriptor.PayloadFormat.SNBT;
+            return Optional.of(new dev.recipeeditor.companionprotocol.ItemStackDescriptor(key.toString(),stack.getCount(),format,nbt,"1.20.1"));
+        }catch(ReflectiveOperationException|IllegalArgumentException unavailable){return Optional.empty();}
     }
     private Optional<JsonObject> candidate(final Recipe<?> recipe,final MinecraftServer server,final String serializer){
         final var id=recipe.getId();

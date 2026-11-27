@@ -44,7 +44,7 @@ public final class RecipeDisplayNameResolver {
                 ? ru?"Динамический результат":"Dynamic result" : ru?"Неизвестный результат":"Unknown result";
     }
     private Optional<Output> reference(final RecipeOutput value) {
-        if(value instanceof RecipeOutput.Fixed fixed)return Optional.of(new Output(ResourceKind.ITEM,fixed.id(),fixed.count(),
+        if(value instanceof RecipeOutput.Fixed fixed&&!fixed.rawDetails().contains("\"components\""))return Optional.of(new Output(ResourceKind.ITEM,fixed.id(),fixed.count(),
                 fixed.rawDetails().contains("\"nbt")?RecipeSlotContent.parse(fixed.rawDetails()).nbt():""));
         if(value instanceof RecipeOutput.Capability capability) {
             final var kind=capability.capability().equals("item")?ResourceKind.ITEM:capability.capability().equals("fluid")?ResourceKind.FLUID:null;

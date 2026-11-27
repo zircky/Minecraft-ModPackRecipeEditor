@@ -21,6 +21,7 @@ public record RecipeSlotContent(Kind kind, ResourceLocation id, long amount, Lis
         }
         final long amount=node.path("count").asLong(node.path("amount").asLong(1));
         if(amount<1)throw new IllegalArgumentException("Positive amount required");
+        if(node.has("components"))return new RecipeSlotContent(Kind.UNKNOWN,null,amount,List.of(),RecipeSlotState.UNKNOWN);
         if(node.isTextual())return new RecipeSlotContent(Kind.ITEM,ResourceLocation.parse(node.asText()),amount,List.of(),RecipeSlotState.FILLED);
         for(final var kind:List.of(Kind.ITEM,Kind.BLOCK,Kind.FLUID,Kind.CHEMICAL,Kind.TAG)) {
             final String key=kind.name().toLowerCase(Locale.ROOT);

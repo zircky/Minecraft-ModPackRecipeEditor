@@ -41,7 +41,7 @@ final class RuntimeRecipeCatalog {
                 else if (singleStatic) bases.add(entry.staticDefinitions().getFirst());
                 else incompatible.add(entry.id());
             } else if (singleStatic && entry.staticDefinitions().getFirst().type().displayId().equals(observed.serializer())) {
-                visible.add(entry.staticDefinitions().getFirst());
+                visible.add(observedOutput(entry.staticDefinitions().getFirst(),observed.properties()));
             } else {
                 visible.add(inspect(entry));
             }
@@ -81,16 +81,16 @@ final class RuntimeRecipeCatalog {
             if(serializer.location().filter(modded::supports).isPresent()){
                 try {
                     final var recipe=modded.parse(context).recipe();
-                    if(recipe.layout().machine().isPresent())return recipe;
+                    if(recipe.layout().machine().isPresent())return observedOutput(recipe,state);
                     final var adapter=modded.find(serializer.location().orElseThrow()).orElseThrow();
                     if(adapter.capabilities(recipe).supports(dev.recipeeditor.integrations.api.RecipeTypeCapabilities.Feature.CAN_VIEW))
-                        return new RecipeDefinition(recipe.id(),recipe.type(),recipe.inputs(),recipe.outputs(),
+                        return observedOutput(new RecipeDefinition(recipe.id(),recipe.type(),recipe.inputs(),recipe.outputs(),
                                 new RecipeLayout(recipe.layout().pattern(),recipe.layout().slots(),Optional.of(adapter.layout(recipe))),
-                                recipe.properties(),recipe.source(),recipe.rawJson(),recipe.status(),recipe.diagnostics());
+                                recipe.properties(),recipe.source(),recipe.rawJson(),recipe.status(),recipe.diagnostics()),state);
                 }catch(RuntimeException invalid){ /* Retain original observation and diagnostics. */ }
             }
             final var explicit=machineSchemas.explicitLayout(context);
-            if(explicit.isPresent())return explicit.get();
+            if(explicit.isPresent())return observedOutput(explicit.get(),state);
         }
         final var inputs = new ArrayList<IngredientDefinition>();
         final var outputs = new ArrayList<RecipeOutput>();
@@ -127,8 +127,32 @@ final class RuntimeRecipeCatalog {
         } catch (RuntimeException malformed) {
             properties.add(new RecipeProperty("Runtime projection", "Some properties could not be interpreted; see the normalized payload."));
         }
-        return new RecipeDefinition(entry.id(),new RecipeTypeDefinition(type),inputs,outputs,new RecipeLayout(),properties,source,
-                state.toString(),RecipeParseStatus.PARTIALLY_PARSED,List.of());
+        return observedOutput(new RecipeDefinition(entry.id(),new RecipeTypeDefinition(type),inputs,outputs,new RecipeLayout(),properties,source,
+                state.toString(),RecipeParseStatus.PARTIALLY_PARSED,List.of()),state);
+    }
+
+    private RecipeDefinition observedOutput(final RecipeDefinition base,final JsonObject properties){
+        if(!properties.has("observedOutputStack"))return base;
+        try {
+            final var descriptor=dev.recipeeditor.companionprotocol.ProtocolCodec.GSON.fromJson(properties.get("observedOutputStack"),
+                    dev.recipeeditor.companionprotocol.ItemStackDescriptor.class);
+            final var raw=new JsonObject();
+            raw.addProperty("item",descriptor.resourceId());raw.addProperty("count",descriptor.amount());
+            if(descriptor.format()==dev.recipeeditor.companionprotocol.ItemStackDescriptor.PayloadFormat.SNBT)
+                raw.addProperty("nbt",descriptor.payload());
+            if(descriptor.format()==dev.recipeeditor.companionprotocol.ItemStackDescriptor.PayloadFormat.DATA_COMPONENTS)
+                raw.addProperty("components",descriptor.payload());
+            final var output=new RecipeOutput.Fixed(ResourceLocation.parse(descriptor.resourceId()),descriptor.amount(),false,raw.toString());
+            final var old=base.layout();
+            final var machine=old.machine().map(layout->{
+                final var groups=new ArrayList<>(layout.groups().stream().filter(group->group.direction()!=RecipeMachineLayout.Direction.OUTPUT).toList());
+                groups.add(new RecipeMachineLayout.Group("Observed output",RecipeMachineLayout.Direction.OUTPUT,
+                        List.of(new RecipeMachineLayout.Slot(RecipeMachineLayout.SlotKind.ITEM,"Result",raw.toString()))));
+                return new RecipeMachineLayout(layout.style(),groups,layout.properties(),layout.brew());
+            });
+            return new RecipeDefinition(base.id(),base.type(),base.inputs(),List.of(output),new RecipeLayout(old.pattern(),old.slots(),machine),
+                    base.properties(),base.source(),base.rawJson(),base.status(),base.diagnostics());
+        }catch(RuntimeException invalid){return base;}
     }
 
     private void slots(final JsonObject state, final String role, final List<IngredientDefinition> inputs, final List<RecipeOutput> outputs) {
