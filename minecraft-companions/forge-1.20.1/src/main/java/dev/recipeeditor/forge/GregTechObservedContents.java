@@ -10,7 +10,10 @@ import java.util.*;
 final class GregTechObservedContents {
     record Capture(JsonObject payload, JsonObject diagnostics, boolean complete) {}
     private final Class<?> recipeClass, capabilityClass, contentClass, serializerClass, conditionClass;
-    private final Method value, chance, maxChance, toJson;
+    private interface Accessor { Object get(Object instance) throws ReflectiveOperationException; }
+    private final Accessor value, chance, maxChance;
+    private final java.lang.reflect.Field capabilityId;
+    private final Method toJson;
     private final Map<Object,Codec<Object>> codecs=new IdentityHashMap<>();
 
     GregTechObservedContents(final Class<?> recipeClass) throws ReflectiveOperationException {
@@ -20,10 +23,19 @@ final class GregTechObservedContents {
         contentClass=Class.forName(api+"recipe.content.Content");
         serializerClass=Class.forName(api+"recipe.content.IContentSerializer");
         conditionClass=Class.forName(api+"recipe.RecipeCondition");
-        value=contentClass.getMethod("content");
-        chance=contentClass.getMethod("chance");
-        maxChance=contentClass.getMethod("maxChance");
+        value=accessor("content");
+        chance=accessor("chance");
+        maxChance=accessor("maxChance");
+        capabilityId=capabilityId();
         toJson=serializerClass.getMethod("toJson",Object.class);
+    }
+    private Accessor accessor(final String name)throws ReflectiveOperationException {
+        try { return contentClass.getMethod(name)::invoke; }
+        catch(NoSuchMethodException legacy){return contentClass.getField(name)::get;}
+    }
+    private java.lang.reflect.Field capabilityId()throws NoSuchFieldException {
+        try{return capabilityClass.getField("id");}
+        catch(NoSuchFieldException legacy){return capabilityClass.getField("name");}
     }
 
     JsonObject measure(final Object recipe,final List<String> notes) {
@@ -33,7 +45,7 @@ final class GregTechObservedContents {
             boolean complete=true;
             try {
                 final var group=(Map<?,?>)recipeClass.getField(role).get(recipe);
-                for(final var entry:group.entrySet())counts.addProperty(capabilityClass.getField("id").get(entry.getKey()).toString(),
+                for(final var entry:group.entrySet())counts.addProperty(capabilityId.get(entry.getKey()).toString(),
                         ((List<?>)entry.getValue()).size());
             } catch(ReflectiveOperationException|RuntimeException|LinkageError failure) {
                 error(notes,role,failure);
@@ -58,7 +70,7 @@ final class GregTechObservedContents {
                 final var capabilities=(Map<?,?>)recipeClass.getField(role).get(recipe);
                 for(final var entry:capabilities.entrySet()) {
                     final var capability=entry.getKey();
-                    final String id=capabilityClass.getField("id").get(capability).toString();
+                    final String id=capabilityId.get(capability).toString();
                     final var values=(List<?>)entry.getValue();
                     expected.addProperty(id,values.size());
                     final var slots=new JsonArray();
@@ -97,7 +109,7 @@ final class GregTechObservedContents {
                 final var values=(Map<?,?>)recipeClass.getField(field).get(recipe);
                 final var encoded=new JsonObject();
                 for(final var entry:values.entrySet()) {
-                    final String id=capabilityClass.getField("id").get(entry.getKey()).toString();
+                    final String id=capabilityId.get(entry.getKey()).toString();
                     final var value=codec.encodeStart(ops,entry.getValue()).result();
                     if(value.isPresent())encoded.add(id,value.orElseThrow());
                     else {
@@ -119,11 +131,11 @@ final class GregTechObservedContents {
             final DynamicOps<JsonElement> ops,final List<String> notes) {
         final var slot=new JsonObject();
         try {
-            final Object inner=value.invoke(content);
+            final Object inner=value.get(content);
             slot.addProperty("contentClass",inner.getClass().getName());
-            final var probability=(Number)chance.invoke(content);
+            final var probability=(Number)chance.get(content);
             slot.addProperty("chance",probability);
-            slot.addProperty("maxChance",(Number)maxChance.invoke(content));
+            slot.addProperty("maxChance",(Number)maxChance.get(content));
             if(probability.intValue()==0 && (role.equals("inputs")||role.equals("tickInputs")))
                 slot.addProperty("nonConsumableInput",true);
             final var serializer=capabilityClass.getField("serializer").get(capability);

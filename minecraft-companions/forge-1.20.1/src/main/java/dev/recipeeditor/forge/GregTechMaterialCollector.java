@@ -10,40 +10,50 @@ import java.lang.reflect.*;
 import java.util.*;
 import java.util.function.Consumer;
 
-/** Optional read-only public GT8 API. No generated IDs, private access, recipe-adapter activation or writes. */
+/** Optional public material metadata APIs with independently inspected GTCEu layouts. */
 public final class GregTechMaterialCollector {
     private final Map<String,List<RuntimeData.MaterialForm>> forms=new HashMap<>();
     private final Map<String,Map<String,Object>> previewForms=new HashMap<>();
     private Class<?> materialClass,keyClass;
     private Method materialId,entryLookup,entryMaterial,entryPrefix,prefixId;
+    private Field prefixName;
+    private boolean modernRegistry;
     public List<Runnable> jobs(final Consumer<RuntimeData.Material> output,final List<String> diagnostics) {
         if(!ModList.get().isLoaded("gtceu")) { diagnostics.add("Materials: GTCEu is not installed");return List.of(); }
         final String version=ModList.get().getModContainerById("gtceu").orElseThrow().getModInfo().getVersion().toString();
-        if(!version.equals("8.0.0-SNAPSHOT+e24b238")) { diagnostics.add("Materials: unsupported GTCEu ABI "+version+"; verified build is 8.0.0-SNAPSHOT+e24b238");return List.of(); }
+        modernRegistry=version.equals("8.0.0-SNAPSHOT+e24b238");
+        if(!modernRegistry&&!version.equals("7.5.3")) { diagnostics.add("Materials: unsupported GTCEu ABI "+version);return List.of(); }
         try {
             initialize();
-            final Object registry=Class.forName("com.gregtechceu.gtceu.api.registry.GTRegistries").getField("MATERIALS").get(null);
+            final var registry=materials();
             final var jobs=new ArrayList<Runnable>();
             ForgeRegistries.ITEMS.forEach(item->jobs.add(()->link(item,RuntimeData.Kind.ITEM,ForgeRegistries.ITEMS.getKey(item).toString(),diagnostics)));
             ForgeRegistries.BLOCKS.forEach(block->jobs.add(()->link(block,RuntimeData.Kind.BLOCK,ForgeRegistries.BLOCKS.getKey(block).toString(),diagnostics)));
-            for(final Object material:(Iterable<?>)registry) jobs.add(()->{
+            for(final Object material:registry) jobs.add(()->{
                 try { output.accept(collect(material)); }
-                catch(ReflectiveOperationException|RuntimeException failure) { diagnostic(diagnostics,"Material conversion failed: "+failure.getClass().getSimpleName()); }
+                catch(ReflectiveOperationException|RuntimeException|LinkageError failure) { diagnostic(diagnostics,"Material conversion failed: "+failure.getClass().getSimpleName()); }
             });
-            diagnostics.add("Materials: GT8 e24b238 public registry API; all forms checked against actual Forge registrations");
+            diagnostics.add("Materials: GTCEu "+version+" public registry API; all forms checked against actual Forge registrations");
             return jobs;
-        } catch(ReflectiveOperationException|LinkageError failure) {
+        } catch(ReflectiveOperationException|RuntimeException|LinkageError failure) {
             diagnostics.add("Materials: required GT public API unavailable: "+failure.getClass().getSimpleName());return List.of();
         }
+    }
+    private Iterable<?> materials()throws ReflectiveOperationException {
+        if(modernRegistry)return (Iterable<?>)Class.forName("com.gregtechceu.gtceu.api.registry.GTRegistries").getField("MATERIALS").get(null);
+        final var manager=Class.forName("com.gregtechceu.gtceu.api.GTCEuAPI").getField("materialManager").get(null);
+        return (Iterable<?>)Class.forName("com.gregtechceu.gtceu.api.data.chemical.material.IMaterialRegistryManager")
+                .getMethod("getRegisteredMaterials").invoke(manager);
     }
     private void initialize() throws ReflectiveOperationException {
         materialClass=Class.forName("com.gregtechceu.gtceu.api.data.chemical.material.Material");
         keyClass=Class.forName("com.gregtechceu.gtceu.api.fluids.store.FluidStorageKey");
-        materialId=materialClass.getMethod("getID");
+        materialId=materialClass.getMethod(modernRegistry?"getID":"getResourceLocation");
         final var entry=Class.forName("com.gregtechceu.gtceu.api.data.chemical.material.stack.MaterialEntry");
         entryLookup=Class.forName("com.gregtechceu.gtceu.api.data.chemical.ChemicalHelper").getMethod("getMaterialEntry",ItemLike.class);
         entryMaterial=entry.getMethod("material");entryPrefix=entry.getMethod("tagPrefix");
-        prefixId=Class.forName("com.gregtechceu.gtceu.api.data.tag.TagPrefix").getMethod("id");
+        final var prefix=Class.forName("com.gregtechceu.gtceu.api.data.tag.TagPrefix");
+        if(modernRegistry)prefixId=prefix.getMethod("id");else prefixName=prefix.getField("name");
     }
     private void link(final ItemLike item,final RuntimeData.Kind kind,final String resource,final List<String> diagnostics) {
         if(resource.equals("minecraft:air"))return;
@@ -53,8 +63,9 @@ public final class GregTechMaterialCollector {
             final Object material=entryMaterial.invoke(entry),prefix=entryPrefix.invoke(entry);
             if(material==null||prefix==null)return;
             final String id=materialId.invoke(material).toString();
-            forms.computeIfAbsent(id,k->new ArrayList<>()).add(new RuntimeData.MaterialForm(prefixId.invoke(prefix).toString(),kind,resource));
-            if(kind==RuntimeData.Kind.ITEM){
+            forms.computeIfAbsent(id,k->new ArrayList<>()).add(new RuntimeData.MaterialForm(
+                    (modernRegistry?prefixId.invoke(prefix):prefixName.get(prefix)).toString(),kind,resource));
+            if(modernRegistry&&kind==RuntimeData.Kind.ITEM){
                 final Class<?> prefixClass=prefix.getClass();
                 final Object iconType=prefixClass.getMethod("getMaterialIconType",materialClass).invoke(prefix,material);
                 if(iconType!=null){
@@ -64,7 +75,7 @@ public final class GregTechMaterialCollector {
                     previewForms.computeIfAbsent(id,k->new TreeMap<>()).put(resource,details);
                 }
             }
-        } catch(ReflectiveOperationException|RuntimeException failure) { diagnostic(diagnostics,"Material item link unavailable: "+resource); }
+        } catch(ReflectiveOperationException|RuntimeException|LinkageError failure) { diagnostic(diagnostics,"Material item link unavailable: "+resource); }
     }
     private RuntimeData.Material collect(final Object material) throws ReflectiveOperationException {
         final String id=materialId.invoke(material).toString();
@@ -96,20 +107,30 @@ public final class GregTechMaterialCollector {
         }
         final var component=(Component)materialClass.getMethod("getLocalizedName").invoke(material);
         final String key=materialClass.getMethod("getUnlocalizedName").invoke(material).toString();
-        final var metadata=new TreeMap<String,String>();metadata.put("adapter","gtceu-materials-8-e24b238");
+        final var metadata=new TreeMap<String,String>();metadata.put("adapter",modernRegistry?"gtceu-materials-8-e24b238":"gtceu-materials-7.5.3");
         metadata.put("propertiesDescription",Objects.toString(materialClass.getMethod("getProperties").invoke(material)));
         metadata.put("flagsDescription",Objects.toString(materialClass.getMethod("getFlags").invoke(material)));
         metadata.put("formula",Objects.toString(materialClass.getMethod("getChemicalFormula").invoke(material),""));
         metadata.put("components",Objects.toString(materialClass.getMethod("getMaterialComponents").invoke(material)));
         metadata.put("nameComponent",Component.Serializer.toJson(component));
-        final var colors=new ArrayList<String>();for(int layer=0;layer<10;layer++)colors.add(String.format(Locale.ROOT,"%08x",(Integer)materialClass.getMethod("getLayerARGB",int.class).invoke(material,layer)));
+        if(modernRegistry)captureModernVisuals(material,id,metadata);
+        return new RuntimeData.Material(id,component.getString(),key,Map.of(),properties,flags,actualForms.stream().distinct().toList(),metadata);
+    }
+    private void captureModernVisuals(final Object material,final String id,final Map<String,String> metadata)throws ReflectiveOperationException {
+        final var colors=new ArrayList<String>();
+        final var color=materialClass.getMethod("getLayerARGB",int.class);
+        for(int layer=0;layer<10;layer++)colors.add(String.format(Locale.ROOT,"%08x",(Integer)color.invoke(material,layer)));
         metadata.put("preview.layerArgb",dev.recipeeditor.companionprotocol.ProtocolCodec.GSON.toJson(colors));
-        final var iconSets=new ArrayList<String>();Object iconSet=materialClass.getMethod("getMaterialIconSet").invoke(material);final var seen=new HashSet<Object>();
-        while(iconSet!=null&&seen.add(iconSet)&&iconSets.size()<32){iconSets.add(iconSet.getClass().getField("id").get(iconSet).toString());iconSet=iconSet.getClass().getField("parentIconset").get(iconSet);}
+        final var iconSets=new ArrayList<String>();
+        Object iconSet=materialClass.getMethod("getMaterialIconSet").invoke(material);
+        final var seen=new HashSet<Object>();
+        while(iconSet!=null&&seen.add(iconSet)&&iconSets.size()<32){
+            iconSets.add(iconSet.getClass().getField("id").get(iconSet).toString());
+            iconSet=iconSet.getClass().getField("parentIconset").get(iconSet);
+        }
         metadata.put("preview.iconSets",dev.recipeeditor.companionprotocol.ProtocolCodec.GSON.toJson(iconSets));
         metadata.put("preview.forms",dev.recipeeditor.companionprotocol.ProtocolCodec.GSON.toJson(previewForms.getOrDefault(id,Map.of())));
         metadata.put("preview.rules","gtceu-e24b238-layer-argb-v1");
-        return new RuntimeData.Material(id,component.getString(),key,Map.of(),properties,flags,actualForms.stream().distinct().toList(),metadata);
     }
     private void addFluid(final List<RuntimeData.MaterialForm> values,final String prefix,final Fluid fluid) {
         final var id=ForgeRegistries.FLUIDS.getKey(fluid);
