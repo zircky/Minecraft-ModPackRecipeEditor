@@ -33,6 +33,27 @@ final class GregTechRecipeMapperTest {
         assertEquals(original.get("unknown"),updated.get("unknown"));assertEquals(original.get("inputs"),updated.get("inputs"));assertEquals(original.get("recipeConditions"),updated.get("recipeConditions"));assertEquals(240,model(changed).duration().orElseThrow());
         assertThrows(IllegalArgumentException.class,()->new GregTechRecipeEditing().replace(json,"/missing","1"));
     }
+    @Test void editsAndExportsCircuitWithoutFlatteningItsCodec() {
+        final String raw="""
+                {"type":"gtceu:assembler","duration":64,
+                 "inputs":{"item":[{"content":{"type":"gtceu:circuit","configuration":4},"chance":0}]},
+                 "outputs":{"item":[{"content":{"item":"minecraft:iron_ingot"}}]},
+                 "tickInputs":{"eu":[{"content":7}]}}
+                """;
+        final var pointer="/inputs/item/0/content/configuration";
+        final var editing=new GregTechRecipeEditing();
+        final var changed=editing.replace(raw,pointer,"6");
+        final var parsed=new GregTechRecipeMapper().map(ResourceLocation.parse("test:assembler/circuit"),changed,false);
+        assertTrue(parsed.contents().getFirst().nonConsumable());
+        final var circuit=assertInstanceOf(IngredientDefinition.Custom.class,parsed.contents().getFirst().ingredient());
+        assertEquals(GregTechCircuit.TYPE,circuit.type());
+        assertEquals(6,new GregTechCircuit().configuration(new GregTechRecipeMapper().object(circuit.rawJson())).orElseThrow());
+        assertThrows(IllegalArgumentException.class,()->editing.replace(raw,pointer,"33"));
+        final var script=new GregTechRecipeExporter().generate(parsed,"test:assembler/circuit",false);
+        assertTrue(script.contains("gtceu:circuit"));
+        assertTrue(script.contains("configuration\\\":6"));
+        assertFalse(script.contains("gtceu:programmed_circuit"));
+    }
     @Test void invalidValuesRejectSaveWithoutUniversalSlotLimits() {
         assertTrue(new GregTechRecipeValidator().validate(model(json.replace("\"duration\":100","\"duration\":0"))).stream().anyMatch(i->i.severity()==ValidationIssue.Severity.ERROR));
         assertTrue(new GregTechRecipeValidator().validate(model(json)).stream().noneMatch(i->i.severity()==ValidationIssue.Severity.ERROR));
