@@ -1,5 +1,7 @@
 # Changelog
 
+## 1.4.1-alpha — Unreleased
+
 ## 1.4.0-alpha — Unreleased
 
 ### Added
