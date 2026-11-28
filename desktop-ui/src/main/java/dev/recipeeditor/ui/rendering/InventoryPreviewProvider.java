@@ -46,6 +46,7 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     private volatile SnapshotScope snapshot;
     private volatile List<ItemPreviewRequest> recipeVariants=List.of();
     private final TextureResourceService frames=new TextureResourceService();
+    private final GregTechCircuitModel circuitModels=new GregTechCircuitModel();
     private final StaticInventoryRenderer renderer=new StaticInventoryRenderer();
     private final ScheduledExecutorService worker=Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().name("inventory-preview-worker").factory());
     private final LinkedHashMap<PendingKey,Pending> pending=new LinkedHashMap<>();
@@ -300,6 +301,15 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     private void renderStatic(final Pending pending,final Context context,final String clientDiagnostic)throws Exception{
         if(pending.consumers.get()==0){pending.future.cancel(false);return;}
         final var itemId=context.item(pending.key);
+        final var circuit=circuitModels.resolve(context.registry.assetCatalog(),itemId,pending.key.nbt());
+        if(circuit.isPresent()) {
+            final var preview=frames.previewAsync(circuit.orElseThrow(),pending.key.root()).get(5,TimeUnit.SECONDS);
+            if(preview.png().length==0)throw new IOException(preview.explanation());
+            if(pending.key.epoch()!=epoch.get()){pending.future.complete(missing("CLIENT_CONTEXT_CHANGED"));return;}
+            final var result=new ItemPreviewCache.Image(preview.png(),"GTCEU_CIRCUIT_MODEL","Exact programmed circuit model predicate; "+clientDiagnostic);
+            cache.put(cacheKey(pending.key,context,"offline"),result);pending.future.complete(result);
+            return;
+        }
         if(!pending.key.nbt().isEmpty()&&!chargePayload(itemId,pending.key.nbt())){
             pending.future.complete(missing("Exact ItemStack requires Minecraft Client; "+clientDiagnostic));return;
         }
