@@ -22,6 +22,7 @@ final class PreviewCachePersistenceTest {
 
     @Test void collectsMissingPreviewsAndReopensNativeAlphaOffline() throws Exception {
         final var captures=new java.util.concurrent.atomic.AtomicInteger();
+        final var temporary=new java.util.concurrent.atomic.AtomicBoolean(true);
         final var bridge=new ItemPreviewProvider(){
             public boolean available(){return true;}
             public boolean localizedNames(){return true;}
@@ -30,7 +31,8 @@ final class PreviewCachePersistenceTest {
             public CompletableFuture<List<ItemPreviewResponse>> capture(final List<ItemPreviewRequest> rows,
                     final java.util.function.BooleanSupplier cancelled){
                 captures.addAndGet(rows.size());
-                return CompletableFuture.completedFuture(rows.stream().map(row->new ItemPreviewResponse(row,
+                return CompletableFuture.completedFuture(rows.stream().map(row->row.nbt().equals("{Damage:2}")&&temporary.getAndSet(false)
+                        ?ItemPreviewResponse.error(row,context(),"PNG_ENCODER_BUSY"):new ItemPreviewResponse(row,
                         "MINECRAFT_CLIENT_INVENTORY","READY",context(),Base64.getEncoder().encodeToString(png(row.size())),"fixture",
                         new ItemPreviewResponse.LocalizedName("ru_ru","item.test.native",row.nbt().isEmpty()?"Образец":"Вариант"))).toList());
             }
@@ -51,10 +53,18 @@ final class PreviewCachePersistenceTest {
             final var index=new RegistryIndex(List.of(item));
             provider.client(client);provider.bindSnapshot(index,snapshot,"fixture");
             provider.recipeVariants(List.of(new ItemPreviewRequest(item.id().toString(),64,"nbt","{Damage:2}")));
-            assertEquals(2,provider.collect(InventoryPreviewProvider.CollectionMode.MISSING,()->false,()->false,ignored->{}).cached());
+            assertEquals("MINECRAFT_CLIENT_INVENTORY",provider.requestClientPreview(item.id().toString(),128).get(5,TimeUnit.SECONDS).source());
+            final var partial=provider.collect(InventoryPreviewProvider.CollectionMode.MISSING,()->false,()->false,ignored->{});
+            assertEquals(1,partial.cached());
+            assertEquals(1,partial.temporary());
+            assertEquals(1,partial.defaults());
+            assertEquals(1,partial.variants());
+            final var recovered=provider.collect(InventoryPreviewProvider.CollectionMode.MISSING,()->false,()->false,ignored->{});
+            assertEquals(2,recovered.cached());
+            assertEquals(2,recovered.breakdown().get("Namespace / test").ready());
             assertEquals(2,provider.collect(InventoryPreviewProvider.CollectionMode.NAMES,()->false,()->false,ignored->{}).cached());
             assertEquals(2,provider.collect(InventoryPreviewProvider.CollectionMode.MISSING,()->false,()->false,ignored->{}).cached());
-            assertEquals(2,captures.get());
+            assertEquals(3,captures.get());
             assertEquals("PERSISTENT_PREVIEW_CACHE",provider.preview(item,index,directory,64).get(5,TimeUnit.SECONDS).source());
         }
         try(final var reopened=new InventoryPreviewProvider(directory)){
@@ -62,6 +72,7 @@ final class PreviewCachePersistenceTest {
             reopened.bindSnapshot(index,snapshot,"fixture");
             final var result=reopened.preview(item,index,directory,128).get(5,TimeUnit.SECONDS);
             assertEquals("PERSISTENT_PREVIEW_CACHE",result.source());
+            assertEquals("PERSISTENT_PREVIEW_CACHE",reopened.preview(item,index,directory,64).get(5,TimeUnit.SECONDS).source());
             assertEquals(new ItemPreviewResponse.LocalizedName("ru_ru","item.test.native","Образец"),result.localizedName());
             final var decoded=ImageIO.read(new ByteArrayInputStream(result.png()));
             assertEquals(0,decoded.getRGB(0,0)>>>24);
@@ -85,6 +96,17 @@ final class PreviewCachePersistenceTest {
         assertEquals(PersistentItemPreviews.Status.READY,store.read("pack-a","variant",64,null).status());
     }
 
+    @Test void aPngHeaderWithACorrectRecordChecksumIsNotCoverage() throws Exception {
+        final var store=new PersistentItemPreviews(directory);
+        final byte[] headerOnly=Arrays.copyOf(png(64),33);
+        ItemPreviewResponse.validatePng(headerOnly,64);
+        assertThrows(IOException.class,()->store.write("pack","item","context",64,headerOnly,""));
+        assertEquals(PersistentItemPreviews.Status.NOT_COLLECTED,store.read("pack","item",64,null).status());
+        final var empty=new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(64,64,BufferedImage.TYPE_INT_ARGB),"PNG",empty);
+        assertThrows(IOException.class,()->store.write("pack","item","context",64,empty.toByteArray(),""));
+    }
+
     @Test void projectedSideSamplesNeverReplaceGeometryButRecordedFlatLayersRemainAvailable() throws Exception {
         Files.write(directory.resolve("sprite.png"),png(64));
         final var source=new ResourceSource(SourceType.LOCAL_RESOURCE,List.of(),directory,"sprite.png","fixture");
@@ -95,6 +117,32 @@ final class PreviewCachePersistenceTest {
         try(final var provider=new InventoryPreviewProvider(directory.resolve("cache"))){
             assertEquals("PLACEHOLDER",provider.preview(side,index,directory,64).get(5,TimeUnit.SECONDS).source());
             assertEquals("STATIC_TEXTURE",provider.preview(flat,index,directory,64).get(5,TimeUnit.SECONDS).source());
+        }
+    }
+
+    @Test void persistsFluidSpriteIndependentlyFromAStackWithTheSameId() throws Exception {
+        final var item=entry();
+        final var sprite=directory.resolve("fluid.png");
+        Files.write(sprite,png(64));
+        final var source=new ResourceSource(SourceType.LOCAL_RESOURCE,List.of(),directory,"fluid.png","fixture");
+        final var visual=new ResourceVisual(ResourceVisual.Status.READY,List.of(new ResourceVisual.Layer(source,null)),"verified fluid");
+        final var runtime=new ResourceSource(SourceType.RUNTIME,List.of(),directory.resolve("snapshot.db"),"snapshot/capture/test:native","fixture");
+        final var fluid=new RegistryEntry(item.id(),ResourceKind.FLUID,"Fluid","",Map.of(),List.of(runtime),List.of(source),
+                DiscoveryConfidence.CONFIRMED_BY_RUNTIME,"fixture",visual,Map.of());
+        final var snapshot=new RuntimeData.Snapshot(2,"capture",true,new RuntimeData.Environment("offline",
+                directory.toString(),"1.20.1","FORGE","47","0.1",0,"2026-11-29"),List.of(),List.of(),List.of(),List.of(),List.of());
+        final var index=new RegistryIndex(List.of(item,fluid));
+        try(final var collector=new InventoryPreviewProvider(directory.resolve("cache"))){
+            collector.bindSnapshot(index,snapshot,"pack");
+            final var coverage=collector.collect(InventoryPreviewProvider.CollectionMode.VALIDATE,()->false,()->false,ignored->{});
+            assertEquals(0,coverage.cached());
+            assertEquals(1,coverage.fluidReady());
+        }
+        Files.delete(sprite);
+        try(final var reopened=new InventoryPreviewProvider(directory.resolve("cache"))){
+            reopened.bindSnapshot(index,snapshot,"pack");
+            assertEquals("PERSISTENT_FLUID_SPRITE",reopened.preview(fluid,index,directory,128).get(5,TimeUnit.SECONDS).source());
+            assertEquals("PLACEHOLDER",reopened.preview(item,index,directory,64).get(5,TimeUnit.SECONDS).source());
         }
     }
     private RegistryEntry previewEntry(final String id,final String mode,final ResourceVisual visual){
