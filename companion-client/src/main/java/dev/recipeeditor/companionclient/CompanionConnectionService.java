@@ -57,28 +57,52 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
     public void addListener(final Consumer<CompanionConnectionStatus> listener){listeners.add(listener);}
     public void removeListener(final Consumer<CompanionConnectionStatus> listener){listeners.remove(listener);}
     private void state(final CompanionConnectionStatus value){status=value;listeners.forEach(listener->listener.accept(value));}
-    public CompletableFuture<Void> connect(final Path sessionFile){return CompletableFuture.runAsync(()->{
+    public CompletableFuture<Void> connect(final Path sessionFile){return connect(sessionFile,null);}
+    private final java.util.concurrent.atomic.AtomicLong connectionRevision=new java.util.concurrent.atomic.AtomicLong();
+    public CompletableFuture<Void> connect(final Path sessionFile,final Path expectedInstance){
+        final long revision=connectionRevision.incrementAndGet();
+        return CompletableFuture.runAsync(()->{
         try{
-            previewInstance=null;
             final var file=sessionFile.toRealPath();
-            if(file.endsWith(Path.of("config","mre_companion","session.json")))previewInstance=file.getParent().getParent().getParent();
-            open(SessionCredentials.load(file));
-        }catch(Exception failure){previewInstance=null;fail(failure);}
+            final var instance=file.endsWith(Path.of("config","mre_companion","session.json"))?file.getParent().getParent().getParent():null;
+            if(expectedInstance!=null&&!expectedInstance.toRealPath().equals(instance))
+                throw new IOException("Companion session file does not belong to the selected Minecraft instance");
+            open(SessionCredentials.load(file),instance,revision);
+        }catch(Exception failure){failConnection(revision,failure);}
     },worker);}
-    public CompletableFuture<Void> connect(final SessionCredentials session){return CompletableFuture.runAsync(()->{try{previewInstance=null;open(session);}catch(Exception failure){fail(failure);}},worker);}
-    private void open(final SessionCredentials session)throws IOException {
-        closeSocket();pendingKeepalives.clear();cancelled=false;state(CompanionConnectionStatus.CONNECTING);credentials=Objects.requireNonNull(session);
-        final var connected=new Socket();socket=connected;connected.connect(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),session.port()),3000);connected.setSoTimeout(5000);
+    public CompletableFuture<Void> connect(final SessionCredentials session){
+        final long revision=connectionRevision.incrementAndGet();
+        return CompletableFuture.runAsync(()->{try{open(session,null,revision);}catch(Exception failure){failConnection(revision,failure);}},worker);
+    }
+    private synchronized void failConnection(final long revision,final Exception failure){
+        verifyConnectionRevision(revision);previewInstance=null;cancelled=false;fail(failure);
+    }
+    private void verifyConnectionRevision(final long revision){
+        if(connectionRevision.get()!=revision)throw new CancellationException("Companion connection superseded");
+    }
+    private synchronized Socket beginConnection(final SessionCredentials session,final Path instance,final long revision){
+        verifyConnectionRevision(revision);
+        closeSocket();pendingKeepalives.clear();cancelled=false;credentials=Objects.requireNonNull(session);previewInstance=instance;
+        final var connected=new Socket();socket=connected;state(CompanionConnectionStatus.CONNECTING);return connected;
+    }
+    private void open(final SessionCredentials session,final Path instance,final long revision)throws IOException {
+        final var connected=beginConnection(session,instance,revision);
+        connected.connect(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),session.port()),3000);connected.setSoTimeout(5000);
         final String nonce=SessionCredentials.nonce();final var hello=new JsonObject();hello.addProperty("clientNonce",nonce);final var challenge=request(MessageType.HANDSHAKE,hello,MessageType.HANDSHAKE_RESPONSE);
         final String server=ProtocolCodec.required(challenge,"serverNonce");
         if(!session.sessionId().equals(ProtocolCodec.required(challenge,"sessionId"))||!session.matches(session.proof("server",nonce,server),ProtocolCodec.required(challenge,"proof")))throw new ProtocolException("Companion server authentication failed");
         final var auth=new JsonObject();auth.addProperty("proof",session.proof("client",nonce,server));final var response=request(MessageType.HANDSHAKE,auth,MessageType.HANDSHAKE_RESPONSE);
         if(!response.has("authenticated")||!response.get("authenticated").getAsBoolean())throw new ProtocolException("Authentication rejected");
+        connected.setSoTimeout(15000);completeHandshake(session,revision,response);
+    }
+    private synchronized void completeHandshake(final SessionCredentials session,final long revision,final JsonObject response)throws ProtocolException {
+        verifyConnectionRevision(revision);
         capabilityIds=Set.of();connectionEnvironment=Map.of();connectionProtocol=session.protocolVersion();
+        previewsSupported=false;materialsSupported=false;gregTechRefreshSupported=false;
         rendererState="UNKNOWN";snapshotReady=false;lastPreviewError="";previewContext="";clientLanguage="";
         companionVersion=ProtocolCodec.required(response,"companionVersion");
         updateCapabilities(response);
-        connected.setSoTimeout(15000);connected();
+        connected();
     }
     public boolean itemPreviewsAvailable(){return status==CompanionConnectionStatus.CONNECTED&&previewsSupported;}
     private void updateCapabilities(final JsonObject payload){
@@ -111,7 +135,7 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
         if(status!=CompanionConnectionStatus.CONNECTED&&status!=CompanionConnectionStatus.SYNCHRONIZING)return "Companion: "+status;
         return "Companion "+companionVersion+" · Protocol "+connectionProtocol+" · Authenticated\nMinecraft "+connectionEnvironment.getOrDefault("minecraftVersion","UNKNOWN")
                 +" · Forge "+connectionEnvironment.getOrDefault("loaderVersion","UNKNOWN")+" · "+connectionEnvironment.getOrDefault("physicalDistribution","UNKNOWN")
-                +" / "+connectionEnvironment.getOrDefault("sessionType","UNKNOWN")+"\nBuild SHA-256: "+connectionEnvironment.getOrDefault("companionBuild","UNKNOWN")
+                +" / "+connectionEnvironment.getOrDefault("sessionType","UNKNOWN")+"\nBuild SHA-256: "+connectionEnvironment.getOrDefault("companionBuild","UNKNOWN")+" · Git: "+connectionEnvironment.getOrDefault("gitRevision","UNKNOWN")
                 +"\nRegistry/recipes: "+(snapshotReady?"READY":"Awaiting local world or server status")+" · Renderer: "+rendererState
                 +"\nCapabilities: "+new TreeSet<>(capabilityIds)+(lastPreviewError.isBlank()?"":"\nLast preview error: "+lastPreviewError);
     }
@@ -246,7 +270,7 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
     }
     private synchronized void connected(){if(cancelled||socket==null||socket.isClosed())throw new CancellationException("Connection cancelled");state(CompanionConnectionStatus.CONNECTED);}
     private void fail(final Exception failure){closeSocket();state(cancelled?CompanionConnectionStatus.DISCONNECTED:CompanionConnectionStatus.ERROR);throw new CompletionException(cancelled?new CancellationException("Synchronization cancelled"):failure);}
-    public synchronized void disconnect(){cancelled=true;closeSocket();previewFutures.forEach(f->f.completeExceptionally(new CancellationException("Preview connection closed")));previewFutures.clear();state(CompanionConnectionStatus.DISCONNECTED);}
+    public synchronized void disconnect(){connectionRevision.incrementAndGet();cancelled=true;closeSocket();previewInstance=null;previewFutures.forEach(f->f.completeExceptionally(new CancellationException("Preview connection closed")));previewFutures.clear();state(CompanionConnectionStatus.DISCONNECTED);}
     public void cancelSynchronization(){disconnect();}
     private void closeSocket(){final var current=socket;socket=null;if(current!=null)try{current.close();}catch(IOException ignored){}}
     @Override public void close(){disconnect();heartbeat.shutdownNow();worker.shutdownNow();}

@@ -54,6 +54,15 @@ public final class SnapshotLifecycle {
 
     public Path publish(final ModpackDefinition pack, final ModpackFingerprint before, final Snapshot snapshot)
             throws IOException {
+        verifyEnvironment(pack,snapshot);
+        if (!before.equals(ModpackFingerprint.calculate(pack))) {
+            throw new IOException("Modpack inputs changed during collection. Try again with the current installation.");
+        }
+        store.save(before, snapshot);
+        return store.database(before);
+    }
+
+    public void verifyEnvironment(final ModpackDefinition pack,final Snapshot snapshot)throws IOException {
         final var environment = snapshot.environment();
         if (!Path.of(environment.sourceInstance()).toRealPath().equals(pack.gameDirectory().toRealPath())
                 || !environment.minecraftVersion().equals(pack.minecraftVersion().value())
@@ -78,10 +87,5 @@ public final class SnapshotLifecycle {
             if(gtHashes.size()!=1||installed.size()!=1||!gtHashes.getFirst().equals(ModpackFingerprint.hashFile(installed.getFirst().sourceJar())))
                 throw new IOException("Running GTCEu JAR checksum does not match the imported JAR");
         }
-        if (!before.equals(ModpackFingerprint.calculate(pack))) {
-            throw new IOException("Modpack inputs changed during collection. Try again with the current installation.");
-        }
-        store.save(before, snapshot);
-        return store.database(before);
     }
 }

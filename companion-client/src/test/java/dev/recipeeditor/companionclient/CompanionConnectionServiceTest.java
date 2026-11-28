@@ -10,6 +10,15 @@ import static org.junit.jupiter.api.Assertions.*;
 @org.junit.jupiter.api.Tag("integration")
 final class CompanionConnectionServiceTest {
     @TempDir Path source;
+    @Test void sessionFileFromAnotherInstanceIsRejectedBeforeAuthentication() throws Exception {
+        final var expected=java.nio.file.Files.createDirectory(source.resolve("selected"));
+        final var foreign=source.resolve("other/config/mre_companion/session.json");
+        new SessionCredentials(1,"127.0.0.1",1,SessionCredentials.nonce(),"foreign").save(foreign);
+        try(final var client=new CompanionConnectionService()) {
+            final var failure=assertThrows(ExecutionException.class,()->client.connect(foreign,expected).get(5,TimeUnit.SECONDS));
+            assertTrue(failure.getCause().toString().contains("does not belong to the selected Minecraft instance"));
+        }
+    }
     private SnapshotProvider provider(){return new SnapshotProvider(){public long generation(){return 1;}public boolean ready(){return true;}public CompletableFuture<RuntimeData.Snapshot> capture(final String session,final java.util.function.BooleanSupplier cancelled,final java.util.function.Consumer<String> progress){return CompletableFuture.completedFuture(new RuntimeFixtures().snapshot(source,session,1));}};}
     @Test void authenticatesSynchronizesAndReconnectsOverActualTcp()throws Exception {try(final var server=new ReadOnlyCompanionServer(provider());final var client=new CompanionConnectionService()){server.start();client.connect(server.credentials()).get(5,TimeUnit.SECONDS);assertEquals(CompanionConnectionStatus.CONNECTED,client.status());final var data=client.synchronize(x->{}).get(5,TimeUnit.SECONDS);assertEquals(1,data.recipes().size());assertTrue(data.complete());client.disconnect();assertEquals(CompanionConnectionStatus.DISCONNECTED,client.status());Thread.sleep(100);client.connect(server.credentials()).get(5,TimeUnit.SECONDS);assertTrue(client.synchronize(x->{}).get(5,TimeUnit.SECONDS).complete());}}
     @Test void wrongTokenFailsMutualAuthenticationWithoutSharingToken()throws Exception {try(final var server=new ReadOnlyCompanionServer(provider());final var client=new CompanionConnectionService()){server.start();final var c=server.credentials();assertThrows(ExecutionException.class,()->client.connect(new SessionCredentials(1,c.host(),c.port(),SessionCredentials.nonce(),c.sessionId())).get(5,TimeUnit.SECONDS));assertEquals(CompanionConnectionStatus.ERROR,client.status());}}
