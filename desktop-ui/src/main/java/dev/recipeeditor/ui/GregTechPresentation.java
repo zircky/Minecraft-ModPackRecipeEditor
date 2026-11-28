@@ -17,14 +17,17 @@ final class GregTechPresentation {
     private final String icon;
     private final List<Tier> tiers;
     private final List<Coil> coils;
+    private final int defaultChanceScale;
 
     GregTechPresentation(final Map<String,String> metadata) {
         geometry=decode(metadata.get("gt.presentation.layout"),Geometry.class).or(()->capacityLayout(metadata));
         icon=metadata.getOrDefault("gt.presentation.icon","");
         tiers=list(metadata.get("gt.presentation.tiers"),new TypeToken<List<Tier>>(){});
         coils=list(metadata.get("gt.presentation.coils"),new TypeToken<List<Coil>>(){});
+        defaultChanceScale="7.5.3".equals(metadata.get("gt.machineVersion"))?10_000:0;
     }
     Optional<Geometry> geometry(){return geometry;}
+    int defaultChanceScale(){return defaultChanceScale;}
 
     private Optional<Geometry> capacityLayout(final Map<String,String> metadata) {
         if(!"OBSERVED".equals(metadata.get("gt.capabilityStatus")))return Optional.empty();

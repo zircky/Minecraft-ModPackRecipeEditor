@@ -344,7 +344,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         final int previousIndex=pageIndex;
         restoringSelection=true;
         try {
-          groups.setAll(projected);
+          updateGroups(projected);
           final var match=findGroup(anchor).or(()->previous==null||previous.key().isEmpty()?Optional.empty():
               projected.stream().filter(group->group.key().equals(previous.key())).findFirst());
           if(match.isPresent())table.getSelectionModel().select(match.orElseThrow());
@@ -361,18 +361,46 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     if(candidates.size()>2000) pendingFilter=filterWorker.submit(evaluate); else evaluate.run();
   }
 
+  private void updateGroups(final List<RecipeGroupingService.Group> projected) {
+    int first=0;
+    final int common=Math.min(groups.size(),projected.size());
+    while(first<common&&groups.get(first)==projected.get(first))first++;
+    int oldEnd=groups.size(),newEnd=projected.size();
+    while(oldEnd>first&&newEnd>first&&groups.get(oldEnd-1)==projected.get(newEnd-1)){oldEnd--;newEnd--;}
+    if(oldEnd-first==newEnd-first) {
+      for(int index=first;index<oldEnd;index++)
+        if(groups.get(index)!=projected.get(index))groups.set(index,projected.get(index));
+    }else{
+      groups.remove(first,oldEnd);
+      groups.addAll(first,projected.subList(first,newEnd));
+    }
+  }
+
   private Optional<RecipeGroupingService.Group> findGroup(final RecipeDefinition recipe) {
     if(recipe==null)return Optional.empty();
-    return groups.stream().filter(group->findPage(group,recipe)>=0).findFirst();
+    RecipeGroupingService.Group byId=null;
+    boolean ambiguous=false;
+    for(final var group:groups)for(final var candidate:group.recipes()) {
+      if(!candidate.id().equals(recipe.id()))continue;
+      if(candidate.source().equals(recipe.source()))return Optional.of(group);
+      if(byId!=null)ambiguous=true;
+      byId=group;
+    }
+    return ambiguous?Optional.empty():Optional.ofNullable(byId);
   }
 
   private int findPage(final RecipeGroupingService.Group group,final RecipeDefinition recipe) {
     if(recipe==null)return -1;
+    int byId=-1;
+    boolean ambiguous=false;
     for(int index=0;index<group.size();index++){
       final var candidate=group.recipes().get(index);
-      if(candidate.id().equals(recipe.id())&&candidate.source().equals(recipe.source()))return index;
+      if(!candidate.id().equals(recipe.id()))continue;
+      if(candidate.source().equals(recipe.source()))return index;
+      if(byId>=0)ambiguous=true;
+      byId=index;
     }
-    return -1;
+    return ambiguous?-1:byId;
   }
 
   private void showPage(final RecipeGroupingService.Group group,final int index) {
@@ -801,10 +829,6 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         final var value=display(recipe);final var title=new Label(value.name()+(value.additionalOutputs()>0?" +"+value.additionalOutputs():""));title.getStyleClass().add("recipe-list-name");
         final var id=new Label(recipe.id().toString());id.getStyleClass().add("muted");id.setMaxWidth(240);id.setTextOverrun(OverrunStyle.ELLIPSIS);
         final var names=group.size()>1?new VBox(title):new VBox(4,title,id);
-        if(group.key().isPresent())outputChance(recipe).ifPresent(chance->{
-          final var detail=new Label("Base chance "+chance);detail.getStyleClass().add("muted");
-          names.getChildren().add(1,detail);
-        });
         final var row=new HBox(10,names);row.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
         value.previewOutput().ifPresent(output->editorDiscovery.registry().find(output.id()).stream()
             .filter(entry->entry.kind()==output.kind()).findFirst().ifPresent(entry->{
