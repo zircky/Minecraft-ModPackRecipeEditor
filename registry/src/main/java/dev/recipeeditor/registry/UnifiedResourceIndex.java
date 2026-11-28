@@ -16,7 +16,7 @@ public final class UnifiedResourceIndex {
     }
     public BlockItemRelationships relationships(){return relationships;}
     public List<RegistryEntry> entries(final Type type){return switch(type){
-        case ALL->java.util.stream.Stream.concat(items.stream(),blocks.stream().filter(e->relationships.hasNoItem(e.id()))).toList();
+        case ALL->items;
         case ITEMS->items.stream().filter(e->!relationships.isBlockItem(e.id())).toList();
         case BLOCK_ITEMS->items.stream().filter(e->relationships.isBlockItem(e.id())).toList();
         case BLOCKS_WITHOUT_ITEM->blocks.stream().filter(e->relationships.hasNoItem(e.id())).toList();

@@ -29,13 +29,15 @@ final class ResourceEntryBuilder {
                 previews.put(id,resolver.preview(document));
             } catch (Exception error) { diagnostics.add(new ImportDiagnostic(ScanStatus.WARNING,path,"Invalid blockstate resource: "+error.getMessage())); }
         }
-        for (final var tag:tags.definitions()) if (tag.kind()==kind) for (final var id:tag.values())
-            sources.computeIfAbsent(id,k->new ArrayList<>()).add(new ResourceSource(tag.source().type(),tag.source().modIds(),tag.source().container(),tag.source().internalPath(),"Tag value reference; not registration"));
-        for(final var reference:references)if(reference.kind()==kind)sources.computeIfAbsent(reference.id(),key->new ArrayList<>()).add(reference.source());
-        if(kind==ResourceKind.ITEM)for(final var id:sources.keySet()) {
+        if(kind==ResourceKind.ITEM)for(final var id:new ResourceReferenceCatalog().collect(kind,tags,references).stream().map(ResourceReference::id).distinct().toList()) {
             final var models=catalog.modelDefinitions(new ResourceLocation(id.namespace(),"item/"+id.path()));
-            for(final var model:models)sources.get(id).add(model.source());
+            // A pack can override an arbitrary model. Only imported mod/Vanilla assets are candidate evidence.
+            final var definitions=models.stream().filter(model->model.source().type()==SourceType.VANILLA_ASSET
+                    ||model.source().type()==SourceType.MOD_JAR&&!model.source().modIds().isEmpty()).toList();
+            if(definitions.isEmpty())continue;
+            sources.put(id,new ArrayList<>(definitions.stream().map(ResourceDocument::source).toList()));
             if(models.size()==1)previews.put(id,resolver.preview(models.getFirst()));
+            if(models.size()>1)ambiguous.add(id);
         }
         final var result=new ArrayList<RegistryEntry>();
         sources.forEach((id,origins)-> {
@@ -48,7 +50,7 @@ final class ResourceEntryBuilder {
             final var images=visual.layers().stream().map(ResourceVisual.Layer::source).toList();
             result.add(new RegistryEntry(id,kind,localization.displayName(id,key,language),key,localization.translations(key),origins,
                     images,DiscoveryConfidence.INFERRED_FROM_RESOURCES,
-                    "Blockstate / parsed recipe / tag reference; registration unknown",visual,Map.of()));
+                    "Physical model or blockstate candidate; registration unknown",visual,Map.of()));
         });
         result.sort(Comparator.comparing(RegistryEntry::id)); return List.copyOf(result);
     }
