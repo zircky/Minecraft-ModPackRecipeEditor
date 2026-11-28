@@ -30,12 +30,12 @@ final class GregTechRecipeVisualizationTest {
         final var layout=new RecipeLayoutResolver().resolve(recipe).orElseThrow().machine().orElseThrow();
         assertEquals(Set.of("Item inputs","Item Tick inputs","Fluid outputs"),
                 new HashSet<>(layout.groups().stream().map(RecipeMachineLayout.Group::label).toList()));
-        assertEquals("120",layout.properties().get("Duration (ticks)"));
-        assertEquals("64",layout.properties().get("Energy input (EU/t)"));
-        assertTrue(layout.properties().containsValue("Non-consumable"));
-        assertTrue(layout.properties().containsValue("5 / 10"));
+        assertEquals("6 s",layout.properties().get("Duration"));
+        assertEquals("64 EU/t",layout.properties().get("Energy usage"));
+        assertTrue(layout.groups().stream().flatMap(group->group.slots().stream()).anyMatch(slot->slot.annotation().contains("Non-consumable")));
+        assertTrue(layout.groups().stream().flatMap(group->group.slots().stream()).anyMatch(slot->slot.annotation().contains("50%")));
         assertTrue(layout.properties().values().stream().anyMatch(v->v.contains("fixture:condition")));
-        assertTrue(layout.properties().containsKey("inputs · addon:power"));
+        assertTrue(recipe.diagnostics().stream().anyMatch(note->note.message().contains("addon:power")));
         final var result=new RecipeDisplayNameResolver(new RegistryIndex(List.of()),new RecipeTypeDisplayNameResolver())
                 .resolve(recipe,"en_us");
         assertEquals("fixture:molten_result",result.name());
@@ -56,6 +56,20 @@ final class GregTechRecipeVisualizationTest {
         final var missing=catalog("gtceu:alloy_blast_smelter","generic","{}").visible().recipes().getFirst();
         assertTrue(new RecipeLayoutResolver().resolve(missing).isEmpty());
         assertEquals("Unknown result",new RecipeDisplayNameResolver(new RegistryIndex(List.of()),new RecipeTypeDisplayNameResolver()).resolve(missing,"en_us").name());
+    }
+
+    @Test void complete753CodecIsEditableWithoutTreatingExportOrV8AsVerified() {
+        final String payload="""
+                {"codecPayload":{"type":"gtceu:assembler","duration":64,
+                  "inputs":{"item":[{"content":{"type":"gtceu:circuit","configuration":4},"chance":0}]},
+                  "outputs":{"item":[{"content":{"item":"gtceu:steel_frame"}}]}},
+                 "gtExtraction":{"status":"COMPLETE"}}
+                """;
+        final var complete=catalog("gtceu:assembler","gtceu-runtime-codec",payload,"7.5.3");
+        assertEquals(1,complete.authorable().recipes().size());
+        assertTrue(complete.visible().recipes().getFirst().layout().machine().isPresent());
+        assertTrue(catalog("gtceu:assembler","gtceu-runtime-codec",payload.replace("COMPLETE","PARTIAL"),"7.5.3").authorable().recipes().isEmpty());
+        assertTrue(catalog("gtceu:assembler","gtceu-runtime-codec",payload,"8.0.0-SNAPSHOT+e24b238").authorable().recipes().isEmpty());
     }
 
     @Test @org.junit.jupiter.api.Tag("integration")
@@ -95,16 +109,20 @@ final class GregTechRecipeVisualizationTest {
     }
 
     private RuntimeRecipeCatalog.Catalog catalog(final String type,final String adapter,final String payload) {
+        return catalog(type,adapter,payload,"");
+    }
+    private RuntimeRecipeCatalog.Catalog catalog(final String type,final String adapter,final String payload,final String version) {
         final var recipes=List.of(new RuntimeData.Recipe("fixture:codec_sample",type,"gtceu:machine",
                 "com.gregtechceu.gtceu.api.recipe.GTRecipe",adapter,RuntimeData.Support.PARTIALLY_SUPPORTED,
                 JsonParser.parseString(payload).getAsJsonObject(),"fixture",List.of()));
         final var snapshot=new RuntimeData.Snapshot(2,"fixture",true,new RuntimeData.Environment("test","fixture","1.20.1",
-                "FORGE","47","0.1",0,"now"),List.of(),List.of(),recipes,List.of(),List.of());
+                "FORGE","47","0.1",0,"now"),List.of(),List.of(),recipes,
+                version.isEmpty()?List.of():List.of(new RuntimeData.Mod("gtceu",version,"GregTech")),List.of());
         final var tags=new TagIndex(List.of());
         final var originals=new RecipeIndex(List.of(),tags);
         final var registry=new RegistryIndex(List.of());
         return new RuntimeRecipeCatalog().prepare(new RecipeMergeService().merge(originals,snapshot),snapshot,tags,
                 new RecipeValidator(new ProjectRecipeParsers().parsers(),registry),
-                new IntegrationContext("1.20.1",ModLoaderType.FORGE,Map.of(),Map.of()));
+                new IntegrationContext("1.20.1",ModLoaderType.FORGE,version.isEmpty()?Map.of():Map.of("gtceu",version),Map.of()));
     }
 }

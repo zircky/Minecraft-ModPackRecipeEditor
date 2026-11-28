@@ -25,18 +25,19 @@ final class GregTechOfflineVisualizationTest {
             if(!adapter.supports(row))continue;
             types.add(row.type());
             final var observed=adapter.project(ResourceLocation.parse(row.id()),row,row.properties(),
-                    new RuntimeRecipeBase().source(Path.of(snapshot.environment().sourceInstance()),row.adapter(),row.type(),row.serializer()));
+                    new RuntimeRecipeBase().source(Path.of(snapshot.environment().sourceInstance()),row.adapter(),row.type(),row.serializer()),
+                    new GregTechPresentation(Map.of()));
             if(observed.isEmpty())continue;
             final var recipe=observed.orElseThrow();
             if(row.id().equals("gtceu:assembly_line/research_station")&&row.adapter().equals("gtceu-7.1.4")
                     &&row.properties().has("recipeConditions")) {
                 final var layout=resolver.resolve(recipe).orElseThrow().machine().orElseThrow();
                 assertFalse(layout.groups().isEmpty());
-                assertTrue(layout.properties().containsKey("recipeConditions"));
-                assertTrue(layout.properties().containsKey("Energy input (EU/t)"));
+                assertTrue(layout.properties().containsKey("Duration"));
+                assertTrue(layout.properties().containsKey("Energy usage"));
                 assertTrue(recipe.outputs().stream().anyMatch(dev.recipeeditor.recipeengine.RecipeOutput.Fixed.class::isInstance));
                 System.out.println("Research station · input slots "+recipe.inputs().size()+" · output slots "+recipe.outputs().size()
-                        +" · duration "+layout.properties().get("Duration (ticks)")+" · EU/t "+layout.properties().get("Energy input (EU/t)"));
+                        +" · duration "+layout.properties().get("Duration")+" · EU/t "+layout.properties().get("Energy usage"));
             }
             if(!recipe.inputs().isEmpty()||!recipe.outputs().isEmpty()) {
                 assertTrue(resolver.resolve(recipe).flatMap(RecipeLayoutModel::machine).isPresent(),row.id());

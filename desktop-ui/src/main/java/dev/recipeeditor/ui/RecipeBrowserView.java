@@ -488,7 +488,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final var types = new ComboBox<String>();
     localizeTypeChoice(types);
     types.getItems().addAll(new RecipeFormService().types());
-    if(new dev.recipeeditor.integrations.gregtech.GregTechIntegration().capabilities(integration).enabled("Visual Editing")
+    if("7.1.4".equals(integration.mods().get("gtceu"))
+        && new dev.recipeeditor.integrations.gregtech.GregTechIntegration().capabilities(integration).enabled("Visual Editing")
         && "2001.6.4-build.120".equals(integration.mods().get("kubejs"))) {
       final var exporter=new dev.recipeeditor.integrations.gregtech.GregTechRecipeExporter();
       machines.stream().filter(machine->!machine.limits().isEmpty()&&exporter.supportsMachine(machine.id().toString()))
@@ -773,6 +774,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final var presentation=display(recipe);
     final var observed=observation(recipe);
     final boolean gregTech=recipe.type().displayId().startsWith("gtceu:") || observed!=null&&new GregTechRecipeVisualization().supports(observed.runtime());
+    final var machine=machines.stream().filter(row->row.id().toString().equals(recipe.type().displayId())).findFirst();
+    final var viewed=visualDefinition(recipe,gregTech,machine);
     final var machineName=label(gregTech?"Machine: "+presentation.machine():"Type: "+presentation.type()+" · "+presentation.machine());
     machineName.setTooltip(new Tooltip(recipe.type().displayId()));
     final String quantity=gregTech?presentation.previewOutput().map(out->out.kind()==dev.recipeeditor.registry.ResourceKind.FLUID
@@ -784,7 +787,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     if (recipe.status() == RecipeParseStatus.INVALID)
       viewer.getChildren().add(label("Semantic view unavailable. See Raw JSON and Diagnostics."));
     else {
-      final var layout=new RecipeLayoutResolver().resolve(recipe);
+      final var layout=new RecipeLayoutResolver().resolve(viewed);
       if(layout.isPresent()) {
         final var drawing=new VBox();
         final var scale=new Spinner<Integer>(40,80,64,8);scale.setPrefWidth(100);scale.setAccessibleText("Recipe slot size in pixels");
@@ -793,10 +796,9 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         viewer.getChildren().addAll(drawing,new HBox(8,new Label("Slot size"),scale));
       } else {
         viewer.getChildren().add(label(gregTech?"Recipe ingredients are unavailable. See Diagnostics.":"No verified visual layout. Inspect Raw JSON for inputs and outputs."));
-        recipe.properties().forEach(property->viewer.getChildren().add(label(property.name()+": "+property.rawValue())));
+        if(!gregTech)recipe.properties().forEach(property->viewer.getChildren().add(label(property.name()+": "+property.rawValue())));
       }
     }
-    final var machine=machines.stream().filter(row->row.id().toString().equals(recipe.type().displayId())).findFirst();
     final var editAction=new Button("Edit recipe");availability(editAction,canEdit(recipe),"No verified editable base");
     editAction.setOnAction(event->edit(recipe));
     final var copyAction=new Button("Duplicate");availability(copyAction,canDuplicate(recipe),"No verified copy adapter");
@@ -827,7 +829,11 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     messages.add("Parsing: "+parseStatus(recipe));
     messages.add("Edit: "+canEdit(recipe)+" · Duplicate: "+canDuplicate(recipe)+" · Delete: "+canDelete(recipe));
     messages.add("Generated export is validated for the chosen format in the Export Wizard.");
-    recipe.diagnostics().forEach(diagnostic->messages.add(diagnostic.message()));
+    if(gregTech&&!canEdit(recipe))messages.addAll(new dev.recipeeditor.integrations.gregtech.GregTechIntegration()
+        .capabilities(integration).diagnostics());
+    viewed.layout().machine().flatMap(RecipeMachineLayout::geometry)
+        .ifPresent(geometry->messages.add("Layout: "+geometry.source()));
+    viewed.diagnostics().forEach(diagnostic->messages.add(diagnostic.message()));
     if(observed!=null) {
       messages.addAll(observed.diagnostics());
       messages.addAll(observed.runtime().diagnostics());
@@ -841,6 +847,18 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         +"\nLimits: "+(row.limits().isEmpty()?"Unavailable":new TreeMap<>(row.limits()))
         +" · KubeJS schema: "+row.metadata().getOrDefault("gt.schemaStatus","UNKNOWN")));
     diagnostics.setText(String.join("\n",messages));
+  }
+
+  private RecipeDefinition visualDefinition(final RecipeDefinition recipe,final boolean gregTech,
+      final Optional<dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog.Machine> machine) {
+    if(!gregTech||recipe.layout().machine().isPresent()||recipe.status()==RecipeParseStatus.INVALID)return recipe;
+    try {
+      final var raw=com.google.gson.JsonParser.parseString(recipe.rawJson());
+      if(!raw.isJsonObject())return recipe;
+      return new GregTechRecipeVisualization().project(recipe.id(),recipe.type().displayId(),raw.getAsJsonObject(),recipe.source(),
+          new GregTechPresentation(machine.map(dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog.Machine::metadata).orElse(Map.of())))
+          .orElse(recipe);
+    }catch(com.google.gson.JsonParseException invalid){return recipe;}
   }
 
   private String pretty(final String raw) {

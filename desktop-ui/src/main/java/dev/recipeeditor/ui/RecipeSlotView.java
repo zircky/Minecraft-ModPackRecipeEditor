@@ -49,7 +49,9 @@ public final class RecipeSlotView extends ToggleButton {
         if(content.kind()==RecipeSlotContent.Kind.ALTERNATIVES){final var badge=new Label("◇");StackPane.setAlignment(badge,Pos.TOP_LEFT);graphic.getChildren().add(badge);}
         if(content.kind()==RecipeSlotContent.Kind.TAG&&entry.isPresent()){final var badge=new Label("#");StackPane.setAlignment(badge,Pos.TOP_LEFT);graphic.getChildren().add(badge);}
         setGraphic(graphic);
-        final var tooltip=new StringBuilder(name).append(content.id()==null||name.equals(content.id().toString())?"":"\n"+content.id()).append("\nAmount: ").append(content.amount()).append("\nIngredient type: ").append(content.kind());
+        final var tooltip=new StringBuilder(name).append(content.id()==null||name.equals(content.id().toString())?"":"\n"+content.id()).append("\nAmount: ").append(content.amount());
+        if(tagKind==ResourceKind.FLUID)tooltip.append(" mB");
+        tooltip.append("\nIngredient type: ").append(content.kind());
         entry.ifPresent(value->tooltip.append("\n").append(new ResourceBrowserViewModel(discovery.registry()).source(value)).append("\n").append(value.confidence()).append("\n").append(value.visual().status()));
         if(content.kind()==RecipeSlotContent.Kind.TAG) {
             entry.ifPresent(value->tooltip.append("\nPreview variant (indexed member): ").append(value.id()));

@@ -3,11 +3,13 @@ package dev.recipeeditor.ui;
 import com.google.gson.*;
 import dev.recipeeditor.companionprotocol.RuntimeData;
 import dev.recipeeditor.core.ResourceLocation;
+import dev.recipeeditor.core.importing.*;
+import dev.recipeeditor.integrations.gregtech.GregTechCircuit;
 import dev.recipeeditor.recipeengine.*;
 import dev.recipeeditor.recipeengine.RecipeMachineLayout.*;
 import java.util.*;
 
-/** Read-only projection of GTCEu codec content. Uses observed slots, independent of machine capacity or export. */
+/** Read-only projection of GTCEu codec content with optional captured machine geometry. */
 final class GregTechRecipeVisualization {
     boolean supports(final RuntimeData.Recipe recipe) {
         return recipe.adapter().startsWith("gtceu-") || recipe.serializer().equals("gtceu:machine")
@@ -15,32 +17,36 @@ final class GregTechRecipeVisualization {
     }
 
     Optional<RecipeDefinition> project(final ResourceLocation id,final RuntimeData.Recipe observed,
-            final JsonObject state,final RecipeSource source) {
+            final JsonObject state,final RecipeSource source,final GregTechPresentation presentation) {
         if(!supports(observed)||observed.type().equals("UNKNOWN"))return Optional.empty();
+        return project(id,observed.type(),state,source,presentation);
+    }
+
+    Optional<RecipeDefinition> project(final ResourceLocation id,final String type,final JsonObject state,
+            final RecipeSource source,final GregTechPresentation presentation) {
         final var payload=object(state.get("codecPayload")).orElse(state);
         final var captured=object(state.get("visualPayload")).orElseGet(JsonObject::new);
         final var inputs=new ArrayList<IngredientDefinition>();
         final var outputs=new ArrayList<RecipeOutput>();
         final var groups=new ArrayList<Group>();
         final var properties=new LinkedHashMap<String,String>();
+        final var diagnostics=new ArrayList<ImportDiagnostic>();
         for(final String role:List.of("inputs","outputs","tickInputs","tickOutputs")) {
             final var merged=new LinkedHashMap<String,JsonElement>();
-            object(payload.get(role)).ifPresent(roles->roles.entrySet().forEach(e->merged.put(e.getKey(),e.getValue())));
-            object(captured.get(role)).ifPresent(roles->roles.entrySet().forEach(e->merged.put(e.getKey(),e.getValue())));
+            object(payload.get(role)).ifPresent(roles->roles.entrySet().forEach(e->merged.put(e.getKey().replaceFirst("^gtceu:",""),e.getValue())));
+            object(captured.get(role)).ifPresent(roles->roles.entrySet().forEach(e->merged.put(e.getKey().replaceFirst("^gtceu:",""),e.getValue())));
             for(final var cap:merged.entrySet()) {
                 if(!cap.getValue().isJsonArray())continue;
-                final String capability=cap.getKey().replaceFirst("^gtceu:","");
+                final String capability=cap.getKey();
                 final boolean input=role.equals("inputs")||role.equals("tickInputs");
                 final boolean tick=role.startsWith("tick");
                 final String direction=(tick?"Tick ":"")+(input?"inputs":"outputs");
                 if(capability.equals("eu")) {
-                    final var energy=new ArrayList<String>();
-                    cap.getValue().getAsJsonArray().forEach(entry->object(entry).map(x->x.get("content")).ifPresent(value->energy.add(energy(value))));
-                    if(!energy.isEmpty())properties.put(tick?(input?"Energy input (EU/t)":"Energy output (EU/t)"):"Energy "+direction,String.join(", ",energy));
+                    if(!cap.getValue().getAsJsonArray().isEmpty()&&!tick)note(diagnostics,source,"One-time energy "+direction+" preserved in Raw JSON");
                     continue;
                 }
                 if(!capability.equals("item")&&!capability.equals("fluid")) {
-                    if(!cap.getValue().getAsJsonArray().isEmpty())properties.put(direction+" · "+cap.getKey(),cap.getValue().toString());
+                    if(!cap.getValue().getAsJsonArray().isEmpty())note(diagnostics,source,"Unresolved "+direction+" capability "+cap.getKey());
                     continue;
                 }
                 final var slots=new ArrayList<Slot>();
@@ -51,38 +57,59 @@ final class GregTechRecipeVisualization {
                     try {
                         final var content=object(entry).orElseThrow();
                         final var value=content.get("content");
-                        final var json=slot(value,fluid,0);
+                        final var circle=fluid?OptionalInt.empty():circuit(value);
+                        final var json=circle.isPresent()?circuitPreview(circle.getAsInt()):slot(value,fluid,0);
                         final var typed=RecipeSlotContent.parse(json.toString());
                         if(typed.state()==RecipeSlotState.UNKNOWN||typed.state()==RecipeSlotState.INVALID){
-                            properties.put(direction+" · "+capability+" #"+index,entry.toString());
+                            note(diagnostics,source,"Unresolved "+direction+" · "+capability+" #"+index);
                             continue;
                         }
                         final String label=capability+" "+direction+" #"+index;
-                        slots.add(new Slot(fluid?SlotKind.FLUID:SlotKind.ITEM,label,json.toString()));
-                        final var ingredient=ingredient(typed,fluid,0);
+                        final String chance=chance(content,input);
+                        final String annotation=(circle.isPresent()?"Integrated Circuit · Configuration "+circle.getAsInt():"")
+                                +(chance.isEmpty()?"":"\n"+chance);
+                        slots.add(new Slot(fluid?SlotKind.FLUID:SlotKind.ITEM,label,json.toString(),index-1,annotation,
+                                circle.isPresent()?Integer.toString(circle.getAsInt()):chance.equals("Non-consumable")?"∞":""));
+                        final var ingredient=circle.isPresent()?new IngredientDefinition.Custom(GregTechCircuit.TYPE,value.toString()):ingredient(typed,fluid,0);
                         if(input)inputs.add(ingredient);
                         else if(typed.kind()==RecipeSlotContent.Kind.ITEM)
                             outputs.add(new RecipeOutput.Fixed(typed.id(),Math.toIntExact(typed.amount()),false,json.toString()));
                         else outputs.add(new RecipeOutput.Capability(capability,ingredient,entry.toString()));
-                        chance(properties,label,content,input);
                     } catch(IllegalArgumentException|IllegalStateException|NoSuchElementException|ArithmeticException invalid) {
-                        properties.put(direction+" · "+capability+" #"+index,entry.toString());
+                        note(diagnostics,source,"Unresolved "+direction+" · "+capability+" #"+index);
                     }
                 }
                 if(!slots.isEmpty())groups.add(new Group((fluid?"Fluid ":"Item ")+direction,
                         input?Direction.INPUT:Direction.OUTPUT,slots));
             }
         }
-        property(properties,"Duration (ticks)","duration",payload,captured);
-        property(properties,"Energy input (EU/t)","inputEUt",payload,captured);
-        property(properties,"Energy output (EU/t)","outputEUt",payload,captured);
-        for(final String key:List.of("recipeConditions","conditions","data","dataSnbt","researchData","inputChanceLogics","outputChanceLogics",
-                "tickInputChanceLogics","tickOutputChanceLogics","kubejs:actions"))property(properties,key,key,payload,captured);
-        if(groups.isEmpty()&&properties.isEmpty())return Optional.empty();
-        final var layout=new RecipeMachineLayout(Style.BATCH,groups,properties,Optional.empty());
+        final var icons=new HashMap<String,String>();
+        final var colors=new HashMap<String,Integer>();
+        presentation.describe(properties,icons,colors,payload,captured);
+        for(final String key:List.of("dataSnbt","inputChanceLogics","outputChanceLogics","tickInputChanceLogics","tickOutputChanceLogics","kubejs:actions"))
+            if(payload.has(key)||captured.has(key))note(diagnostics,source,key+" preserved in Raw JSON");
+        if(groups.isEmpty()&&properties.isEmpty()&&diagnostics.isEmpty())return Optional.empty();
+        final var layout=new RecipeMachineLayout(Style.BATCH,groups,properties,Optional.empty(),presentation.geometry(),icons,colors);
         final var fields=properties.entrySet().stream().map(entry->new RecipeProperty(entry.getKey(),entry.getValue())).toList();
-        return Optional.of(new RecipeDefinition(id,new RecipeTypeDefinition(observed.type()),inputs,outputs,
-                new RecipeLayout(List.of(),Map.of(),Optional.of(layout)),fields,source,state.toString(),RecipeParseStatus.PARTIALLY_PARSED,List.of()));
+        return Optional.of(new RecipeDefinition(id,new RecipeTypeDefinition(type),inputs,outputs,
+                new RecipeLayout(List.of(),Map.of(),Optional.of(layout)),fields,source,state.toString(),RecipeParseStatus.PARTIALLY_PARSED,diagnostics));
+    }
+
+    private void note(final List<ImportDiagnostic> diagnostics,final RecipeSource source,final String message) {
+        diagnostics.add(new ImportDiagnostic(ScanStatus.WARNING,source.internalPath(),message));
+    }
+
+    private OptionalInt circuit(final JsonElement value) {
+        if(object(value).filter(node->node.has("type")&&node.get("type").isJsonPrimitive()
+                &&GregTechCircuit.TYPE.equals(node.get("type").getAsString())).isEmpty())return OptionalInt.empty();
+        return new GregTechCircuit().configuration(new dev.recipeeditor.integrations.gregtech.GregTechRecipeMapper().object(value.toString()));
+    }
+
+    private JsonObject circuitPreview(final int configuration) {
+        final var visual=new JsonObject();
+        visual.addProperty("item",GregTechCircuit.PREVIEW_ITEM);
+        visual.addProperty("nbtSnbt","{Configuration:"+configuration+"}");
+        return visual;
     }
 
     private JsonElement slot(final JsonElement value,final boolean fluid,final int depth) {
@@ -151,24 +178,15 @@ final class GregTechRecipeVisualization {
         return value!=null&&value.isJsonObject()?Optional.of(value.getAsJsonObject()):Optional.empty();
     }
 
-    private void chance(final Map<String,String> properties,final String label,final JsonObject content,final boolean input) {
-        if(!content.has("chance"))return;
+    private String chance(final JsonObject content,final boolean input) {
         final var chance=content.get("chance");
-        if(chance.isJsonPrimitive()&&chance.getAsJsonPrimitive().isNumber()&&chance.getAsDouble()==0&&input) {
-            properties.put(label,"Non-consumable");
-        } else properties.put(label+" chance",chance+(content.has("maxChance")?" / "+content.get("maxChance"):""));
-    }
-
-    private String energy(final JsonElement content) {
-        if(!content.isJsonObject())return content.toString();
-        final var value=content.getAsJsonObject();
-        if(!value.has("voltage"))return content.toString();
-        try { return Long.toString(Math.multiplyExact(value.get("voltage").getAsLong(),value.has("amperage")?value.get("amperage").getAsLong():1)); }
-        catch(RuntimeException invalid) { return content.toString(); }
-    }
-
-    private void property(final Map<String,String> fields,final String label,final String key,final JsonObject payload,final JsonObject captured) {
-        final var value=captured.has(key)?captured.get(key):payload.get(key);
-        if(value!=null&&!value.isJsonNull())fields.put(label,value.toString());
+        if(chance==null||!chance.isJsonPrimitive()||!chance.getAsJsonPrimitive().isNumber())return "";
+        if(chance.getAsDouble()==0&&input)return "Non-consumable";
+        if(!content.has("maxChance"))return "";
+        final double maximum=content.get("maxChance").getAsDouble();
+        if(maximum<=0||chance.getAsDouble()>=maximum)return "";
+        final var percent=new java.text.DecimalFormat("0.##",java.text.DecimalFormatSymbols.getInstance(Locale.ROOT));
+        final String boost=content.has("tierChanceBoost")?" · +"+percent.format(100*content.get("tierChanceBoost").getAsDouble()/maximum)+"% per tier":"";
+        return "Chance: "+percent.format(100*chance.getAsDouble()/maximum)+"%"+boost;
     }
 }

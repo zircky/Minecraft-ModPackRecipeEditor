@@ -127,7 +127,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
             final List<GregTechMachineCatalog.Machine> catalog) {
         try {
             final String original=forms.type(session.originalJson()), changed=forms.type(text);
-            if(original.equals(changed) && changed.startsWith("gtceu:") && (creating ||
+            if("7.1.4".equals(integration.mods().get("gtceu"))&& original.equals(changed) && changed.startsWith("gtceu:") && (creating ||
                     editor.authoringBases().findById(session.id()).stream().anyMatch(base->new RuntimeRecipeBase().matches(base.source())))) {
                 final var issues=new GregTechRecipeExporter().unsupported(new GregTechRecipeMapper().map(session.id(),text,false));
                 return new Migration(session.id(),issues);
@@ -158,7 +158,8 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
             final var targets=machines.stream().filter(machine->machine.id().equals(selected)||
                     "7.1.4".equals(machine.observedVersion())&&!machine.limits().isEmpty()
                     &&new GregTechRecipeExporter().supportsMachine(machine.id().toString())).toList();
-            final boolean canSwitch=!migrationSaved&&"2001.6.4-build.120".equals(integration.mods().get("kubejs"))
+            final boolean canSwitch=!migrationSaved&&"7.1.4".equals(integration.mods().get("gtceu"))
+                    &&"2001.6.4-build.120".equals(integration.mods().get("kubejs"))
                     &&targets.stream().anyMatch(machine->!machine.id().equals(selected));
             if(canSwitch)visual.getChildren().add(new GregTechMachineSelector(targets,selected,machine->{
                 if(!pendingAdvanced.isEmpty()) { issues.setText("Apply or reset pending fields before changing the machine.");return; }
@@ -170,6 +171,13 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
             }));
             else visual.getChildren().add(new Label("Changing machine requires a compatible target and captured slot limits."));
             final var target=machines.stream().filter(machine->machine.id().equals(selected)).findFirst();
+            final var draft=value.validation().recipe();
+            final var presentation=new GregTechPresentation(target.map(GregTechMachineCatalog.Machine::metadata).orElse(Map.of()));
+            new GregTechRecipeVisualization().project(draft.id(),draft.type().displayId(),
+                    com.google.gson.JsonParser.parseString(draft.rawJson()).getAsJsonObject(),draft.source(),presentation)
+                    .flatMap(layoutResolver::resolve)
+                    .ifPresent(layout->visual.getChildren().add(new RecipeLayoutRenderer(layout,discovery,textures,slotSize,language,
+                            RecipeLayoutRenderer.Mode.VIEWER,null)));
             target.ifPresent(machine->visual.getChildren().add(slotLimits(machine,value.validation().recipe())));
             if(!forms.type(session.originalJson()).equals(value.type())) {
                 if(migrationId.getParent() instanceof Pane pane)pane.getChildren().remove(migrationId);

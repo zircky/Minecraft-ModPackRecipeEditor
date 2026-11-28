@@ -7,11 +7,18 @@ import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
+import java.util.*;
 
 /** Variable machine sections reuse slot textures/tooltips without pretending to be crafting grids. */
 final class ProcessingRecipeLayoutView extends VBox {
     ProcessingRecipeLayoutView(final RecipeMachineLayout model,final DiscoveryResult discovery,final TextureResourceService textures,final double size,final String language) {
         setSpacing(14);setAlignment(Pos.TOP_CENTER);getStyleClass().add("processing-recipe-layout");
+        addIcon(model.icons().get("Machine"),discovery,textures).ifPresent(getChildren()::add);
+        if(model.geometry().isPresent()){
+            nativeGrid(model,discovery,textures,size,language);
+            properties(model,discovery,textures);
+            return;
+        }
         final var inputs=new VBox(12);inputs.setAlignment(Pos.CENTER);
         final var outputs=new VBox(12);outputs.setAlignment(Pos.CENTER);
         for(final var group:model.groups()) {
@@ -26,20 +33,89 @@ final class ProcessingRecipeLayoutView extends VBox {
         if(model.style()==Style.BREWING) {final var arrow=new RecipeArrowView();arrow.setRotate(90);getChildren().addAll(inputs,arrow,outputs);}
         else {final var row=new HBox(18,inputs,new RecipeArrowView(),outputs);row.setAlignment(Pos.CENTER);getChildren().add(row);}
         for(final var group:model.groups())if(group.direction()==Direction.AUXILIARY)getChildren().add(section(group,discovery,textures,size,language));
-        model.properties().forEach((name,value)->{final var text=new Label(name+": "+(value.length()>240?value.substring(0,240)+"… (full value in Raw JSON)":value));text.setWrapText(true);text.setMaxWidth(600);getChildren().add(text);});
+        properties(model,discovery,textures);
+    }
+
+    private void nativeGrid(final RecipeMachineLayout model,final DiscoveryResult discovery,final TextureResourceService textures,
+            final double size,final String language) {
+        final var geometry=model.geometry().orElseThrow();
+        final var grid=new GridPane(4,4);
+        grid.setAlignment(Pos.CENTER);grid.getStyleClass().add("gregtech-native-layout");
+        for(int column=0;column<geometry.width();column++)grid.getColumnConstraints().add(new ColumnConstraints(size));
+        for(int row=0;row<geometry.height();row++)grid.getRowConstraints().add(new RowConstraints(size));
+        final var indexed=new HashMap<String,Map<Integer,Slot>>();
+        for(final var group:model.groups()) {
+            final var slots=new HashMap<Integer,Slot>();
+            group.slots().forEach(slot->slots.put(slot.contentIndex(),slot));
+            indexed.put(group.label(),slots);
+        }
+        for(final var position:geometry.slots()) {
+            final boolean output=position.group().equals("Item outputs")||position.group().equals("Fluid outputs");
+            final var slots=indexed.get(position.group());
+            final var value=slots==null?null:slots.remove(position.index());
+            final var kind=position.group().startsWith("Fluid ")?SlotKind.FLUID:SlotKind.ITEM;
+            final var display=value==null?new Slot(kind,position.group()+" #"+(position.index()+1),""):value;
+            grid.add(slot(display,output,discovery,textures,size,language),position.column(),position.row());
+        }
+        final var arrow=new RecipeArrowView();
+        grid.add(arrow,geometry.arrowColumn(),geometry.arrowRow());
+        GridPane.setHalignment(arrow,javafx.geometry.HPos.CENTER);
+        final var scroll=new ScrollPane(grid);scroll.setFitToWidth(true);scroll.setPannable(true);scroll.setMaxHeight(460);
+        scroll.setPrefViewportHeight(Math.min(438,geometry.height()*(size+4)));
+        scroll.getStyleClass().add("gregtech-layout-scroll");scroll.setAccessibleText(geometry.source());
+        getChildren().add(scroll);
+        for(final var group:model.groups()) {
+            final var remaining=indexed.get(group.label());
+            if(!remaining.isEmpty())getChildren().add(section(new Group(group.label(),group.direction(),
+                    group.slots().stream().filter(value->remaining.containsKey(value.contentIndex())).toList()),discovery,textures,size,language));
+        }
+    }
+
+    private void properties(final RecipeMachineLayout model,final DiscoveryResult discovery,final TextureResourceService textures) {
+        model.properties().forEach((name,value)->{
+            final var text=new Label(name+": "+(value.length()>240?value.substring(0,240)+"… (full value in Raw JSON)":value));
+            text.setWrapText(true);text.setMaxWidth(600);
+            addIcon(model.icons().get(name),discovery,textures).ifPresent(text::setGraphic);
+            final var rgb=model.colors().get(name);
+            if(rgb!=null) {
+                final var badge=new javafx.scene.shape.Circle(5,javafx.scene.paint.Color.rgb(rgb>>16,(rgb>>8)&255,rgb&255));
+                badge.setStroke(javafx.scene.paint.Color.LIGHTGRAY);text.setGraphic(badge);
+            }
+            getChildren().add(text);
+        });
+    }
+
+    private Optional<Node> addIcon(final String rawId,final DiscoveryResult discovery,final TextureResourceService textures) {
+        if(rawId==null)return Optional.empty();
+        try {
+            final var id=dev.recipeeditor.core.ResourceLocation.parse(rawId);
+            return discovery.registry().find(id).stream().filter(entry->entry.kind()==ResourceKind.ITEM||entry.kind()==ResourceKind.BLOCK)
+                    .findFirst().map(entry->new ResourcePreview(entry,discovery,textures,24,()->getScene()!=null,preview->{}));
+        }catch(IllegalArgumentException invalid){return Optional.empty();}
     }
     private Node section(final Group group,final DiscoveryResult discovery,final TextureResourceService textures,final double size,final String language) {
         final var slots=new FlowPane(6,6);slots.setAlignment(Pos.CENTER);slots.setPrefWrapLength((size+6)*4);slots.setMaxWidth((size+6)*4);
-        for(final var value:group.slots()) {
-            RecipeSlotContent content=RecipeSlotContent.parse(value.rawJson());
-            final var kind=value.kind()==SlotKind.FLUID?ResourceKind.FLUID:value.kind()==SlotKind.BLOCK?ResourceKind.BLOCK:ResourceKind.ITEM;
-            if(value.kind()==SlotKind.CHEMICAL&&content.kind()==RecipeSlotContent.Kind.TAG)content=new RecipeSlotContent(RecipeSlotContent.Kind.CHEMICAL,content.id(),content.amount(),java.util.List.of(),RecipeSlotState.UNKNOWN);
-            final var slot=new RecipeSlotView(content,discovery,textures,size,language,kind);slot.setOnAction(event->slot.setSelected(false));
-            slot.getStyleClass().add(group.direction()==Direction.OUTPUT?"recipe-output-slot":"recipe-input-slot");
-            slot.setAccessibleText(value.role()+" · "+value.kind());
-            if(value.kind()==SlotKind.BLOCK)slot.setTooltip(new Tooltip("Block-state catalyst\n"+value.rawJson()+"\n"+slot.getTooltip().getText()));
-            slots.getChildren().add(slot);
-        }
+        for(final var value:group.slots())slots.getChildren().add(slot(value,group.direction()==Direction.OUTPUT,discovery,textures,size,language));
         final var box=new VBox(8,new Label(group.label()),slots);box.setAlignment(Pos.CENTER);return box;
+    }
+
+    private RecipeSlotView slot(final Slot value,final boolean output,final DiscoveryResult discovery,
+            final TextureResourceService textures,final double size,final String language) {
+        RecipeSlotContent content=RecipeSlotContent.parse(value.rawJson());
+        final var kind=value.kind()==SlotKind.FLUID?ResourceKind.FLUID:value.kind()==SlotKind.BLOCK?ResourceKind.BLOCK:ResourceKind.ITEM;
+        if(value.kind()==SlotKind.CHEMICAL&&content.kind()==RecipeSlotContent.Kind.TAG)
+            content=new RecipeSlotContent(RecipeSlotContent.Kind.CHEMICAL,content.id(),content.amount(),List.of(),RecipeSlotState.UNKNOWN);
+        final var slot=new RecipeSlotView(content,discovery,textures,size,language,kind);
+        slot.setOnAction(event->slot.setSelected(false));
+        slot.getStyleClass().add(output?"recipe-output-slot":"recipe-input-slot");
+        if(kind==ResourceKind.FLUID)slot.getStyleClass().add("recipe-fluid-tank");
+        slot.setAccessibleText(value.role()+" · "+value.kind()+(value.annotation().isBlank()?"":" · "+value.annotation().strip()));
+        if(value.kind()==SlotKind.BLOCK)slot.getTooltip().setText("Block-state catalyst\n"+value.rawJson()+"\n"+slot.getTooltip().getText());
+        if(!value.annotation().isBlank())slot.getTooltip().setText(slot.getTooltip().getText()+"\n"+value.annotation().strip());
+        if(!value.badge().isBlank()&&slot.getGraphic() instanceof StackPane graphic){
+            final var badge=new Label(value.badge());badge.getStyleClass().add("slot-quantity");StackPane.setAlignment(badge,Pos.TOP_RIGHT);
+            graphic.getChildren().add(badge);
+        }
+        return slot;
     }
 }
