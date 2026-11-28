@@ -51,7 +51,7 @@ public final class MaterialsBrowserView extends BorderPane {
         : filtered.size() + " runtime materials. Forms link only to actual registrations; availability reflects this snapshot.");
     status.setWrapText(true);
     formSource.setAccessibleText("Material form source mod");
-    formSource.getItems().add("All form sources");formSource.getItems().addAll(result.installedMods().ids());
+    formSource.getItems().add("All form sources");formSource.getItems().addAll(result.installedMods().filterIds());
     new ModFilterCells().install(formSource,result.installedMods(),()->true);
     formSource.getSelectionModel().selectFirst();
     final var filters=new javafx.scene.layout.FlowPane(search,formSource,language);filters.getStyleClass().add("filter-row");

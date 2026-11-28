@@ -22,6 +22,7 @@ final class DeveloperConsoleAppender extends UnsynchronizedAppenderBase<ILogging
     private String module(final String logger) {
         if(logger.contains(".project."))return "Project";
         if(logger.contains("DefaultStaticAnalysis"))return "Indexing";
+        if(logger.contains("RegistryMergeService"))return "Registry";
         if(logger.contains(".modpackparser."))return "Import";
         if(logger.contains("GregTech"))return "GTCEu";
         if(logger.contains("Snapshot"))return "Snapshot";

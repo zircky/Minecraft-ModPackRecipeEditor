@@ -24,7 +24,7 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
         initOwner(owner); new UiTheme().apply(getDialogPane()); setTitle(kind==ResourceKind.FLUID?"Pick fluid reference":"Pick ingredient"); setResizable(true);
         final var search=new TextField(); search.setPromptText("Search name / ID");
         final var mods=new ComboBox<String>();mods.setAccessibleText("Installed mod filter");mods.getItems().add("All mods");
-        mods.getItems().addAll(result.installedMods().ids());new ModFilterCells().install(mods,result.installedMods(),()->true);mods.getSelectionModel().selectFirst();
+        mods.getItems().addAll(result.installedMods().filterIds());new ModFilterCells().install(mods,result.installedMods(),()->true);mods.getSelectionModel().selectFirst();
         final var textures=new TextureResourceService();
         final var resourceNames=new ResourceBrowserViewModel(result.registry());
         addEventHandler(javafx.scene.control.DialogEvent.DIALOG_HIDDEN,event->textures.close());
@@ -64,7 +64,11 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
         search.textProperty().addListener((o,a,b)->filter.run()); mods.valueProperty().addListener((o,a,b)->filter.run()); filter.run();
         knownTags.setOnAction(e->{ if(knownTags.getValue()!=null) { id.setText(knownTags.getValue()); mode.setValue("Tag"); } });
         final Runnable refreshChoices=()->choices.getItems().setAll(selection.choices());
-        final java.util.function.Supplier<String> current=()->new RecipeFormService().ingredient(ResourceLocation.parse(id.getText()),tag.isSelected());
+        final java.util.function.Supplier<String> current=()->{
+            final var chosen=ResourceLocation.parse(id.getText());
+            if(!tag.isSelected())requireSelectable(result,kind,chosen);
+            return new RecipeFormService().ingredient(chosen,tag.isSelected());
+        };
         final Runnable preview=()->{
             variants.getChildren().clear();suggestions.getItems().clear();
             try {
@@ -95,5 +99,16 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
             if(!allowTag)ResourceLocation.parse(id.getText());
         }catch(RuntimeException invalid){error.setText(invalid.getMessage());event.consume();}});
         setResultConverter(button->{if(button!=ButtonType.OK)return null;final var content=RecipeSlotContent.parse(selection.json());return new Selection(content.id(),content.kind()==RecipeSlotContent.Kind.TAG,amount.getValue(),selection.json());});
+    }
+
+    private void requireSelectable(final DiscoveryResult result,final ResourceKind kind,final ResourceLocation id){
+        final var known=result.registry().find(id);
+        if(known.stream().anyMatch(entry->entry.kind()==kind))return;
+        if(kind==ResourceKind.ITEM&&known.stream().anyMatch(entry->entry.kind()==ResourceKind.BLOCK
+                &&entry.confidence()==DiscoveryConfidence.CONFIRMED_BY_RUNTIME))
+            throw new IllegalArgumentException("The registry ID belongs to a block without a registered item of this ID");
+        if(!result.installedMods().contains(id.namespace())&&result.registry().references().stream()
+                .anyMatch(reference->reference.kind()==kind&&reference.id().equals(id)))
+            throw new IllegalArgumentException("This ID is only referenced by a recipe or tag for an absent mod");
     }
 }

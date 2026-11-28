@@ -143,7 +143,7 @@ public final class MainWindow {
     final var spacer = new Region();
     HBox.setHgrow(spacer, Priority.ALWAYS);
     importButton.setOnAction(e -> choose());
-    indexButton.setOnAction(e -> analyze());
+    indexButton.setOnAction(e -> refreshIndex());
     indexButton.setDisable(true);
     diagnosticsButton.setOnAction(e -> showDiagnostics());
     diagnosticsButton.setDisable(true);
@@ -277,6 +277,15 @@ public final class MainWindow {
   }
 
   private void importDirectory(final Path directory) {
+    importDirectory(directory,false);
+  }
+
+  private void refreshIndex(){
+    if(imported==null||busy||recipes!=null&&!recipes.allowLeaveDraft())return;
+    importDirectory(imported.modpack().selectedDirectory(),true);
+  }
+
+  private void importDirectory(final Path directory,final boolean refresh) {
     final long request = ++generation;
     setBusy(true);
     final var view = progressView("IMPORT MINECRAFT MODPACK", directory.toString());
@@ -289,9 +298,16 @@ public final class MainWindow {
         finishError(operation.result().isCancelled(), "Import", error);
         return;
       }
+      if(refresh&&editor!=null&&!imported.modpack().minecraftVersion().value().equals(result.modpack().minecraftVersion().value())){
+        setBusy(false);
+        select(NavigationSection.ITEMS);
+        notifications.show(NotificationBanner.Kind.WARNING,"Minecraft version changed. Save this project before opening the installation as a new project.");
+        return;
+      }
       imported = withManualMinecraftVersion(result);
       runtime.selectModpack(null);
       catalog.show(imported);
+      if(refresh){analyze();return;}
       project.setText(result.modpack().selectedDirectory().getFileName().toString());
       discovered = null;
       if (resources != null) resources.deactivate();
@@ -373,7 +389,7 @@ public final class MainWindow {
         setBusy(false);
         select(NavigationSection.ITEMS);
         updateProjectState();
-        runtime.selectModpack(imported.modpack(),openingSavedProject);
+        runtime.selectModpack(imported.modpack(),openingSavedProject||projectFile!=null);
         runtime.addDiagnostic(new ResourceBrowserViewModel(result.registry()).modAudit(result.installedMods()));
         status.setText("Completed: " + result.registry().entries().size() + " resources, " + result.recipes().recipes().size() + " recipes · " + editor.conflicts().size() + " blocked changes");
         notifications.show(editor.conflicts().isEmpty()?NotificationBanner.Kind.SUCCESS:NotificationBanner.Kind.WARNING,status.getText());
@@ -607,6 +623,14 @@ public final class MainWindow {
           throw new IllegalArgumentException("Runtime mod list differs from imported metadata: " + metadata.id() + ". Re-import the matching running instance.");
       }
       final var registry = new RegistryMergeService().merge(source.registry(), snapshot, file);
+      final var resourceLog=org.slf4j.LoggerFactory.getLogger(RegistryMergeService.class);
+      final var relationships=new dev.recipeeditor.registry.BlockItemRelationships(registry.preferred());
+      resourceLog.info("Registry validation complete: {} items, {} blocks, {} block-only registrations, {} fluids",
+          registry.preferred().entries(ResourceKind.ITEM).size(),registry.preferred().entries(ResourceKind.BLOCK).size(),
+          registry.preferred().entries(ResourceKind.BLOCK).stream().filter(entry->relationships.hasNoItem(entry.id())).count(),
+          registry.preferred().entries(ResourceKind.FLUID).size());
+      resourceLog.debug("Registry exclusions: {} unconfirmed static candidates, namespace choices {}",
+          registry.diagnostics().stream().filter(message->message.startsWith("STATIC_UNCONFIRMED")).count(),source.installedMods().filterIds());
       final var recipes = new RecipeMergeService().merge(current.originals(), snapshot);
       final var catalog=new RuntimeRecipeCatalog().prepare(recipes,snapshot,registry.runtimeTags(),current.validator(),
           dev.recipeeditor.integrations.api.IntegrationContext.from(pack));

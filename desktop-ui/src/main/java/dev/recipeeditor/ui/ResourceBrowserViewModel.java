@@ -26,7 +26,6 @@ public final class ResourceBrowserViewModel {
         case MISSING_TEXTURE->entry.visual().status()==ResourceVisual.Status.TEXTURE_NOT_FOUND||entry.visual().status()==ResourceVisual.Status.INVALID_TEXTURE;
         case UNSUPPORTED_RENDERER->entry.visual().status()==ResourceVisual.Status.RENDERING_UNSUPPORTED||entry.visual().status()==ResourceVisual.Status.UNSUPPORTED_RENDERER;
     };}
-    public List<String> unifiedNamespaces(){return java.util.stream.Stream.concat(index.entries(ResourceKind.ITEM).stream(),index.entries(ResourceKind.BLOCK).stream()).map(e->e.id().namespace()).distinct().sorted().toList();}
     public String displayName(final RegistryEntry entry,final String language) {
         return entry.localizedNames().getOrDefault(language,entry.localizedNames().getOrDefault("en_us",
                 entry.confidence()==DiscoveryConfidence.CONFIRMED_BY_RUNTIME&&entry.localizedNames().size()==1
@@ -64,7 +63,7 @@ public final class ResourceBrowserViewModel {
         namespaces.stream().filter(id->!installed.contains(id)).forEach(excluded::add);
         return "MOD FILTER AUDIT · Installed choices including Minecraft: "+installed.ids().size()
                 +" · Resource namespaces: "+namespaces.size()+" · Resources without source-mod evidence: "+unknown
-                +"\nExcluded IDs (namespace or source evidence with no matching installed mod): "+excluded;
+                +"\nIDs unavailable in installed-mod filters: "+excluded;
     }
     public List<RegistryEntry> search(final ResourceKind kind,final String query,final FilterMode mode,final String selected) {
         return new RegistrySearchService(index).search(kind,query,mode==FilterMode.SOURCE_MOD?selected:"").stream().filter(e->mode!=FilterMode.NAMESPACE||selected.isEmpty()||e.id().namespace().equals(selected)).toList();
@@ -74,6 +73,7 @@ public final class ResourceBrowserViewModel {
         final var text=new StringBuilder(displayName(entry,language)).append("\nID: ").append(entry.id()).append("\nType: ").append(entry.kind())
                 .append("\nNamespace: ").append(entry.id().namespace()).append("\nSource Mod: ")
                 .append(mods.isEmpty()?"UNKNOWN":String.join(", ",mods)).append(" (physical archive metadata; runtime owner may be unknown)")
+                .append("\nRegistration: ").append(registration(entry))
                 .append("\nConfidence: ").append(entry.confidence()).append("\nRuntime confirmed: ").append(entry.confidence()==DiscoveryConfidence.CONFIRMED_BY_RUNTIME)
                 .append("\nLocalization key: ").append(entry.localizationKey()).append("\nTranslations: ").append(entry.localizedNames())
                 .append("\nIndexed texture evidence: ").append(entry.visual().status()).append("\n").append(entry.visual().explanation()).append("\n\nTexture sources:\n");
@@ -88,6 +88,14 @@ public final class ResourceBrowserViewModel {
             text.append("\nItem model definitions (asset evidence):\n");index.assetCatalog().modelDefinitions(new ResourceLocation(entry.id().namespace(),"item/"+entry.id().path())).forEach(document->text.append(document.source().container()).append("!").append(document.source().internalPath()).append("\n"));
         }
         return text.append("\nRuntime metadata:\n").append(entry.metadata()).toString();
+    }
+    private String registration(final RegistryEntry entry){
+        if(entry.confidence()!=DiscoveryConfidence.CONFIRMED_BY_RUNTIME)return "STATIC_UNCONFIRMED";
+        return switch(entry.kind()){
+            case ITEM -> unified().relationships().isBlockItem(entry.id())?"REGISTERED_BLOCK_ITEM":"REGISTERED_ITEM";
+            case BLOCK -> unified().relationships().hasNoItem(entry.id())?"BLOCK_WITHOUT_ITEM":"REGISTERED_BLOCK";
+            case FLUID -> "REGISTERED_FLUID";
+        };
     }
     public Optional<RegistryEntry> form(final MaterialDefinition.Form form) {
         return index.find(form.resourceId()).stream().filter(entry->entry.kind()==form.kind()&&entry.confidence()==DiscoveryConfidence.CONFIRMED_BY_RUNTIME).findFirst();
