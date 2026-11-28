@@ -801,6 +801,10 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         final var value=display(recipe);final var title=new Label(value.name()+(value.additionalOutputs()>0?" +"+value.additionalOutputs():""));title.getStyleClass().add("recipe-list-name");
         final var id=new Label(recipe.id().toString());id.getStyleClass().add("muted");id.setMaxWidth(240);id.setTextOverrun(OverrunStyle.ELLIPSIS);
         final var names=group.size()>1?new VBox(title):new VBox(4,title,id);
+        if(group.key().isPresent())outputChance(recipe).ifPresent(chance->{
+          final var detail=new Label("Base chance "+chance);detail.getStyleClass().add("muted");
+          names.getChildren().add(1,detail);
+        });
         final var row=new HBox(10,names);row.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
         value.previewOutput().ifPresent(output->editorDiscovery.registry().find(output.id()).stream()
             .filter(entry->entry.kind()==output.kind()).findFirst().ifPresent(entry->{
@@ -826,6 +830,27 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   private String aggregate(final RecipeGroupingService.Group group,final java.util.function.Function<RecipeDefinition,String> status) {
     final String first=status.apply(group.first());
     return group.recipes().stream().anyMatch(recipe->!first.equals(status.apply(recipe)))?"MIXED":first;
+  }
+
+  private Optional<String> outputChance(final RecipeDefinition recipe) {
+    if(recipe.outputs().size()!=1)return Optional.empty();
+    final var output=recipe.outputs().getFirst();
+    final String raw=output instanceof RecipeOutput.Fixed fixed?fixed.rawDetails():
+        output instanceof RecipeOutput.Capability capability?capability.rawDetails():"";
+    final boolean verifiedDefault=runtime!=null&&"7.5.3".equals(runtime.gtVersion())
+        &&recipe.type().displayId().startsWith("gtceu:");
+    try {
+      final var parsed=com.google.gson.JsonParser.parseString(raw);
+      if(!parsed.isJsonObject())return Optional.empty();
+      final var details=parsed.getAsJsonObject();
+      if(!details.has("chance")&&!verifiedDefault)return Optional.empty();
+      if(!details.has("maxChance")&&!verifiedDefault)return Optional.empty();
+      // GTCEu 7.5.3 Content codec defaults to ChanceLogic.getMaxChancedValue() = 10,000.
+      final double max=details.has("maxChance")?details.get("maxChance").getAsDouble():10_000;
+      final double chance=details.has("chance")?details.get("chance").getAsDouble():max;
+      if(max<=0||chance<0||chance>max||!Double.isFinite(max)||!Double.isFinite(chance))return Optional.empty();
+      return Optional.of(new java.text.DecimalFormat("0.##").format(100*chance/max)+"%");
+    }catch(RuntimeException invalid){return Optional.empty();}
   }
 
   private TableColumn<RecipeGroupingService.Group, String> column(final String title, final java.util.function.Function<RecipeGroupingService.Group, String> value, final int width) {
@@ -875,6 +900,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final String quantity=gregTech?presentation.previewOutput().map(out->out.kind()==dev.recipeeditor.registry.ResourceKind.FLUID
         ?" · "+out.amount()+" mB":" · ×"+out.amount()).orElse(""):"";
     viewer.getChildren().addAll(label(presentation.name()+quantity),machineName,label("Recipe ID: "+recipe.id()),label("Recipe status: "+parseStatus(recipe)+" · "+editor.status(recipe.id())+(editor.hasConflict(recipe.id())?" · SOURCE CONFLICT":"")));
+    outputChance(recipe).ifPresent(chance->viewer.getChildren().add(label("Base output chance "+chance)));
     pagination(table.getSelectionModel().getSelectedItem()).ifPresent(viewer.getChildren()::add);
     presentation.previewOutput().ifPresent(output->editorDiscovery.registry().find(output.id()).stream()
         .filter(entry->entry.kind()==output.kind()).findFirst().ifPresent(entry->viewer.getChildren().addFirst(
