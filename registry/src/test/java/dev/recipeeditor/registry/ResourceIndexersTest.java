@@ -17,7 +17,9 @@ final class ResourceIndexersTest {
         final var fluids=new FluidResourceIndexer().index(scan,localization,tags,"en_us",diagnostics);
         assertEquals(1,items.size()); assertEquals(1,items.getFirst().textures().size());
         assertEquals(1,blocks.size()); assertTrue(blocks.getFirst().textures().isEmpty());
-        assertEquals("test:water",fluids.getFirst().id().toString());
+        assertTrue(fluids.isEmpty());
+        assertTrue(new ResourceReferenceCatalog().collect(tags,List.of()).stream()
+                .anyMatch(reference->reference.kind()==ResourceKind.FLUID&&reference.id().toString().equals("test:water")));
         assertTrue(java.util.stream.Stream.of(items,blocks,fluids).flatMap(List::stream).allMatch(e->e.confidence()!=DiscoveryConfidence.CONFIRMED_BY_RUNTIME));
         assertFalse(items.stream().anyMatch(e->e.id().equals(ResourceLocation.parse("test:b"))));
     }

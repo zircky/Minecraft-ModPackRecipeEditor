@@ -20,13 +20,17 @@ final class StaticAnalysisServiceTest {
             zip.putNextEntry(new ZipEntry("data/test/recipes/example.json"));
             zip.write("{\"type\":\"minecraft:smelting\",\"ingredient\":{\"item\":\"test:ore\"},\"result\":\"test:a\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8)); zip.closeEntry();
         }
-        return new ModpackDefinition(root,root,"test",new MinecraftVersion(version,List.of()),new ModLoaderDefinition(ModLoaderType.FORGE,"47",List.of()),List.of(new ModScanResult(jar,List.of(),ScanStatus.OK,List.of())));
+        final var metadata=new ModMetadata("test","Test","1","",List.of(),List.of(),ModLoaderType.FORGE,"","");
+        final var mod=new ModDefinition(metadata,jar,ScanStatus.OK,List.of());
+        return new ModpackDefinition(root,root,"test",new MinecraftVersion(version,List.of()),new ModLoaderDefinition(ModLoaderType.FORGE,"47",List.of()),List.of(new ModScanResult(jar,List.of(mod),ScanStatus.OK,List.of())));
     }
     @Test void discoversResourcesAndRecipesAsync() throws Exception {
         final var stages=new CopyOnWriteArrayList<String>();
         try(final var service=new DefaultStaticAnalysisService()) {
             final var result=service.start(pack("1.20.1"),p->stages.add(p.stage())).result().get(10,TimeUnit.SECONDS);
-            assertEquals(Set.of("test:a","test:ore"),result.registry().entries(ResourceKind.ITEM).stream().map(e->e.id().toString()).collect(java.util.stream.Collectors.toSet())); assertEquals(1,result.recipes().recipes().size());
+            assertEquals(List.of("test:a"),result.registry().entries(ResourceKind.ITEM).stream().map(e->e.id().toString()).toList());
+            assertTrue(result.registry().references().stream().anyMatch(reference->reference.id().toString().equals("test:ore")));
+            assertEquals(1,result.recipes().recipes().size());
             assertTrue(stages.contains("Indexing items...")); assertEquals("Completed.",stages.getLast());
         }
     }

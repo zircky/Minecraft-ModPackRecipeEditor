@@ -18,7 +18,11 @@ final class ResourceBrowserStateTest {
             final var entries=new ArrayList<RegistryEntry>();
             for(int i=0;i<121;i++)entries.add(new RegistryEntry(ResourceLocation.parse("test:item_"+i),ResourceKind.ITEM,"English "+i,"item.test.item_"+i,
                     Map.of("en_us","English "+i,"ru_ru","Translated "+i),List.of(),List.of(),DiscoveryConfidence.INFERRED_FROM_RESOURCES,"test fixture"));
-            final var base=FxLayoutTestSupport.discovery();final var discovery=new DiscoveryResult(base.selectedRoot(),new RegistryIndex(entries),base.recipes(),List.of(),0);
+            final var base=FxLayoutTestSupport.discovery();
+            final var metadata=new dev.recipeeditor.core.importing.ModMetadata("test","Test","1","",List.of(),List.of(),dev.recipeeditor.core.importing.ModLoaderType.FORGE,"","");
+            final var installed=new dev.recipeeditor.core.importing.InstalledMods(List.of(new dev.recipeeditor.core.importing.ModDefinition(metadata,
+                    java.nio.file.Path.of("test.jar"),dev.recipeeditor.core.importing.ScanStatus.OK,List.of())));
+            final var discovery=new DiscoveryResult(base.selectedRoot(),new RegistryIndex(entries),base.recipes(),List.of(),0,installed);
             try(final var textures=new TextureResourceService()) {
                 final var view=new ResourceBrowserView(discovery,textures,q->{},(entry,uses)->false);
                 new UiTheme().apply(new Scene(view,width,width==1280?720:width==1920?1080:1440));view.show(ResourceKind.ITEM);view.applyCss();view.layout();view.applyCss();view.layout();
