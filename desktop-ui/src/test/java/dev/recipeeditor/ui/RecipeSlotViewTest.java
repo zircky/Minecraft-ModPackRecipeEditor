@@ -23,6 +23,16 @@ final class RecipeSlotViewTest {
                 final var slot=new RecipeSlotView(RecipeSlotContent.parse("{\"item\":\"minecraft:stone\",\"count\":64}"),FxLayoutTestSupport.discovery(),textures);
                 assertEquals(36,slot.getPrefWidth());assertTrue(slot.getTooltip().getText().contains("minecraft:stone"));
                 final var graphic=(javafx.scene.layout.StackPane)slot.getGraphic();assertTrue(graphic.getChildren().stream().anyMatch(node->node instanceof javafx.scene.control.Label label&&label.getText().equals("64")));
+                slot.showChance("100%", 36);
+                assertFalse(graphic.getChildren().stream().anyMatch(node->node.getStyleClass().contains("recipe-chance-overlay")));
+                slot.showChance("25%", 36);
+                final var chance=(javafx.scene.text.Text)graphic.getChildren().stream()
+                        .filter(node->node.getStyleClass().contains("recipe-chance-overlay")).findFirst().orElseThrow();
+                assertEquals("25%", chance.getText());
+                assertEquals(javafx.geometry.Pos.TOP_RIGHT, javafx.scene.layout.StackPane.getAlignment(chance));
+                final var quantity=graphic.getChildren().stream().filter(node->node instanceof javafx.scene.control.Label label
+                        && label.getText().equals("64")).findFirst().orElseThrow();
+                assertEquals(javafx.geometry.Pos.BOTTOM_RIGHT, javafx.scene.layout.StackPane.getAlignment(quantity));
                 slot.setSelected(true);assertEquals(RecipeSlotState.SELECTED,slot.slotState());slot.setDisable(true);assertEquals(RecipeSlotState.DISABLED,slot.slotState());
                 final var empty=new RecipeSlotView(RecipeSlotContent.parse(""),FxLayoutTestSupport.discovery(),textures);assertTrue(((javafx.scene.layout.StackPane)empty.getGraphic()).getChildren().isEmpty());
             }

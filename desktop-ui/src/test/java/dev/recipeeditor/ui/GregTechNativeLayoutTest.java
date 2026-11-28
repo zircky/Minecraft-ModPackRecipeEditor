@@ -98,4 +98,25 @@ final class GregTechNativeLayoutTest {
                 """);
         assertTrue(new GregTechPresentation(metadata).geometry().isEmpty());
     }
+
+    @Test void chanceUsesEachOutputsScaleAndLeavesUnknownOrMalformedDataUndecided() {
+        final String type="gtceu:autoclave";
+        final var source=new RuntimeRecipeBase().source(temp,"gtceu-runtime-codec",type,"gtceu:machine");
+        final var definition=JsonParser.parseString("""
+                {"outputs":{"item":[
+                  {"content":{"item":"test:a"},"chance":2500},
+                  {"content":{"item":"test:b"},"chance":85,"maxChance":100,"tierChanceBoost":3},
+                  {"content":{"item":"test:c"},"chance":10,"maxChance":10},
+                  {"content":{"item":"test:d"},"chance":[10],"maxChance":10}]}}
+                """).getAsJsonObject();
+        final var visualization=new GregTechRecipeVisualization();
+        final var known=visualization.project(ResourceLocation.parse("test:recipe"),type,definition,source,
+                new GregTechPresentation(Map.of(),"8.0.0-SNAPSHOT+20261104-224207-e24b238")).orElseThrow();
+        final var slots=known.layout().machine().orElseThrow().groups().getLast().slots();
+        assertEquals(List.of("25%","85%","100%",""),slots.stream().map(RecipeMachineLayout.Slot::chanceOverlay).toList());
+        assertTrue(slots.get(1).annotation().contains("effective chance depends on machine tier"));
+        final var unknown=visualization.project(ResourceLocation.parse("test:recipe"),type,definition,source,
+                new GregTechPresentation(Map.of(),"8.0.0-SNAPSHOT")).orElseThrow();
+        assertEquals("",unknown.layout().machine().orElseThrow().groups().getLast().slots().getFirst().chanceOverlay());
+    }
 }

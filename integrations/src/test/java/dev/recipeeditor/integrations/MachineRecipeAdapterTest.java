@@ -27,12 +27,34 @@ final class MachineRecipeAdapterTest {
     @Test void arcFurnaceSeparatesCatalystAndChancedOutput(){
         final var recipe=parse("bloodmagic:arc","""
             {"type":"bloodmagic:arc","input":{"tag":"forge:sand"},"tool":{"tag":"bloodmagic:arc/hydrate"},
-             "output":{"item":"minecraft:clay_ball"},"addedoutput":[{"type":{"item":"minecraft:clay_ball"},"chance":0.5}]}
+             "output":{"item":"minecraft:clay_ball"},"addedoutput":[{"type":{"item":"minecraft:clay_ball"},"mainchance":0.25,"chance":0.5}]}
             """);
         final var layout=adapter.layout(recipe);
         assertEquals(2,recipe.outputs().size());
         assertTrue(layout.groups().stream().anyMatch(group->group.direction()==Direction.AUXILIARY));
         assertTrue(layout.properties().containsValue("0.5"));
+        final var extra=layout.groups().stream().filter(group->group.label().equals("addedoutput")).findFirst().orElseThrow().slots().getFirst();
+        assertEquals("75%",extra.chanceOverlay());
+        assertTrue(extra.annotation().contains("0.25 + tool multiplier × 0.5"));
+    }
+
+    @Test void usesSeparateCreateAndMekanismOutputProbabilities(){
+        final var create=parse("create:crushing","""
+                {"ingredients":[{"item":"minecraft:stone"}],"results":[
+                 {"item":"minecraft:flint","count":2,"chance":0.25},
+                 {"item":"minecraft:sand","chance":0.85},
+                 {"item":"minecraft:cobblestone","count":4}]}
+                """);
+        assertEquals(List.of("25%","85%",""),create.layout().machine().orElseThrow().groups().getLast().slots()
+                .stream().map(Slot::chanceOverlay).toList());
+        final var mekanism=parse("mekanism:sawing","""
+                {"input":{"ingredient":{"item":"minecraft:oak_log"}},
+                 "mainOutput":{"item":"minecraft:oak_planks","count":6},
+                 "secondaryOutput":{"item":"mekanism:sawdust"},"secondaryChance":0.125}
+                """);
+        assertEquals(List.of("","12.5%"),mekanism.layout().machine().orElseThrow().groups().stream()
+                .filter(group->group.direction()==Direction.OUTPUT).flatMap(group->group.slots().stream())
+                .map(Slot::chanceOverlay).toList());
     }
 
     @Test void explicitChemicalAndStageEvidenceDoesNotInferUnknownRegistry(){
