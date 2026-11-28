@@ -3,11 +3,13 @@ package dev.recipeeditor.forge;
 import com.mojang.blaze3d.pipeline.*;
 import com.mojang.blaze3d.platform.*;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import dev.recipeeditor.companionprotocol.*;
 import dev.recipeeditor.companionserver.ItemPreviewProvider;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.nbt.TagParser;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
@@ -39,6 +41,8 @@ public final class ClientInventoryCapture implements ItemPreviewProvider,AutoClo
     private volatile boolean closed;
     private volatile String rendererState="RESOURCE_INITIALIZATION_PENDING";
     private volatile String language="";
+    // BufferBuilder owns a native allocation in 1.20.1 and has no close method.
+    private BufferBuilder vertices;
     @SubscribeEvent public static void setup(final FMLClientSetupEvent event){event.enqueueWork(()->{
         try {
             final var capture=new ClientInventoryCapture();
@@ -63,7 +67,8 @@ public final class ClientInventoryCapture implements ItemPreviewProvider,AutoClo
     }
     private void worldChanged(final net.minecraftforge.client.event.ClientPlayerNetworkEvent event){reload.incrementAndGet();}
     private void tick(final TickEvent.RenderTickEvent event){
-        if(event.phase!=TickEvent.Phase.END||closed)return;
+        if(event.phase!=TickEvent.Phase.END||closed||rendererState.equals("NATIVE_MEMORY_EXHAUSTED")
+                ||rendererState.equals("VERTEX_BUFFER_UNAVAILABLE"))return;
         final var mc=Minecraft.getInstance();
         if(mc.getOverlay()!=null){rendererState=rendererState.equals("RESOURCE_INITIALIZATION_PENDING")
                 ?rendererState:"RESOURCE_RELOAD_IN_PROGRESS";return;}
@@ -81,6 +86,7 @@ public final class ClientInventoryCapture implements ItemPreviewProvider,AutoClo
             try{encoder.execute(()->encode(job,capturedContext,captured));}
             catch(RejectedExecutionException busy){pixels.close();fail(job,capturedContext,"PNG_ENCODER_BUSY",null);}
         }catch(CaptureFailure failure){fail(job,capturedContext,failure.getMessage(),failure.getCause());}
+        catch(OutOfMemoryError failure){disableCapture("NATIVE_MEMORY_EXHAUSTED",failure);fail(job,capturedContext,rendererState,failure);}
         catch(Exception|LinkageError failure){fail(job,capturedContext,"ITEM_RENDER_FAILED",failure);}
         finally{if(image!=null)image.close();}
     }
@@ -103,6 +109,24 @@ public final class ClientInventoryCapture implements ItemPreviewProvider,AutoClo
         final var request=job.request();
         LOGGER.debug("Native item preview {}: {} variant {} at {} px",stage,request.resourceId(),request.variant(),request.size(),cause);
         job.result().complete(ItemPreviewResponse.error(request,context,stage));
+    }
+    private void disableCapture(final String reason,final Throwable failure){
+        rendererState=reason;
+        LOGGER.warn("Inventory capture paused: {}",reason,failure);
+        Job queued;
+        while((queued=queue.poll())!=null)fail(queued,context(),reason,null);
+    }
+    private void recoverVertices(final Throwable failure){
+        for(Throwable cause=failure;cause!=null;cause=cause.getCause()){
+            if(cause instanceof OutOfMemoryError){disableCapture("NATIVE_MEMORY_EXHAUSTED",failure);return;}
+        }
+        try {
+            if(vertices!=null&&vertices.building()){
+                final var pending=vertices.endOrDiscardIfEmpty();
+                if(pending!=null)pending.release();
+            }
+            if(vertices!=null)vertices.discard();
+        }catch(RuntimeException|LinkageError broken){disableCapture("VERTEX_BUFFER_UNAVAILABLE",broken);}
     }
     private static final class CaptureFailure extends Exception {
         private CaptureFailure(final String stage,final Throwable cause){super(stage,cause);}
@@ -138,11 +162,19 @@ public final class ClientInventoryCapture implements ItemPreviewProvider,AutoClo
             RenderSystem.disableScissor();RenderSystem.setShaderColor(1,1,1,1);RenderSystem.enableBlend();RenderSystem.defaultBlendFunc();RenderSystem.enableDepthTest();
             modelView.setIdentity();RenderSystem.applyModelViewMatrix();RenderSystem.setProjectionMatrix(new Matrix4f().setOrtho(0,16,16,0,-1000,1000),VertexSorting.ORTHOGRAPHIC_Z);Lighting.setupFor3DItems();
             stage="GUI_ITEM_RENDER_FAILED";
-            final var graphics=new GuiGraphics(mc,net.minecraft.client.renderer.MultiBufferSource.immediate(new com.mojang.blaze3d.vertex.BufferBuilder(256)));graphics.renderItem(stack,0,0);graphics.flush();
+            if(vertices==null)vertices=new BufferBuilder(256);
+            final var graphics=new GuiGraphics(mc,MultiBufferSource.immediate(vertices));graphics.renderItem(stack,0,0);graphics.flush();
             stage="PIXEL_READBACK_FAILED";
             RenderSystem.activeTexture(GL13.GL_TEXTURE0);
             RenderSystem.bindTexture(target.getColorTextureId());pixels=new NativeImage(request.size(),request.size(),false);pixels.downloadTexture(0,false);pixels.flipY();return new Capture(pixels,name);
-        }catch(Exception|LinkageError failure){if(pixels!=null)pixels.close();throw new CaptureFailure(stage,failure);}
+        }catch(Exception|LinkageError failure){
+            if(pixels!=null)pixels.close();
+            recoverVertices(failure);
+            throw new CaptureFailure(available()?stage:rendererState,failure);
+        }catch(OutOfMemoryError failure){
+            if(pixels!=null)pixels.close();
+            throw failure;
+        }
         finally{
             RenderSystem.activeTexture(GL13.GL_TEXTURE0);if(target!=null)target.destroyBuffers();GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER,framebuffer);GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER,readFramebuffer);RenderSystem.viewport(viewport[0],viewport[1],viewport[2],viewport[3]);
             modelView.popPose();RenderSystem.applyModelViewMatrix();RenderSystem.setProjectionMatrix(projection,sorting);RenderSystem.setShaderColor(color[0],color[1],color[2],color[3]);RenderSystem.bindTexture(texture);RenderSystem.activeTexture(activeTexture);RenderSystem.setShader(()->shader);RenderSystem.depthFunc(depthFunc);RenderSystem.clearColor(clearColor[0],clearColor[1],clearColor[2],clearColor[3]);Lighting.setupFor3DItems();
