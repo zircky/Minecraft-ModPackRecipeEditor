@@ -41,6 +41,8 @@ final class GregTechMachineMetadata {
             }
             final var schemas = schemas();
             final var machines = machines(gt, identity);
+            final var presentation = new GregTechPresentationMetadata();
+            build.putAll(presentation.shared());
             build.put("gt.machineRegistryStatus", machines.isPresent() ? "OBSERVED" : "UNAVAILABLE");
             final var types = new TreeMap<ResourceLocation, RuntimeData.Registry>();
             for (final var entry : typeRegistry) {
@@ -50,6 +52,7 @@ final class GregTechMachineMetadata {
                 fields.put("gt.registry", "GTCEU");
                 fields.put("namespace", id.getNamespace());
                 limits(type, fields);
+                presentation.describe(type, fields);
                 final String label = typeName(type, id, fields);
                 readSchema(schemas, id, fields);
                 final var serializer = ForgeRegistries.RECIPE_SERIALIZERS.getValue(id);

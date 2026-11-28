@@ -202,7 +202,13 @@ final class GregTechObservedContents {
         try {
             final var value=recipeClass.getField(field).get(recipe);
             if(value instanceof Number number)result.addProperty(key,number);
-            else if(value instanceof net.minecraft.nbt.CompoundTag nbt&&!nbt.isEmpty())result.addProperty("dataSnbt",nbt.toString());
+            else if(value instanceof net.minecraft.nbt.CompoundTag nbt&&!nbt.isEmpty()) {
+                result.addProperty("dataSnbt",nbt.toString());
+                if(nbt.contains("ebf_temp",net.minecraft.nbt.Tag.TAG_ANY_NUMERIC)){
+                    final var properties=new JsonObject();properties.addProperty("ebf_temp",nbt.getInt("ebf_temp"));
+                    result.add("data",properties);
+                }
+            }
             return true;
         } catch(ReflectiveOperationException|RuntimeException|LinkageError failure) {
             error(notes,field,failure);
