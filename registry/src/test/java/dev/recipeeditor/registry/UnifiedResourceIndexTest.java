@@ -11,7 +11,9 @@ final class UnifiedResourceIndexTest {
         final var noItem=BlockItemRelationshipTest.runtime(ResourceKind.BLOCK,"test:water",Map.of("hasBlockItem","false"));
         final var unknown=BlockItemRelationshipTest.runtime(ResourceKind.BLOCK,"test:unknown",Map.of());
         final var source=new RegistryIndex(List.of(item,item,block,noItem,unknown));final var unified=new UnifiedResourceIndex(source);
-        assertEquals(List.of(item,noItem),unified.entries(UnifiedResourceIndex.Type.ALL));assertEquals(List.of(item),unified.entries(UnifiedResourceIndex.Type.BLOCK_ITEMS));assertEquals(3,unified.entries(UnifiedResourceIndex.Type.ALL_BLOCKS).size());assertEquals(5,source.entries().size());
+        assertEquals(List.of(item),unified.entries(UnifiedResourceIndex.Type.ALL));
+        assertEquals(List.of(noItem),unified.entries(UnifiedResourceIndex.Type.BLOCKS_WITHOUT_ITEM));
+        assertEquals(List.of(item),unified.entries(UnifiedResourceIndex.Type.BLOCK_ITEMS));assertEquals(3,unified.entries(UnifiedResourceIndex.Type.ALL_BLOCKS).size());assertEquals(5,source.entries().size());
         assertNotEquals(ResourceIdentity.of(item),ResourceIdentity.of(block));
     }
     @Test void conflictingDefinitionsPreserveSourcesAndSuppressArbitraryPreview(){

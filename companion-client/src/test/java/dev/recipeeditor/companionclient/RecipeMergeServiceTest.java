@@ -39,6 +39,19 @@ final class RecipeMergeServiceTest {
     }
     @Test void matchingKnownFieldsPreserveBothSourcesWithoutClaimingOriginalJson(){final var original=recipe("test:smelt",raw);final var result=new RecipeMergeService().merge(index(List.of(original)),new RuntimeFixtures().snapshot(root,"s",1));assertTrue(result.changedOrMissing().isEmpty());assertEquals(List.of(original),result.entries().getFirst().staticDefinitions());assertNotNull(result.entries().getFirst().runtime());assertTrue(result.entries().getFirst().diagnostics().stream().anyMatch(d->d.contains("not proven")));}
     @Test void changedOutputAndMissingRecipeAreDiagnosed(){final var result=new RecipeMergeService().merge(index(List.of(recipe("test:smelt",raw.replace("minecraft:iron_ingot","minecraft:gold_ingot")),recipe("test:missing",raw))),new RuntimeFixtures().snapshot(root,"s",1));assertEquals(Set.of(ResourceLocation.parse("test:smelt"),ResourceLocation.parse("test:missing")),result.changedOrMissing());}
+    @Test void optionalRecipeForAbsentModRemainsStaticEvidenceOnly() {
+        final var json=com.google.gson.JsonParser.parseString(raw).getAsJsonObject();
+        json.add("conditions",com.google.gson.JsonParser.parseString("""
+                [{"type":"forge:mod_loaded","modid":"missing_optional"}]
+                """));
+        final var optional=recipe("test:optional",json.toString());
+        final var result=new RecipeMergeService().merge(index(List.of(optional)),new RuntimeFixtures().snapshot(root,"s",1));
+        final var entry=result.entries().stream().filter(row->row.id().equals(optional.id())).findFirst().orElseThrow();
+        assertNull(entry.runtime());
+        assertFalse(entry.provenance().runtimeConfirmed());
+        assertTrue(entry.staticDefinitions().getFirst().rawJson().contains("missing_optional"));
+        assertTrue(entry.diagnostics().stream().anyMatch(text->text.contains("absent from this complete runtime collection")));
+    }
     @Test void unknownAndPartialRuntimeKeepMetadataAndWarning(){final var base=new RuntimeFixtures().snapshot(root,"s",1);final var unknown=new RuntimeData.Recipe("unknown:recipe","unknown:type","unknown:serializer","Unknown","generic",RuntimeData.Support.UNSUPPORTED,new com.google.gson.JsonObject(),"runtime",List.of("No adapter"));final var snapshot=new RuntimeData.Snapshot(1,"partialRecipe",true,base.environment(),base.registries(),base.tags(),List.of(unknown),base.mods(),List.of());final var result=new RecipeMergeService().merge(index(List.of()),snapshot);assertEquals(unknown,result.entries().getFirst().runtime());assertFalse(result.entries().getFirst().diagnostics().isEmpty());}
     @Test void runtimeConflictQuarantinesWithoutLosingUnsavedOrPersistedChanges(){final var original=recipe("test:smelt",raw);final var editor=new RecipeEditorService(index(List.of(original)),validator());editor.delete(original.id());final var persisted=editor.persistentSnapshot();editor.markPersisted(persisted);editor.create(recipe("test:unsaved",raw));final var before=editor.persistentSnapshot();final var snapshot=new RuntimeFixtures().snapshot(root,"s",1);final var registry=new RegistryMergeService().merge(new RegistryIndex(List.of()),snapshot,root.resolve("snapshot"));editor.applyRuntimeEvidence(registry.preferred(),registry.runtimeTags(),Set.of(original.id()),Set.of(original.id()),"test runtime");assertEquals(before,editor.persistentSnapshot());assertEquals(persisted,editor.persistedSnapshot());assertTrue(editor.dirty());assertTrue(editor.hasConflict(original.id()));assertTrue(editor.snapshot().changes().containsKey(ResourceLocation.parse("test:unsaved")));assertFalse(editor.canUndo());}
     @Test void craftingRecipeTypeAndSerializerAreComparedWithoutFalseConflicts()throws Exception {

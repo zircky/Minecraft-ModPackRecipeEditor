@@ -10,6 +10,23 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Tag("integration")
 final class StaticInventoryRendererTest {
+    @Test void generatedVanillaSignSpriteKeepsAlphaWithoutScene3D()throws Exception{
+        final var id=dev.recipeeditor.core.ResourceLocation.parse("minecraft:bamboo_sign");
+        final var source=new dev.recipeeditor.registry.ResourceSource(dev.recipeeditor.registry.SourceType.VANILLA_ASSET,List.of(),
+                java.nio.file.Path.of("client.jar"),"assets/minecraft/textures/item/bamboo_sign.png","fixture");
+        final var layers=new dev.recipeeditor.registry.ResourceVisual(dev.recipeeditor.registry.ResourceVisual.Status.READY,
+                List.of(new dev.recipeeditor.registry.ResourceVisual.Layer(source,null)),"generated");
+        final var model=new InventoryItemModel(id,InventoryItemModel.Kind.GENERATED_2D,null,layers,GuiDisplayTransform.identity(),"front",List.of());
+        final var sprite=new java.awt.image.BufferedImage(2,1,java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        sprite.setRGB(0,0,0x80abcd12);
+        final var encoded=new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(sprite,"PNG",encoded);
+        final var icon=new StaticInventoryRenderer().render(model,Map.of(source,encoded.toByteArray()),64).get(5,TimeUnit.SECONDS);
+        assertEquals(0x80abcd12,icon.argb()[16*64]);
+        assertEquals(0,icon.argb()[16*64+32]);
+        assertEquals(0,icon.argb()[0]);
+    }
+
     @Test void guiScaleChangesActualIconFootprintAndOutputKeepsTransparentBackground()throws Exception{
         FxLayoutTestSupport.run(()->javafx.application.Platform.setImplicitExit(false));
         final var geometry=BlockRenderFixtures.cube(16,0,null);final var textures=BlockRenderFixtures.textures(geometry);final var renderer=new StaticInventoryRenderer();

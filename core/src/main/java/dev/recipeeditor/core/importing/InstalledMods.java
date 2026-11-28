@@ -17,6 +17,12 @@ public final class InstalledMods {
     }
 
     public Set<String> ids(){return labels.keySet();}
+    public List<String> filterIds(){
+        final var ids=new ArrayList<String>(labels.size());
+        ids.add("minecraft");
+        labels.keySet().stream().filter(id->!id.equals("minecraft")).forEach(ids::add);
+        return List.copyOf(ids);
+    }
     public String label(final String id){return labels.getOrDefault(id,id);}
     public boolean contains(final String id){return labels.containsKey(id);}
 }

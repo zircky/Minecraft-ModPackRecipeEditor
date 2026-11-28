@@ -36,4 +36,17 @@ final class RuntimeOutputStackPreviewTest {
         assertEquals(Set.of("{Damage:1}","{Damage:2}"),new HashSet<>(requests.stream().map(ItemPreviewRequest::nbt).toList()));
         assertTrue(catalog.authorable().recipes().isEmpty());
     }
+
+    @Test void explicitIngredientsAndReadOnlyRecipesShareTheVariantQueue(){
+        final var source=new dev.recipeeditor.recipeengine.RecipeSource(SourceType.MOD_JAR,List.of(),Path.of("fixture.jar"),"test.json","fixture");
+        final var ingredient=new dev.recipeeditor.recipeengine.IngredientDefinition.Custom("forge:nbt","""
+                {"type":"forge:nbt","item":"test:component","nbt":"{Damage:4}"}
+                """);
+        final var recipe=new dev.recipeeditor.recipeengine.RecipeDefinition(dev.recipeeditor.core.ResourceLocation.parse("test:recipe"),
+                new dev.recipeeditor.recipeengine.RecipeTypeDefinition("test:fixture"),List.of(ingredient),List.of(),
+                new dev.recipeeditor.recipeengine.RecipeLayout(List.of(),Map.of("x",ingredient)),List.of(),source,
+                "{}",dev.recipeeditor.recipeengine.RecipeParseStatus.PARTIALLY_PARSED,List.of());
+        final var requests=new RecipePreviewVariants().collect(List.of(),List.of(recipe));
+        assertEquals(List.of(new ItemPreviewRequest("test:component",64,"nbt","{Damage:4}")),requests);
+    }
 }

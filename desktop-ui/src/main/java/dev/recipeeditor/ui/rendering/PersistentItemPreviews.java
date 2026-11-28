@@ -8,10 +8,11 @@ import java.security.NoSuchAlgorithmException;
 import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 import javax.imageio.ImageIO;
+import javax.imageio.stream.MemoryCacheImageInputStream;
 
 /** A bounded record per render identity, independent of the snapshot database. */
 final class PersistentItemPreviews {
-    enum Status { READY, NOT_COLLECTED, STALE, CORRUPTED, FAILED }
+    enum Status { READY, NOT_COLLECTED, STALE, CORRUPTED, FAILED, UNSUPPORTED, TEMPORARILY_UNAVAILABLE }
     record Entry(Status status, byte[] png, String diagnostic, ItemPreviewResponse.LocalizedName localizedName) {
         Entry(final Status status, final byte[] png, final String diagnostic){this(status,png,diagnostic,null);}
     }
@@ -26,12 +27,12 @@ final class PersistentItemPreviews {
             final var failure=input.readUTF();
             final int length=input.readInt();
             if(currentContext!=null&&!currentContext.equals(context))return new Entry(Status.STALE,null,path.toString());
-            if(length==0&&input.read()==-1)return new Entry(Status.FAILED,null,failure);
+            if(length==0&&input.read()==-1)return new Entry(failureStatus(failure),null,failure);
             if(length<33||length>ItemPreviewResponse.MAX_PNG_BYTES)throw new IOException("Invalid PNG size");
             final var checksum=input.readUTF();
             final var bytes=input.readNBytes(length);
             if(bytes.length!=length||!checksum.equals(hash(bytes)))throw new IOException("Preview checksum mismatch");
-            ItemPreviewResponse.validatePng(bytes,size);
+            validate(bytes,size);
             final int extension=input.read();
             final var name=extension==1?new ItemPreviewResponse.LocalizedName(input.readUTF(),input.readUTF(),input.readUTF()):null;
             if(extension!=-1&&(extension!=1||input.read()!=-1))throw new IOException("Invalid preview metadata");
@@ -49,11 +50,7 @@ final class PersistentItemPreviews {
 
     void write(final String scope, final String key, final String context, final int size, final byte[] png, final String failure,
             final ItemPreviewResponse.LocalizedName name) throws IOException {
-        if(png.length>0) {
-            ItemPreviewResponse.validatePng(png,size);
-            final var decoded=ImageIO.read(new ByteArrayInputStream(png));
-            if(decoded==null||decoded.getWidth()!=size||decoded.getHeight()!=size)throw new IOException("Preview PNG cannot be decoded");
-        }
+        if(png.length>0)validate(png,size);
         final var path=file(scope,key);
         Files.createDirectories(path.getParent());
         final var temp=Files.createTempFile(path.getParent(),"preview-",".tmp");
@@ -70,6 +67,28 @@ final class PersistentItemPreviews {
             try {Files.move(temp,path,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}
             catch(AtomicMoveNotSupportedException unavailable){Files.move(temp,path,StandardCopyOption.REPLACE_EXISTING);}
         } finally {Files.deleteIfExists(temp);}
+    }
+
+    static Status failureStatus(final String diagnostic) {
+        return switch(diagnostic) {
+            case "CLIENT_PREVIEW_QUEUE_FULL","PNG_ENCODER_BUSY","RESOURCE_PACK_CHANGED","RESOURCE_RELOAD_IN_PROGRESS",
+                    "CLIENT_MODULE_PENDING","RESOURCE_INITIALIZATION_PENDING","CLIENT_DISCONNECTED" -> Status.TEMPORARILY_UNAVAILABLE;
+            case "EMPTY_DEFAULT_STACK","MISSING_BAKED_ITEM_MODEL" -> Status.UNSUPPORTED;
+            default -> Status.FAILED;
+        };
+    }
+
+    private void validate(final byte[] png,final int size)throws IOException {
+        ItemPreviewResponse.validatePng(png,size);
+        final var reader=ImageIO.getImageReadersByFormatName("png").next();
+        try(final var stream=new MemoryCacheImageInputStream(new ByteArrayInputStream(png))){
+            reader.setInput(stream,true,true);
+            final var decoded=reader.read(0);
+            if(decoded==null||decoded.getWidth()!=size||decoded.getHeight()!=size)throw new IOException("Preview PNG cannot be decoded");
+            final int[] pixels=decoded.getRGB(0,0,size,size,null,0,size);
+            for(final int pixel:pixels)if((pixel>>>24)!=0)return;
+            throw new IOException("Preview PNG contains no visible pixels");
+        }finally{reader.dispose();}
     }
 
     private Path file(final String scope,final String key) {

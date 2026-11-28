@@ -35,7 +35,7 @@ public final class InventoryPreviewProvider implements AutoCloseable {
         private final Map<ResourceLocation,GregTechMaterialPreview.Definition> dynamic=new HashMap<>();
         private final Map<ResourceLocation,String> materialKeys=new HashMap<>();
         private final LinkedHashMap<ResourceLocation,InventoryItemModel> parsed=new LinkedHashMap<>(32,0.75f,true);
-        private Context(final RegistryIndex index){registry=index;index.materials().forEach(m->{final String identity=digest(m.id()+m.metadata().toString());m.forms().forEach(f->materialKeys.put(f.resourceId(),identity));});models=new InventoryItemModelResolver(index.assetCatalog());final var paths=new HashSet<Path>();index.assetCatalog().records().forEach(a->{final var source=a.source();paths.add(Files.isDirectory(source.container())?source.container().resolve(source.internalPath()):source.container());});index.entries().forEach(e->e.sources().stream().filter(s->s.type()==SourceType.RUNTIME).forEach(s->paths.add(s.container())));files=paths.stream().sorted().toList();original=signature();checked=System.nanoTime();}
+        private Context(final RegistryIndex index){registry=index;index.materials().forEach(m->{final String identity=digest(m.id()+m.metadata().toString());m.forms().forEach(f->materialKeys.put(f.resourceId(),identity));});models=new InventoryItemModelResolver(index.assetCatalog());final var paths=new HashSet<Path>();index.assetCatalog().records().forEach(a->{final var source=a.source();paths.add(Files.isDirectory(source.container())?source.container().resolve(source.internalPath()):source.container());});files=paths.stream().sorted().toList();original=signature();checked=System.nanoTime();}
         private String signature(){final var text=new StringBuilder();for(final var path:files)try{text.append(path).append(':').append(Files.size(path)).append(':').append(Files.getLastModifiedTime(path)).append(';');}catch(IOException missing){text.append(path).append(":MISSING;");}return digest(text.toString());}
         private boolean changed(){if(dirty)return false;final long now=System.nanoTime();if(now-checked<TimeUnit.SECONDS.toNanos(2))return false;checked=now;if(!original.equals(signature())){dirty=true;return true;}return false;}
         private InventoryItemModel model(final ResourceLocation item){var result=parsed.get(item);if(result==null){try{result=models.resolve(item);}catch(BlockModelException unavailable){if(!materialKeys.containsKey(item))throw unavailable;final var generated=new GregTechMaterialPreview(registry).resolve(item);dynamic.put(item,generated);result=generated.model();}parsed.put(item,result);while(parsed.size()>128){final var removed=parsed.pollFirstEntry();dynamic.remove(removed.getKey());}}return result;}
@@ -44,6 +44,8 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     private final ItemPreviewCache cache=new ItemPreviewCache(256,8*1024*1024);
     private final PersistentItemPreviews disk;
     private record SnapshotScope(RegistryIndex registry,String key,String sessionId,Path instance) {}
+    private record CachedPreview(PersistentItemPreviews.Entry entry,int resolution) {}
+    private record CollectionTarget(ItemPreviewRequest request,PersistentItemPreviews.Status state,boolean localized) {}
     private volatile SnapshotScope snapshot;
     private volatile List<ItemPreviewRequest> recipeVariants=List.of();
     private final TextureResourceService frames=new TextureResourceService();
@@ -63,6 +65,10 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     public InventoryPreviewProvider(){this(dev.recipeeditor.core.ApplicationDirectories.current().cache().resolve("item-previews-v1"));}
     InventoryPreviewProvider(final Path directory){disk=new PersistentItemPreviews(directory);worker.scheduleWithFixedDelay(this::poll,2,2,TimeUnit.SECONDS);}
     public void bindSnapshot(final RegistryIndex registry,final RuntimeData.Snapshot data,final String fingerprint){
+        bindSnapshot(registry,data,fingerprint,List.of());
+    }
+    public void bindSnapshot(final RegistryIndex registry,final RuntimeData.Snapshot data,final String fingerprint,final List<ItemPreviewRequest> variants){
+        recipeVariants=List.copyOf(variants);
         snapshot=new SnapshotScope(registry,String.join("|",data.environment().minecraftVersion(),fingerprint,data.previewScopeId(),"native-renderer-1"),
                 data.environment().sessionId(),Path.of(data.environment().sourceInstance()).toAbsolutePath().normalize());
         notifyViews();
@@ -74,8 +80,21 @@ public final class InventoryPreviewProvider implements AutoCloseable {
         return scope!=null&&active!=null&&(active.matchesPreviewSession(scope.sessionId())||active.matchesPreviewInstance(scope.instance()));
     }
     public boolean canValidate(){return snapshot!=null;}
+    public Optional<String> collectionContext(){
+        final var active=observed;
+        return active!=null&&canCollect()?Optional.of(active.previewContext()).filter(context->!context.isBlank()):Optional.empty();
+    }
     private String diskKey(final ItemPreviewRequest request) {
         return String.join("|",request.resourceId(),request.variant(),digest(request.nbt()),Integer.toString(request.size()));
+    }
+    private CachedPreview readAvailable(final SnapshotScope scope,final ItemPreviewRequest request,final String token){
+        final var primary=disk.read(scope.key(),diskKey(request),request.size(),token);
+        if(primary.status()==PersistentItemPreviews.Status.READY)return new CachedPreview(primary,request.size());
+        final int alternateSize=request.size()==64?128:64;
+        final var requestAtAlternateSize=new ItemPreviewRequest(request.resourceId(),alternateSize,request.variant(),request.nbt());
+        final var alternate=disk.read(scope.key(),diskKey(requestAtAlternateSize),alternateSize,token);
+        return alternate.status()==PersistentItemPreviews.Status.READY||primary.status()==PersistentItemPreviews.Status.NOT_COLLECTED
+                ?new CachedPreview(alternate,alternateSize):new CachedPreview(primary,request.size());
     }
     private ItemPreviewRequest nativeRequest(final PendingKey key,final Context context){
         return new ItemPreviewRequest(context.item(key).toString(),key.size(),key.variant(),key.nbt());
@@ -144,24 +163,23 @@ public final class InventoryPreviewProvider implements AutoCloseable {
             if(item.key.epoch()!=epoch.get()){item.future.complete(missing("CLIENT_CONTEXT_CHANGED"));continue;}
             try{
                 final var context=context(item.key.registry());if(context.dirty){item.future.complete(missing("Resource files changed; re-index before showing cached icons"));continue;}
-                if(item.key.kind()==ResourceKind.FLUID){item.future.complete(texture(item.key));continue;}
                 final var scope=snapshot;
                 final boolean bound=scope!=null&&scope.registry()==item.key.registry();
+                if(item.key.kind()==ResourceKind.FLUID){
+                    final var entries=item.key.registry().find(item.key.id()).stream().filter(entry->entry.kind()==ResourceKind.FLUID).toList();
+                    item.future.complete(entries.size()==1?fluid(entries.getFirst(),item.key.root(),bound?scope:null):missing("Ambiguous fluid resource"));
+                    continue;
+                }
                 final boolean live=active!=null&&active.itemPreviewsAvailable()&&(!bound||canCollect());
                 final String token=live?active.previewContext():"offline";
                 String cacheState="";
                 if(bound){
                     final var request=nativeRequest(item.key,context);
-                    var stored=disk.read(scope.key(),diskKey(request),request.size(),live?token:null);
-                    int storedSize=request.size();
-                    if(!live&&stored.status()!=PersistentItemPreviews.Status.READY&&request.size()==128){
-                        final var smaller=new ItemPreviewRequest(request.resourceId(),64,request.variant(),request.nbt());
-                        final var fallback=disk.read(scope.key(),diskKey(smaller),64,null);
-                        if(fallback.status()==PersistentItemPreviews.Status.READY){stored=fallback;storedSize=64;}
-                    }
+                    final var cachedPreview=readAvailable(scope,request,live?token:null);
+                    final var stored=cachedPreview.entry();
                     if(stored.status()==PersistentItemPreviews.Status.READY){
                         item.future.complete(new ItemPreviewCache.Image(stored.png(),"PERSISTENT_PREVIEW_CACHE","READY · native-renderer-1 · "
-                                +storedSize+" px · "+stored.diagnostic(),stored.localizedName()));
+                                +cachedPreview.resolution()+" px · "+stored.diagnostic(),stored.localizedName()));
                         continue;
                     }
                     cacheState=" · "+stored.status()+" · "+stored.diagnostic();
@@ -203,8 +221,19 @@ public final class InventoryPreviewProvider implements AutoCloseable {
         final var request=response.request();
         disk.write(scope.key(),diskKey(request),response.context(),request.size(),response.png(),response.diagnostic(),response.localizedName());
     }
-    public enum CollectionMode { MISSING, FAILED, REBUILD, VALIDATE, NAMES }
-    public record CollectionProgress(int registered,int cached,int missing,int failed,int corrupted,int stale,int processed) {}
+    public enum CollectionMode { MISSING, FAILED, INCOMPATIBLE, VALIDATE, NAMES }
+    public record CollectionProgress(int registered,int defaults,int variants,int cached,int missing,int failed,int corrupted,
+                                     int stale,int unsupported,int temporary,int localized,int processed,Map<String,Coverage> breakdown,
+                                     int fluidTargets,int fluidReady) {}
+    public record Coverage(int total,int ready,int missing,int failed,int unsupported) {
+        Coverage add(final PersistentItemPreviews.Status state,final int delta) {
+            return new Coverage(total+delta,ready+(state==PersistentItemPreviews.Status.READY?delta:0),
+                    missing+(state==PersistentItemPreviews.Status.NOT_COLLECTED||state==PersistentItemPreviews.Status.STALE
+                            ||state==PersistentItemPreviews.Status.CORRUPTED||state==PersistentItemPreviews.Status.TEMPORARILY_UNAVAILABLE?delta:0),
+                    failed+(state==PersistentItemPreviews.Status.FAILED?delta:0),
+                    unsupported+(state==PersistentItemPreviews.Status.UNSUPPORTED?delta:0));
+        }
+    }
     public CollectionProgress collect(final CollectionMode mode,final java.util.function.BooleanSupplier paused,
             final java.util.function.BooleanSupplier cancelled,final java.util.function.Consumer<CollectionProgress> progress)throws Exception{
         final long started=System.nanoTime();
@@ -214,6 +243,8 @@ public final class InventoryPreviewProvider implements AutoCloseable {
             logger.info("Batch preview collection {}: {} of {} processed, {} cached, {} missing, {} failed, {} corrupted in {} ms",
                     cancelled.getAsBoolean()?"cancelled":"finished",result.processed(),result.registered(),result.cached(),
                     result.missing(),result.failed(),result.corrupted(),TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
+            if(result.cached()<result.registered())logger.info("Preview coverage pending: {} without compatible PNGs, {} stale, {} unsupported, {} temporarily unavailable",
+                    result.registered()-result.cached(),result.stale(),result.unsupported(),result.temporary());
             return result;
         } catch(Exception failure) {
             logger.warn("Batch preview collection failed",failure);
@@ -233,62 +264,109 @@ public final class InventoryPreviewProvider implements AutoCloseable {
         final var defaults=scope.registry().entries(ResourceKind.ITEM).stream()
                 .filter(entry->entry.confidence()==DiscoveryConfidence.CONFIRMED_BY_RUNTIME)
                 .map(entry->new ItemPreviewRequest(entry.id().toString(),64)).distinct().toList();
-        final var items=new ArrayList<>(defaults);
+        final var items=new LinkedHashSet<>(defaults);
         recipeVariants.stream().filter(variant->scope.registry().find(ResourceLocation.parse(variant.resourceId())).stream()
                 .anyMatch(entry->entry.kind()==ResourceKind.ITEM&&entry.confidence()==DiscoveryConfidence.CONFIRMED_BY_RUNTIME))
                 .distinct().forEach(items::add);
-        final int[] counts=new int[PersistentItemPreviews.Status.values().length];
-        final var queue=new ArrayList<ItemPreviewRequest>();
+        final var coverage=new PreviewCoverage(scope.registry(),defaults.size(),items.size()-defaults.size());
+        final var queue=new ArrayList<CollectionTarget>();
         for(final var item:items){
-            if(cancelled.getAsBoolean())return progress(items.size(),counts,0);
-            final var stored=disk.read(scope.key(),diskKey(item),item.size(),token);
+            if(cancelled.getAsBoolean()||scope!=snapshot)return coverage.report(0);
+            final var stored=readAvailable(scope,item,token).entry();
             final var state=stored.status();
-            counts[state.ordinal()]++;
-            if(mode==CollectionMode.NAMES){
-                if(stored.localizedName()==null||!stored.localizedName().language().equals(language))queue.add(item);
-            }else if(!validate&&(mode==CollectionMode.REBUILD|| (mode==CollectionMode.MISSING
-                    ? state!=PersistentItemPreviews.Status.READY&&state!=PersistentItemPreviews.Status.FAILED
-                    : state==PersistentItemPreviews.Status.FAILED||state==PersistentItemPreviews.Status.CORRUPTED)))queue.add(item);
+            final boolean localized=stored.localizedName()!=null;
+            coverage.record(item,state,localized,1);
+            if(shouldCollect(mode,stored,language))queue.add(new CollectionTarget(item,state,localized));
         }
-        progress.accept(progress(items.size(),counts,items.size()-queue.size()));
-        logger.debug("Preview cache scan complete: {} candidates, {} queued, {} cached",items.size(),queue.size(),counts[0]);
+        progress.accept(coverage.report(items.size()-queue.size()));
+        logger.debug("Preview cache scan complete: {} candidates, {} queued, {} cached",items.size(),queue.size(),coverage.report(0).cached());
         long nextUpdate=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+        long nextProgress=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(250);
         int processed=items.size()-queue.size();
         for(int offset=0;offset<queue.size();offset+=4){
             while(paused.getAsBoolean()&&!cancelled.getAsBoolean())Thread.sleep(150);
             if(cancelled.getAsBoolean())break;
-            if(scope!=snapshot||observed!=active||!canCollect()||!token.equals(active.previewContext()))
+            if(scope!=snapshot||observed!=active||!canCollect()||!Objects.equals(token,active.previewContext()))
                 throw new IOException("Live preview context changed. Saved previews were retained.");
-            final var batch=queue.subList(offset,Math.min(offset+4,queue.size()));
+            final var targets=queue.subList(offset,Math.min(offset+4,queue.size()));
+            final var batch=targets.stream().map(CollectionTarget::request).toList();
             List<ItemPreviewResponse> rows;
             try{rows=active.itemPreviews(batch).get(10,TimeUnit.SECONDS);}
             catch(ExecutionException first){Thread.sleep(350);if(cancelled.getAsBoolean())break;rows=active.itemPreviews(batch).get(10,TimeUnit.SECONDS);}
-            if(rows.size()!=batch.size()||!canCollect()||scope!=snapshot||!token.equals(active.previewContext()))
+            if(rows.size()!=batch.size()||!canCollect()||scope!=snapshot||!Objects.equals(token,active.previewContext()))
                 throw new IOException("Preview batch changed rendering context");
             for(int index=0;index<rows.size();index++){
                 final var row=rows.get(index);final var item=batch.get(index);
-                if(!row.request().equals(item)||(!row.context().isBlank()&&!row.context().equals(token)))
+                if(!row.request().equals(item)||(!row.context().isBlank()&&!Objects.equals(row.context(),token)))
                     throw new IOException("Preview batch identity mismatch");
-                final var before=disk.read(scope.key(),diskKey(item),item.size(),token).status();
-                if(row.status().equals("READY"))save(scope,row);
-                else if(before!=PersistentItemPreviews.Status.READY)
-                    disk.write(scope.key(),diskKey(item),token,item.size(),new byte[0],row.diagnostic());
-                final var after=disk.read(scope.key(),diskKey(item),item.size(),token).status();
-                counts[before.ordinal()]--;counts[after.ordinal()]++;
+            }
+            for(int index=0;index<rows.size();index++){
+                final var row=rows.get(index);
+                final var item=row.request();
+                final var target=targets.get(index);
+                final var before=readAvailable(scope,item,token).entry();
+                var after=before;
+                try{
+                    if(row.status().equals("READY")){
+                        save(scope,row);
+                        after=new PersistentItemPreviews.Entry(PersistentItemPreviews.Status.READY,null,"",row.localizedName());
+                    }else if(before.status()!=PersistentItemPreviews.Status.READY){
+                        final var failed=PersistentItemPreviews.failureStatus(row.diagnostic());
+                        if(failed!=PersistentItemPreviews.Status.TEMPORARILY_UNAVAILABLE
+                                &&readAvailable(scope,item,null).entry().status()!=PersistentItemPreviews.Status.READY){
+                            disk.write(scope.key(),diskKey(item),token,item.size(),new byte[0],row.diagnostic());
+                        }
+                        after=new PersistentItemPreviews.Entry(failed,null,row.diagnostic());
+                        logger.debug("Preview {} for {}: {}",failed,item.resourceId(),row.diagnostic());
+                    }
+                }catch(IOException | IllegalArgumentException failure){
+                    logger.debug("Preview cache write failed for {}",item.resourceId(),failure);
+                    if(before.status()!=PersistentItemPreviews.Status.READY)
+                        after=new PersistentItemPreviews.Entry(PersistentItemPreviews.Status.FAILED,null,"CACHE_WRITE_FAILED");
+                }
+                coverage.record(item,target.state(),target.localized(),-1);
+                coverage.record(item,after.status(),after.localizedName()!=null,1);
             }
             processed+=batch.size();
-            progress.accept(progress(items.size(),counts,processed));
+            if(System.nanoTime()>=nextProgress){
+                progress.accept(coverage.report(processed));
+                nextProgress=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(250);
+            }
             if(System.nanoTime()>=nextUpdate){
                 logger.debug("Preview collection processed {} of {} candidates",processed,items.size());
                 nextUpdate=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
             }
-            Thread.sleep(150);
+            Thread.sleep(50);
         }
-        notifyViews();
-        return progress(items.size(),counts,processed);
+        if(!cancelled.getAsBoolean()&&scope==snapshot)collectFluids(scope,coverage,cancelled,paused);
+        final var result=coverage.report(processed);
+        if(!validate)notifyViews();
+        progress.accept(result);
+        return result;
     }
-    private CollectionProgress progress(final int size,final int[] counts,final int processed){
-        return new CollectionProgress(size,counts[0],counts[1],counts[4],counts[3],counts[2],processed);
+    private void collectFluids(final SnapshotScope scope,final PreviewCoverage coverage,
+            final java.util.function.BooleanSupplier cancelled,final java.util.function.BooleanSupplier paused)throws InterruptedException{
+        final var fluids=scope.registry().entries(ResourceKind.FLUID).stream()
+                .filter(entry->entry.confidence()==DiscoveryConfidence.CONFIRMED_BY_RUNTIME).toList();
+        coverage.fluidTargets(fluids.size());
+        for(final var entry:fluids){
+            while(paused.getAsBoolean()&&!cancelled.getAsBoolean()&&scope==snapshot)Thread.sleep(100);
+            if(cancelled.getAsBoolean()||scope!=snapshot)break;
+            if(fluid(entry,scope.instance(),scope).source().equals("PERSISTENT_FLUID_SPRITE"))coverage.fluidReady();
+        }
+        logger.debug("Fluid sprite scan completed: {} of {} ready",coverage.report(0).fluidReady(),fluids.size());
+    }
+    private boolean shouldCollect(final CollectionMode mode,final PersistentItemPreviews.Entry stored,final String language){
+        final var state=stored.status();
+        return switch(mode){
+            case MISSING -> state==PersistentItemPreviews.Status.NOT_COLLECTED||state==PersistentItemPreviews.Status.STALE
+                    ||state==PersistentItemPreviews.Status.CORRUPTED||state==PersistentItemPreviews.Status.TEMPORARILY_UNAVAILABLE;
+            case FAILED -> state==PersistentItemPreviews.Status.FAILED;
+            case INCOMPATIBLE -> state==PersistentItemPreviews.Status.STALE||state==PersistentItemPreviews.Status.CORRUPTED;
+            case NAMES -> state!=PersistentItemPreviews.Status.UNSUPPORTED
+                    &&(stored.localizedName()==null||!stored.localizedName().language().equals(language));
+            case VALIDATE -> false;
+        };
     }
     private void completeStatic(final Pending pending,final Context context,final String clientDiagnostic){
         try {
@@ -308,7 +386,7 @@ public final class InventoryPreviewProvider implements AutoCloseable {
                     if(!flatBaked&&(generated.status()!=ResourceVisual.Status.READY||!generated.explanation().equals("Generated item layers"))){
                         pending.future.complete(missing(diagnostic+"; no verified flat item model"));return;
                     }
-                    final var visual=actual.status()==ResourceVisual.Status.READY&&!actual.layers().isEmpty()?actual:generated;
+                    final var visual=flatBaked?actual:generated;
                     final var preview=frames.previewAsync(visual,pending.key.root()).get(5,TimeUnit.SECONDS);
                     if(preview.png().length>0&&pending.key.epoch()==epoch.get()) {
                         final var result=new ItemPreviewCache.Image(preview.png(),"STATIC_TEXTURE",diagnostic+"; "+preview.explanation());
@@ -346,7 +424,8 @@ public final class InventoryPreviewProvider implements AutoCloseable {
         final var entries=context.registry.find(itemId).stream().filter(e->e.kind()==ResourceKind.ITEM).toList();
         final var loader=new InventoryModelTextures(frames);final var generated=context.dynamic.get(itemId);
         final var textures=generated==null?loader.load(model,entries.size()==1?entries.getFirst():null,pending.key.root()):loader.load(generated,entries.size()==1?entries.getFirst():null,pending.key.root());
-        final String diagnostic=clientDiagnostic+"; actual item model; static GUI approximation"+(generated==null?"":"; GT8 material template: "+generated.identity())+(textures.tintUnknown()?"; TINT_UNKNOWN: runtime color required":"");
+        if(textures.tintUnknown())throw new IOException("TINT_UNKNOWN: verified geometry needs a Minecraft Client color");
+        final String diagnostic=clientDiagnostic+"; actual item model; static GUI approximation"+(generated==null?"":"; GT8 material template: "+generated.identity());
         byte[] png;
         try{
             final var pixels=equivalent?new ObjInventoryRenderer().renderGeometry(model,textures.images(),textures.tinted(),pending.key.size()):
@@ -391,7 +470,39 @@ public final class InventoryPreviewProvider implements AutoCloseable {
             return HexFormat.of().formatHex(sha.digest()).equals("8bf5750c4ff10b13f1cfc57efeadb321e11d52a882c3905006dfe3287c3bedf0");
         }catch(IOException|NoSuchAlgorithmException unavailable){return false;}
     }
-    private ItemPreviewCache.Image texture(final PendingKey key)throws Exception{final var entries=key.registry().find(key.id()).stream().filter(e->e.kind()==key.kind()).toList();if(entries.size()!=1)return missing("Ambiguous fluid resource");final var result=frames.previewAsync(entries.getFirst().visual(),key.root()).get(5,TimeUnit.SECONDS);return new ItemPreviewCache.Image(result.png(),"STATIC_TEXTURE",result.explanation());}
+    private ItemPreviewCache.Image fluid(final RegistryEntry entry,final Path root,final SnapshotScope scope){
+        final String key="fluid|"+entry.id()+"|64";
+        if(scope!=null){
+            final var saved=disk.read(scope.key(),key,64,"fluid-asset-v1");
+            if(saved.status()==PersistentItemPreviews.Status.READY)
+                return new ItemPreviewCache.Image(saved.png(),"PERSISTENT_FLUID_SPRITE","Verified fluid sprite · "+saved.diagnostic());
+        }
+        final var found=frames.preview(entry.visual(),root);
+        if(found.png().length==0)return missing(found.explanation());
+        if(scope!=null&&entry.visual().status()==ResourceVisual.Status.READY){
+            try{
+                final byte[] png=fluidPng(found.png());
+                disk.write(scope.key(),key,"fluid-asset-v1",64,png,found.explanation());
+                return new ItemPreviewCache.Image(png,"PERSISTENT_FLUID_SPRITE",found.explanation());
+            }catch(IOException | IllegalArgumentException failure){logger.debug("Could not persist fluid sprite {}",entry.id(),failure);}
+        }
+        return new ItemPreviewCache.Image(found.png(),"STATIC_TEXTURE",found.explanation());
+    }
+    private byte[] fluidPng(final byte[] input)throws IOException{
+        final var image=ImageIO.read(new ByteArrayInputStream(input));
+        if(image==null)throw new IOException("Fluid sprite cannot be decoded");
+        final var output=new BufferedImage(64,64,BufferedImage.TYPE_INT_ARGB);
+        final double ratio=64.0/Math.max(image.getWidth(),image.getHeight());
+        final int width=Math.max(1,(int)Math.round(ratio*image.getWidth())),height=Math.max(1,(int)Math.round(ratio*image.getHeight()));
+        final var graphics=output.createGraphics();
+        try{
+            graphics.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION,java.awt.RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+            graphics.drawImage(image,(64-width)/2,(64-height)/2,width,height,null);
+        }finally{graphics.dispose();}
+        final var png=new ByteArrayOutputStream();
+        ImageIO.write(output,"PNG",png);
+        return png.toByteArray();
+    }
     private void poll(){if(closed)return;try{
         final var active=client;final String token=active!=null&&active.itemPreviewsAvailable()?active.previewContext():"offline";
         boolean runtimeChanged=!token.equals(liveContext);liveContext=token;

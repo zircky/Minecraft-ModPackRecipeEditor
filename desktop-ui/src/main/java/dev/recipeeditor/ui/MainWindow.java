@@ -143,7 +143,7 @@ public final class MainWindow {
     final var spacer = new Region();
     HBox.setHgrow(spacer, Priority.ALWAYS);
     importButton.setOnAction(e -> choose());
-    indexButton.setOnAction(e -> analyze());
+    indexButton.setOnAction(e -> refreshIndex());
     indexButton.setDisable(true);
     diagnosticsButton.setOnAction(e -> showDiagnostics());
     diagnosticsButton.setDisable(true);
@@ -277,6 +277,15 @@ public final class MainWindow {
   }
 
   private void importDirectory(final Path directory) {
+    importDirectory(directory,false);
+  }
+
+  private void refreshIndex(){
+    if(imported==null||busy||recipes!=null&&!recipes.allowLeaveDraft())return;
+    importDirectory(imported.modpack().selectedDirectory(),true);
+  }
+
+  private void importDirectory(final Path directory,final boolean refresh) {
     final long request = ++generation;
     setBusy(true);
     final var view = progressView("IMPORT MINECRAFT MODPACK", directory.toString());
@@ -289,9 +298,16 @@ public final class MainWindow {
         finishError(operation.result().isCancelled(), "Import", error);
         return;
       }
+      if(refresh&&editor!=null&&!imported.modpack().minecraftVersion().value().equals(result.modpack().minecraftVersion().value())){
+        setBusy(false);
+        select(NavigationSection.ITEMS);
+        notifications.show(NotificationBanner.Kind.WARNING,"Minecraft version changed. Save this project before opening the installation as a new project.");
+        return;
+      }
       imported = withManualMinecraftVersion(result);
       runtime.selectModpack(null);
       catalog.show(imported);
+      if(refresh){analyze();return;}
       project.setText(result.modpack().selectedDirectory().getFileName().toString());
       discovered = null;
       if (resources != null) resources.deactivate();
@@ -354,6 +370,7 @@ public final class MainWindow {
         return prepared;
       }, prepared -> {
         if (closed || request != generation) return;
+        final boolean openingSavedProject=pendingProject!=null;
         if (recipes != null) recipes.close();
         discovered = result;
         editor = prepared;
@@ -372,7 +389,7 @@ public final class MainWindow {
         setBusy(false);
         select(NavigationSection.ITEMS);
         updateProjectState();
-        runtime.selectModpack(imported.modpack());
+        runtime.selectModpack(imported.modpack(),openingSavedProject||projectFile!=null);
         runtime.addDiagnostic(new ResourceBrowserViewModel(result.registry()).modAudit(result.installedMods()));
         status.setText("Completed: " + result.registry().entries().size() + " resources, " + result.recipes().recipes().size() + " recipes · " + editor.conflicts().size() + " blocked changes");
         notifications.show(editor.conflicts().isEmpty()?NotificationBanner.Kind.SUCCESS:NotificationBanner.Kind.WARNING,status.getText());
@@ -606,6 +623,14 @@ public final class MainWindow {
           throw new IllegalArgumentException("Runtime mod list differs from imported metadata: " + metadata.id() + ". Re-import the matching running instance.");
       }
       final var registry = new RegistryMergeService().merge(source.registry(), snapshot, file);
+      final var resourceLog=org.slf4j.LoggerFactory.getLogger(RegistryMergeService.class);
+      final var relationships=new dev.recipeeditor.registry.BlockItemRelationships(registry.preferred());
+      resourceLog.info("Registry validation complete: {} items, {} blocks, {} block-only registrations, {} fluids",
+          registry.preferred().entries(ResourceKind.ITEM).size(),registry.preferred().entries(ResourceKind.BLOCK).size(),
+          registry.preferred().entries(ResourceKind.BLOCK).stream().filter(entry->relationships.hasNoItem(entry.id())).count(),
+          registry.preferred().entries(ResourceKind.FLUID).size());
+      resourceLog.debug("Registry exclusions: {} unconfirmed static candidates, namespace choices {}",
+          registry.diagnostics().stream().filter(message->message.startsWith("STATIC_UNCONFIRMED")).count(),source.installedMods().filterIds());
       final var recipes = new RecipeMergeService().merge(current.originals(), snapshot);
       final var catalog=new RuntimeRecipeCatalog().prepare(recipes,snapshot,registry.runtimeTags(),current.validator(),
           dev.recipeeditor.integrations.api.IntegrationContext.from(pack));
@@ -614,17 +639,20 @@ public final class MainWindow {
           snapshot.environment().sourceInstance()+" @ "+snapshot.environment().collectedAt());
       return new RuntimeMerge(registry, recipes, catalog,
               new dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog().load(snapshot),
-              fingerprint,new RecipePreviewVariants().collect(current.effective().recipes()));
+              fingerprint,new RecipePreviewVariants().collect(current.effective().recipes(),catalog.visible().recipes()));
     }, merged -> {
       setBusy(false);
       if (closed || request != generation || editor != current) return;
-      dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared().bindSnapshot(merged.registry().preferred(),snapshot,merged.fingerprint());
-      dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared().recipeVariants(merged.variantPreviews());
+      dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared().bindSnapshot(merged.registry().preferred(),snapshot,merged.fingerprint(),merged.variantPreviews());
+      runtime.previewCatalogBound();
       final var unified = new DiscoveryResult(source.selectedRoot(), merged.registry().preferred(), new RecipeIndex(source.recipes().recipes(), merged.registry().runtimeTags()), source.diagnostics(), source.elapsedMillis(),source.installedMods());
+      final var mountedResources=java.util.stream.Stream.of(NavigationSection.ITEMS,NavigationSection.FLUIDS,NavigationSection.MATERIALS)
+              .filter(section->navigation.get(section).isSelected()).findFirst();
       if (resources != null) resources.deactivate();
       if (materials != null) materials.deactivate();
       resources = createResources(unified);
       materials = new MaterialsBrowserView(unified, textures, this::forForm);
+      mountedResources.ifPresent(this::select);
       recipes.runtime(merged.catalog(),unified,merged.machines());
       runtime.addDiagnostic(new ResourceBrowserViewModel(unified.registry()).modAudit(unified.installedMods()));
       runtime.enableRecipeCreation(snapshot, serializer -> {

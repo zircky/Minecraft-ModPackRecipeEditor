@@ -6,6 +6,8 @@ import dev.recipeeditor.registry.rendering.*;
 import dev.recipeeditor.registry.rendering.BlockGeometryModel.*;
 import dev.recipeeditor.registry.rendering.BlockGeometryModel.Vector;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import javax.imageio.ImageIO;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import javafx.application.*;
@@ -26,6 +28,10 @@ public final class StaticInventoryRenderer {
         return render(model,images,Map.of(),size);
     }
     public CompletableFuture<Pixels> render(final InventoryItemModel model,final Map<ResourceSource,byte[]> images,final Map<String,byte[]> tinted,final int size){
+        if(model.kind()==InventoryItemModel.Kind.GENERATED_2D&&model.gui().equals(GuiDisplayTransform.identity())){
+            try{return CompletableFuture.completedFuture(sprite(images.get(model.layers().layers().getFirst().source()),size));}
+            catch(IOException invalid){return CompletableFuture.failedFuture(invalid);}
+        }
         if(model.kind()==InventoryItemModel.Kind.OBJ){
             try{return CompletableFuture.completedFuture(new ObjInventoryRenderer().render(model,images.get(model.obj().texture()),size));}
             catch(Exception invalid){return CompletableFuture.failedFuture(invalid);}
@@ -58,6 +64,18 @@ public final class StaticInventoryRenderer {
                 scene.snapshot(snapshot->{try{final var image=snapshot.getImage();final int[] pixels=new int[size*size];image.getPixelReader().getPixels(0,0,size,size,PixelFormat.getIntArgbInstance(),pixels,0,size);result.complete(new Pixels(size,size,pixels));}catch(Exception error){result.completeExceptionally(error);}finally{root.getChildren().clear();busy=false;}return null;},parameters,new WritableImage(size,size));
             }catch(Exception error){busy=false;if(root!=null)root.getChildren().clear();result.completeExceptionally(error);}
         });return result;
+    }
+    private Pixels sprite(final byte[] png,final int size)throws IOException{
+        if(png==null)throw new IOException("Missing generated item sprite");
+        final var image=ImageIO.read(new ByteArrayInputStream(png));
+        if(image==null||image.getWidth()>256||image.getHeight()>256)throw new IOException("Invalid generated item sprite");
+        final double scale=(double)size/Math.max(image.getWidth(),image.getHeight());
+        final int width=Math.max(1,(int)Math.round(image.getWidth()*scale)),height=Math.max(1,(int)Math.round(image.getHeight()*scale));
+        final int left=(size-width)/2,top=(size-height)/2;
+        final int[] pixels=new int[size*size];
+        for(int y=0;y<height;y++)for(int x=0;x<width;x++)
+            pixels[(top+y)*size+left+x]=image.getRGB(x*image.getWidth()/width,y*image.getHeight()/height);
+        return new Pixels(size,size,pixels);
     }
     private BlockGeometryModel plane(final InventoryItemModel model){
         final var source=model.layers().layers().getFirst().source();final var face=new Face(model.itemId(),source,new UV(0,0,16,16),0,null,-1);

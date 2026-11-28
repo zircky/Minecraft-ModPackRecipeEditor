@@ -11,20 +11,23 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Tag("integration")
 final class UnifiedResourceBrowserTest {
-    @Test void filtersKeepUnknownBlocksAccessibleAndCompactModeKeepsSelection()throws Exception {
+    @Test void itemsExcludeTechnicalBlocksAndExplicitBlockNavigationStillWorks()throws Exception {
         FxLayoutTestSupport.run(()->{
             final var item=entry(ResourceKind.ITEM,"test:stone",Map.of("blockItem","true"));final var block=entry(ResourceKind.BLOCK,"test:stone",Map.of());
             final var noItem=entry(ResourceKind.BLOCK,"test:water",Map.of("hasBlockItem","false"));
             final var base=FxLayoutTestSupport.discovery();final var result=new DiscoveryResult(base.selectedRoot(),new RegistryIndex(List.of(item,block,noItem)),base.recipes(),List.of(),0);
             try(final var textures=new TextureResourceService()){
                 final var view=new ResourceBrowserView(result,textures,q->{},(e,u)->false);new UiTheme().apply(new Scene(view,1280,800));view.show(ResourceKind.ITEM);refresh(view);
-                assertEquals(2,view.lookupAll(".resource-card").size());
+                assertEquals(1,view.lookupAll(".resource-card").size());
                 final ComboBox<UnifiedResourceIndex.Type> type=combo(view,"Resource type");type.setValue(UnifiedResourceIndex.Type.BLOCK_ITEMS);refresh(view);assertEquals(1,view.lookupAll(".resource-card").size());
                 ((Button)view.lookup(".resource-card")).fire();final ComboBox<ResourceBrowserView.Layout> layout=combo(view,"Resource layout");layout.setValue(ResourceBrowserView.Layout.COMPACT_GRID);refresh(view);
                 assertTrue(view.lookup(".resource-card").getPseudoClassStates().contains(javafx.css.PseudoClass.getPseudoClass("selected")));
                 assertTrue(((TextArea)view.lookup(".text-area")).getText().contains("Block ID: UNKNOWN"));
-                type.setValue(UnifiedResourceIndex.Type.BLOCKS_WITHOUT_ITEM);refresh(view);assertEquals(1,view.lookupAll(".resource-card").size());assertEquals(noItem.id(),view.lookup(".resource-card").getUserData());
-                type.setValue(UnifiedResourceIndex.Type.ALL_BLOCKS);refresh(view);assertEquals(2,view.lookupAll(".resource-card").size());
+                assertFalse(type.getItems().contains(UnifiedResourceIndex.Type.BLOCKS_WITHOUT_ITEM));
+                assertFalse(type.getItems().contains(UnifiedResourceIndex.Type.ALL_BLOCKS));
+                view.show(ResourceKind.BLOCK);refresh(view);assertEquals(2,view.lookupAll(".resource-card").size());
+                view.showResource(ResourceKind.BLOCK,noItem.id());refresh(view);
+                assertTrue(((TextArea)view.lookup(".text-area")).getText().contains("BLOCK_WITHOUT_ITEM"));
                 view.showResource(ResourceKind.BLOCK,block.id());refresh(view);assertTrue(((TextArea)view.lookup(".text-area")).getText().contains("Item IDs: UNKNOWN"));view.deactivate();
             }
         });

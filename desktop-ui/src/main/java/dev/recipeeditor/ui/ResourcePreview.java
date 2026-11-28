@@ -37,8 +37,11 @@ final class ResourcePreview extends StackPane {
         final var provider=dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared();
         final Runnable refresh=()->{
             if(getScene()==null||!current.getAsBoolean())return;if(inventoryTask!=null)inventoryTask.cancel(false);
-            getProperties().remove("inventory.preview");getProperties().put("inventory.preview.status","PREVIEW_REQUESTED");
-            getChildren().setAll(new Label("?"));final var task=provider.preview(entry,discovery.registry(),discovery.selectedRoot(),size,nbt);inventoryTask=task;
+            if(!"PREVIEW_AVAILABLE".equals(getProperties().get("inventory.preview.status"))){
+                getProperties().remove("inventory.preview");
+                getProperties().put("inventory.preview.status","PREVIEW_REQUESTED");
+            }
+            final var task=provider.preview(entry,discovery.registry(),discovery.selectedRoot(),size,nbt);inventoryTask=task;
             task.whenComplete((image,error)->Platform.runLater(()->{
                 if(inventoryTask!=task||getScene()==null||!current.getAsBoolean()||task.isCancelled())return;
                 getProperties().put("inventory.preview",image);

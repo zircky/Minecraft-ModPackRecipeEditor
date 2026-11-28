@@ -41,7 +41,8 @@ public final class ResourceBrowserView extends BorderPane {
         language.getItems().setAll("en_us","ru_ru");language.getSelectionModel().selectFirst();
         language.setAccessibleText("Resource display language");source.setAccessibleText("Resource source filter");search.setAccessibleText("Search resources");
         final var notice=new Label("Inventory icons prefer Minecraft Client ItemStacks, then static Item Models and their GUI transforms. Unsupported models retain diagnostics.");notice.setWrapText(true);notice.getStyleClass().add("muted");
-        resourceType.getItems().setAll(UnifiedResourceIndex.Type.values());resourceType.getSelectionModel().selectFirst();resourceType.setAccessibleText("Resource type");
+        resourceType.getItems().setAll(UnifiedResourceIndex.Type.ALL,UnifiedResourceIndex.Type.ITEMS,UnifiedResourceIndex.Type.BLOCK_ITEMS);
+        resourceType.getSelectionModel().selectFirst();resourceType.setAccessibleText("Resource type");
         evidence.getItems().setAll(ResourceBrowserViewModel.Evidence.values());evidence.getSelectionModel().selectFirst();evidence.setAccessibleText("Resource evidence");
         layout.getItems().setAll(Layout.values());layout.getSelectionModel().selectFirst();layout.setAccessibleText("Resource layout");
         final var filters=new FlowPane(search,resourceType,mode,source,evidence,layout,new Label("Language:"),language);filters.getStyleClass().add("filter-row");
@@ -59,8 +60,9 @@ public final class ResourceBrowserView extends BorderPane {
         search.textProperty().addListener((o,a,b)->filter());source.valueProperty().addListener((o,a,b)->filter());
         language.valueProperty().addListener((o,a,b)->filter(true));mode.valueProperty().addListener((o,a,b)->{updateSources();filter();});
     }
-    public void show(final ResourceKind kind) { this.kind=kind==ResourceKind.BLOCK?ResourceKind.ITEM:kind;active=true;
-        updating=true;resourceType.setVisible(this.kind==ResourceKind.ITEM);resourceType.setManaged(this.kind==ResourceKind.ITEM);resourceType.getSelectionModel().select(kind==ResourceKind.BLOCK?UnifiedResourceIndex.Type.ALL_BLOCKS:UnifiedResourceIndex.Type.ALL);updating=false;updateSources();filter(); }
+    public void show(final ResourceKind kind) { this.kind=kind;active=true;
+        updating=true;resourceType.setVisible(kind==ResourceKind.ITEM);resourceType.setManaged(kind==ResourceKind.ITEM);
+        resourceType.getSelectionModel().selectFirst();updating=false;updateSources();filter(); }
     public void showResource(final ResourceKind kind,final ResourceLocation id) {
         show(kind);updating=true;evidence.getSelectionModel().selectFirst();search.setText(id.toString());updating=false;updateSources();filter();
         filtered.stream().filter(entry->entry.kind()==kind&&entry.id().equals(id)).findFirst().ifPresent(this::select);
@@ -69,7 +71,7 @@ public final class ResourceBrowserView extends BorderPane {
     private void updateSources() {
         updating=true;source.getItems().setAll("All");
         final boolean byMod=mode.getValue()==ResourceBrowserViewModel.FilterMode.SOURCE_MOD;
-        source.getItems().addAll(byMod?result.installedMods().ids():kind==ResourceKind.ITEM?model.unifiedNamespaces():model.namespaces(kind));
+        source.getItems().addAll(result.installedMods().filterIds());
         new ModFilterCells().install(source,result.installedMods(),()->byMod);
         source.getSelectionModel().selectFirst();updating=false;
     }
@@ -90,7 +92,7 @@ public final class ResourceBrowserView extends BorderPane {
     }
     private javafx.scene.Node page(final Integer number) {
         final long request=++generation;
-        if(filtered.isEmpty())return new EmptyStateView("No matching resources","Change filters. Blocks without Item requires explicit runtime evidence; older snapshots lack these links. All Blocks (technical) keeps unknown blocks accessible.","Clear search and source filter",()->{search.clear();source.getSelectionModel().selectFirst();});
+        if(filtered.isEmpty())return new EmptyStateView("No matching resources","Change the search or filters for this registry.","Clear search and source filter",()->{search.clear();source.getSelectionModel().selectFirst();});
         final var list=new ListView<List<RegistryEntry>>();list.setFixedCellSize(layout.getValue()==Layout.COMPACT_GRID?112:152);
         list.getStyleClass().add("resource-grid");list.setSelectionModel(null);list.setFocusTraversable(false);
         list.setCellFactory(view->new ListCell<>() {
@@ -126,7 +128,7 @@ public final class ResourceBrowserView extends BorderPane {
         final long request=++selectionGeneration;
         details.setText(model.details(entry,language.getValue()));details.positionCaret(0);previewStatus.setText(entry.visual().status()+": "+entry.visual().explanation());
         final var image=new ResourcePreview(entry,result,textures,96,()->active&&selectionGeneration==request,
-                preview->previewStatus.setText(preview.status()+": "+preview.explanation()));
+                preview->previewStatus.setText((preview.png().length==0?"MISSING_PREVIEW":preview.status().name())+": "+preview.explanation()));
         selection.getChildren().setAll(image,previewStatus,details);
         if(entry.kind()==ResourceKind.ITEM||entry.kind()==ResourceKind.FLUID) {
             final var recipes=action("View Recipes",entry,false);final var uses=action("View Uses",entry,true);

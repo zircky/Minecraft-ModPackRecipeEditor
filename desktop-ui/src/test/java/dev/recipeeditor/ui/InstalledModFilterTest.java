@@ -35,9 +35,13 @@ final class InstalledModFilterTest {
         new javafx.scene.Scene(view,1000,700);view.show(ResourceKind.ITEM);view.applyCss();view.layout();
         final var mode=view.lookupAll(".combo-box").stream().filter(ComboBox.class::isInstance).map(ComboBox.class::cast)
                 .filter(box->box.getItems().contains(ResourceBrowserViewModel.FilterMode.SOURCE_MOD)).findFirst().orElseThrow();
+        final var filter=(ComboBox<String>)view.lookupAll(".combo-box").stream().filter(ComboBox.class::isInstance).map(ComboBox.class::cast)
+                .filter(box->"Resource source filter".equals(box.getAccessibleText())).findFirst().orElseThrow();
+        final var namespaces=List.copyOf(filter.getItems());
+        assertEquals(List.of("All","minecraft"),namespaces.subList(0,2));
         mode.setValue(ResourceBrowserViewModel.FilterMode.SOURCE_MOD);
-        return new HashSet<>((List<String>)view.lookupAll(".combo-box").stream().filter(ComboBox.class::isInstance).map(ComboBox.class::cast)
-                .filter(box->"Resource source filter".equals(box.getAccessibleText())).findFirst().orElseThrow().getItems());
+        assertEquals(namespaces,filter.getItems());
+        return new HashSet<>(namespaces);
     }
 
     private DiscoveryResult project(final String... ids) {

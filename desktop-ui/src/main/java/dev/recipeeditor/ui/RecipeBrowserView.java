@@ -459,9 +459,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     mod.getItems().clear();
     mod.getItems().add("All");
     final boolean byMod=modMode.getValue()!=RecipeFilterMode.RECIPE_NAMESPACE;
-    if (!byMod)
-      rows.stream().map(r -> r.id().namespace()).distinct().sorted().forEach(mod.getItems()::add);
-    else mod.getItems().addAll(editorDiscovery.installedMods().ids());
+    mod.getItems().addAll(editorDiscovery.installedMods().filterIds());
     new ModFilterCells().install(mod,editorDiscovery.installedMods(),()->byMod);
     if(mod.getItems().contains(selected))mod.setValue(selected);else mod.getSelectionModel().selectFirst();
   }
