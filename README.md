@@ -267,7 +267,7 @@ Opt-in snapshot test читает реальные ранее сохранённ
 
 ## Phase 10 — Release Foundation и Windows Packaging
 
-Реализованы только Step 1–2. Локальная версия: **1.0.0-alpha.1**, stable release **NOT READY**. Desktop version задаётся один раз в `gradle.properties`, build metadata генерируются автоматически. Companion/protocol/project format имеют отдельные версии.
+Текущая версия Desktop задаётся параметром `appVersion` в `gradle.properties`. Из него Gradle формирует метаданные интерфейса и Windows-поставки. Версии Companion, протокола, формата проекта и Runtime Snapshot управляются отдельно. Изменения описаны в [CHANGELOG.md](CHANGELOG.md).
 
 ```powershell
 .\gradlew.bat clean build
@@ -278,7 +278,7 @@ Opt-in snapshot test читает реальные ранее сохранённ
 .\gradlew.bat releaseWindows '-PwixHome=<absolute-path-to-WiX-3-binaries>'
 ```
 
-Application Image: `app/build/windows/image/MinecraftRecipeEditor/MinecraftRecipeEditor.exe`. Java 21 и JavaFX включены; для запуска пользователю не нужны Gradle/IDE/системная Java. Для portable запуска нужен весь каталог image, а не один EXE. Installers: `app/build/windows/installers`; собранный alpha bundle с ZIP/EXE/MSI/Companion/SHA256/manifest: `app/build/windows/artifacts/1.0.0-alpha.1`.
+Application Image находится в `app/build/windows/image/MinecraftRecipeEditor`. Java 21 и JavaFX включены. Для portable запуска нужен весь каталог image. Установщики сохраняются в `app/build/windows/installers`, а комплект с ZIP, EXE, MSI, Companion, SHA-256 и манифестом — в `app/build/windows/artifacts/<appVersion>`. Windows использует числовую версию без суффикса `-alpha`, а интерфейс и манифест показывают полную SemVer.
 
 Новые логи/кэши/snapshots размещаются в Windows APPDATA/LOCALAPPDATA; проекты остаются в выбранных пользователем каталогах. Подробнее: [WINDOWS_PACKAGING.md](WINDOWS_PACKAGING.md), [Release Readiness](RELEASE_READINESS.md), [PHASE10_REPORT.md](docs/reports/PHASE10_REPORT.md). Публичная публикация и git tags не выполняются. Step 3–8, а также ранее отложенные функции Phase 7–9 не реализуются этим запросом.
 
