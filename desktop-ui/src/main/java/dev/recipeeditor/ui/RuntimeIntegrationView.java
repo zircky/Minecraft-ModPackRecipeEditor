@@ -212,8 +212,12 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         final var scroll=new ScrollPane(content);scroll.setFitToWidth(true);
         final var tab=new Tab("Client Item Preview",scroll);tab.setClosable(false);return tab;
     }
-    void selectModpack(final ModpackDefinition selected) {
-        if(pack==selected)return;
+    void selectModpack(final ModpackDefinition selected) {selectModpack(selected,false);}
+    void selectModpack(final ModpackDefinition selected,final boolean openCachedSnapshot) {
+        if(pack==selected){
+            if(openCachedSnapshot&&snapshot==null&&!busy)openCached(true);
+            return;
+        }
         collectionCancelled=true;previewCatalogBound=false;validateNewCatalog=false;repairRequested=false;previewCatalogRevision++;
         coverageBreakdown.clear();coverageProgress.setProgress(0);
         coverageStatus.setText("Open a compatible Runtime Snapshot to measure preview coverage.");
@@ -225,7 +229,8 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         pack=selected;
         recipeTypes.createWith(null);
         buttons();
-        inspectSnapshot();
+        if(openCachedSnapshot&&selected!=null)openCached(true);
+        else inspectSnapshot();
     }
 
     private record CachedSnapshot(RuntimeData.Snapshot snapshot, Path path) {}
@@ -253,11 +258,12 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     }
 
     private void openCached() {openCached(false);}
-    void openCachedIfAvailable() {openCached(true);}
     private void openCached(final boolean quiet) {
         final var selected=pack;
         if(selected==null)return;
         busy(true);
+        snapshotStatus.setText("Opening cached runtime snapshot…");
+        ++inspectionRevision;
         final long started=System.nanoTime();
         logger.info("Opening cached runtime snapshot");
         CompletableFuture.supplyAsync(()->{
@@ -269,13 +275,15 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         },storage).whenComplete((loaded,failure)->Platform.runLater(()->{
             if(closed||pack!=selected)return;
             busy(false);
-            if(failure!=null){error(failure);return;}
+            if(failure!=null){error(failure);inspectSnapshot();return;}
             if(loaded==null){
                 if(!quiet)addDiagnostic("No snapshot for the current modpack fingerprint.");
+                inspectSnapshot();
                 return;
             }
             logger.info("Cached runtime snapshot loaded: {} recipes in {} ms",loaded.snapshot().recipes().size(),
                     java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
+            snapshotStatus.setText("Snapshot: AVAILABLE · "+loaded.path());
             accept(loaded.snapshot(),loaded.path(),true);
         }));
     }

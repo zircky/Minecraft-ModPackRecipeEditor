@@ -373,11 +373,10 @@ public final class MainWindow {
         setBusy(false);
         select(NavigationSection.ITEMS);
         updateProjectState();
-        runtime.selectModpack(imported.modpack());
+        runtime.selectModpack(imported.modpack(),openingSavedProject);
         runtime.addDiagnostic(new ResourceBrowserViewModel(result.registry()).modAudit(result.installedMods()));
         status.setText("Completed: " + result.registry().entries().size() + " resources, " + result.recipes().recipes().size() + " recipes · " + editor.conflicts().size() + " blocked changes");
         notifications.show(editor.conflicts().isEmpty()?NotificationBanner.Kind.SUCCESS:NotificationBanner.Kind.WARNING,status.getText());
-        if(openingSavedProject)runtime.openCachedIfAvailable();
       }, failure -> finishError(false, "Restore project", failure));
     }));
   }
@@ -623,10 +622,13 @@ public final class MainWindow {
       dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared().bindSnapshot(merged.registry().preferred(),snapshot,merged.fingerprint(),merged.variantPreviews());
       runtime.previewCatalogBound();
       final var unified = new DiscoveryResult(source.selectedRoot(), merged.registry().preferred(), new RecipeIndex(source.recipes().recipes(), merged.registry().runtimeTags()), source.diagnostics(), source.elapsedMillis(),source.installedMods());
+      final var mountedResources=java.util.stream.Stream.of(NavigationSection.ITEMS,NavigationSection.FLUIDS,NavigationSection.MATERIALS)
+              .filter(section->navigation.get(section).isSelected()).findFirst();
       if (resources != null) resources.deactivate();
       if (materials != null) materials.deactivate();
       resources = createResources(unified);
       materials = new MaterialsBrowserView(unified, textures, this::forForm);
+      mountedResources.ifPresent(this::select);
       recipes.runtime(merged.catalog(),unified,merged.machines());
       runtime.addDiagnostic(new ResourceBrowserViewModel(unified.registry()).modAudit(unified.installedMods()));
       runtime.enableRecipeCreation(snapshot, serializer -> {
