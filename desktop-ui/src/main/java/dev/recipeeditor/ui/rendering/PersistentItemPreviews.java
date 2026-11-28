@@ -48,7 +48,7 @@ final class PersistentItemPreviews {
         write(scope,key,context,size,png,failure,null);
     }
 
-    void write(final String scope, final String key, final String context, final int size, final byte[] png, final String failure,
+    synchronized void write(final String scope, final String key, final String context, final int size, final byte[] png, final String failure,
             final ItemPreviewResponse.LocalizedName name) throws IOException {
         if(png.length>0)validate(png,size);
         final var path=file(scope,key);
@@ -69,6 +69,11 @@ final class PersistentItemPreviews {
         } finally {Files.deleteIfExists(temp);}
     }
 
+    synchronized void migrate(final String scope, final String key, final int size, final Entry legacy) throws IOException {
+        if(read(scope,key,size,null).status()!=Status.READY)
+            write(scope,key,"legacy",size,legacy.png(),"Migrated compatible native PNG",legacy.localizedName());
+    }
+
     static Status failureStatus(final String diagnostic) {
         return switch(diagnostic) {
             case "CLIENT_PREVIEW_QUEUE_FULL","PNG_ENCODER_BUSY","RESOURCE_PACK_CHANGED","RESOURCE_RELOAD_IN_PROGRESS",
@@ -78,7 +83,7 @@ final class PersistentItemPreviews {
         };
     }
 
-    private void validate(final byte[] png,final int size)throws IOException {
+    void validate(final byte[] png,final int size)throws IOException {
         ItemPreviewResponse.validatePng(png,size);
         final var reader=ImageIO.getImageReadersByFormatName("png").next();
         try(final var stream=new MemoryCacheImageInputStream(new ByteArrayInputStream(png))){

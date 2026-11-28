@@ -69,7 +69,9 @@ final class PreviewCachePersistenceTest {
         }
         try(final var reopened=new InventoryPreviewProvider(directory)){
             final var index=new RegistryIndex(List.of(item));
-            reopened.bindSnapshot(index,snapshot,"fixture");
+            final var nextSnapshot=new RuntimeData.Snapshot(2,"new-capture",true,new RuntimeData.Environment("new-session",
+                    directory.toString(),"1.20.1","FORGE","47","0.1",0,"2026-11-29"),List.of(),List.of(),List.of(),List.of(),List.of());
+            reopened.bindSnapshot(index,nextSnapshot,"fixture");
             final var result=reopened.preview(item,index,directory,128).get(5,TimeUnit.SECONDS);
             assertEquals("PERSISTENT_PREVIEW_CACHE",result.source());
             assertEquals("PERSISTENT_PREVIEW_CACHE",reopened.preview(item,index,directory,64).get(5,TimeUnit.SECONDS).source());
@@ -80,6 +82,8 @@ final class PreviewCachePersistenceTest {
             assertEquals("PERSISTENT_PREVIEW_CACHE",reopened.preview(item,index,directory,64,"{Damage:2}").get(5,TimeUnit.SECONDS).source());
             assertEquals("Вариант",reopened.preview(item,index,directory,64,"{Damage:2}").get(5,TimeUnit.SECONDS).localizedName().displayName());
             assertEquals("PLACEHOLDER",reopened.preview(item,index,directory,64,"{Damage:1}").get(5,TimeUnit.SECONDS).source());
+            reopened.bindSnapshot(index,nextSnapshot,"changed-pack");
+            assertEquals("PLACEHOLDER",reopened.preview(item,index,directory,64).get(5,TimeUnit.SECONDS).source());
         }
     }
 
@@ -96,6 +100,25 @@ final class PreviewCachePersistenceTest {
         assertEquals(PersistentItemPreviews.Status.READY,store.read("pack-a","variant",64,null).status());
     }
 
+    @Test void legacyImagesSurviveMigrationAndAnotherSnapshotWithTheSameFingerprint() throws Exception {
+        final var item=entry();
+        final var index=new RegistryIndex(List.of(item));
+        final var environment=new RuntimeData.Environment("old-session",directory.toString(),"1.20.1","FORGE","47","0.1",0,"2026-11-29");
+        final var first=new RuntimeData.Snapshot(2,"old-capture",true,environment,List.of(),List.of(),List.of(),List.of(),List.of());
+        final var second=new RuntimeData.Snapshot(2,"new-capture",true,environment,List.of(),List.of(),List.of(),List.of(),List.of());
+        final var hash=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(new byte[0]));
+        final var store=new PersistentItemPreviews(directory);
+        store.write("1.20.1|pack|old-capture|native-renderer-1",item.id()+"|default|"+hash+"|64","old-client:1",64,png(64),"");
+        try(final var provider=new InventoryPreviewProvider(directory)){
+            provider.bindSnapshot(index,first,"pack");
+            assertEquals("PERSISTENT_PREVIEW_CACHE",provider.preview(item,index,directory,64).get(5,TimeUnit.SECONDS).source());
+        }
+        try(final var provider=new InventoryPreviewProvider(directory)){
+            provider.bindSnapshot(index,second,"pack");
+            assertEquals("PERSISTENT_PREVIEW_CACHE",provider.preview(item,index,directory,64).get(5,TimeUnit.SECONDS).source());
+        }
+    }
+
     @Test void aPngHeaderWithACorrectRecordChecksumIsNotCoverage() throws Exception {
         final var store=new PersistentItemPreviews(directory);
         final byte[] headerOnly=Arrays.copyOf(png(64),33);
@@ -107,7 +130,7 @@ final class PreviewCachePersistenceTest {
         assertThrows(IOException.class,()->store.write("pack","item","context",64,empty.toByteArray(),""));
     }
 
-    @Test void projectedSideSamplesNeverReplaceGeometryButRecordedFlatLayersRemainAvailable() throws Exception {
+    @Test void spriteSamplesCannotReplaceUnverifiedDynamicItemRendering() throws Exception {
         Files.write(directory.resolve("sprite.png"),png(64));
         final var source=new ResourceSource(SourceType.LOCAL_RESOURCE,List.of(),directory,"sprite.png","fixture");
         final var visual=new ResourceVisual(ResourceVisual.Status.READY,List.of(new ResourceVisual.Layer(source,null)),"fixture sprite");
@@ -116,7 +139,7 @@ final class PreviewCachePersistenceTest {
         final var index=new RegistryIndex(List.of(side,flat));
         try(final var provider=new InventoryPreviewProvider(directory.resolve("cache"))){
             assertEquals("PLACEHOLDER",provider.preview(side,index,directory,64).get(5,TimeUnit.SECONDS).source());
-            assertEquals("STATIC_TEXTURE",provider.preview(flat,index,directory,64).get(5,TimeUnit.SECONDS).source());
+            assertEquals("PLACEHOLDER",provider.preview(flat,index,directory,64).get(5,TimeUnit.SECONDS).source());
         }
     }
 

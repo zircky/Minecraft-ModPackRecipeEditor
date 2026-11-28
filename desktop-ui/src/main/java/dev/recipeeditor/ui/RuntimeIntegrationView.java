@@ -94,7 +94,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         final var resume=new Button("Resume");
         final var stop=new Button("Cancel");
         final var actions=new FlowPane(8,8);
-        final var names=List.of("Collect Missing Previews","Retry Failed Previews","Refresh Incompatible Previews","Validate Preview Cache","Refresh Localized Names");
+        final var names=List.of("Collect All Missing Previews","Retry Failed Previews","Refresh Incompatible Previews","Validate Preview Cache","Refresh Localized Names");
         for(final var mode:InventoryPreviewProvider.CollectionMode.values()){
             final var button=new Button(names.get(mode.ordinal()));
             collectors.add(button);actions.getChildren().add(button);
@@ -163,10 +163,10 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     private void showCoverage(final InventoryPreviewProvider.CollectionProgress report,final boolean finished){
         final double fraction=report.registered()==0?1:(double)report.cached()/report.registered();
         coverageProgress.setProgress(report.registered()==0?1:(double)report.processed()/report.registered());
-        final int pending=finished?0:report.registered()-report.processed();
+        final int pending=report.registered()-report.processed();
         coverageStatus.setText("Registries and recipes: available · Offline item previews: "+(fraction==1?"COMPLETE":"PARTIAL")
                 +" ("+String.format(Locale.ROOT,"%.1f%%",100*fraction)+")\n"
-                +report.defaults()+" registered items · "+report.variants()+" observed stack variants · "+report.cached()
+                +report.defaults()+" registered items · "+report.variants()+" observed stack variants · "+report.registered()+" required previews · "+report.cached()
                 +" ready · "+report.missing()+" missing · "+report.stale()+" stale · "+report.corrupted()+" corrupted · "
                 +report.failed()+" failed · "+report.unsupported()+" unsupported · "+report.temporary()+" temporarily unavailable · "
                 +pending+" pending · "+report.localized()+" cached stack names\nFluid sprites: "
@@ -335,8 +335,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
 
     private RuntimeData.Snapshot retainPreviewScope(final ModpackFingerprint fingerprint,final Path previousFile,
             final RuntimeData.Snapshot previous,final RuntimeData.Snapshot next){
-        if(fingerprint==null||previous==null||!Objects.equals(previousFile,store.database(fingerprint))
-                ||!previous.environment().sessionId().equals(next.environment().sessionId()))return next;
+        if(fingerprint==null||previous==null||!Objects.equals(previousFile,store.database(fingerprint)))return next;
         final var notes=new ArrayList<String>(next.diagnostics());
         notes.removeIf(note->note.startsWith(RuntimeData.PREVIEW_SCOPE));
         notes.add(RuntimeData.PREVIEW_SCOPE+previous.previewScopeId());
