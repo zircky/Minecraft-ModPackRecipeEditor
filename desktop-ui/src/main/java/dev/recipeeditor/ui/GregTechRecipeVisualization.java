@@ -72,9 +72,20 @@ final class GregTechRecipeVisualization {
                                 circle.isPresent()?Integer.toString(circle.getAsInt()):chance.equals("Non-consumable")?"∞":""));
                         final var ingredient=circle.isPresent()?new IngredientDefinition.Custom(GregTechCircuit.TYPE,value.toString()):ingredient(typed,fluid,0);
                         if(input)inputs.add(ingredient);
-                        else if(typed.kind()==RecipeSlotContent.Kind.ITEM)
-                            outputs.add(new RecipeOutput.Fixed(typed.id(),Math.toIntExact(typed.amount()),false,json.toString()));
-                        else outputs.add(new RecipeOutput.Capability(capability,ingredient,entry.toString()));
+                        else {
+                            final var details=content.deepCopy();
+                            if(tick)details.addProperty("outputRole",role);
+                            final String chanceKey=tick?"tickOutputChanceLogics":"outputChanceLogics";
+                            final var logic=object(captured.get(chanceKey)).or(()->object(payload.get(chanceKey)));
+                            logic.map(row->row.has(capability)?row.get(capability):row.get("gtceu:"+capability))
+                                    .ifPresent(valueLogic->details.add("outputChanceLogic",valueLogic));
+                            if(typed.kind()==RecipeSlotContent.Kind.ITEM){
+                                final var stack=json.getAsJsonObject().deepCopy();
+                                for(final String field:List.of("chance","maxChance","tierChanceBoost","outputRole","outputChanceLogic"))
+                                    if(details.has(field))stack.add(field,details.get(field));
+                                outputs.add(new RecipeOutput.Fixed(typed.id(),Math.toIntExact(typed.amount()),false,stack.toString()));
+                            } else outputs.add(new RecipeOutput.Capability(capability,ingredient,details.toString()));
+                        }
                     } catch(IllegalArgumentException|IllegalStateException|NoSuchElementException|ArithmeticException invalid) {
                         note(diagnostics,source,"Unresolved "+direction+" · "+capability+" #"+index);
                     }

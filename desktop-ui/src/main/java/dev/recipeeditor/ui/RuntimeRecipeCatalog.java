@@ -52,7 +52,7 @@ final class RuntimeRecipeCatalog {
             if (projected.isPresent()) {
                 final var verified=projected.get();
                 final var visual=gregTech.project(entry.id(),observed,observed.properties(),verified.source(),metadata);
-                visible.add(visual.map(view->new RecipeDefinition(verified.id(),verified.type(),verified.inputs(),verified.outputs(),
+                visible.add(visual.map(view->new RecipeDefinition(verified.id(),verified.type(),verified.inputs(),view.outputs(),
                         view.layout(),view.properties(),verified.source(),verified.rawJson(),verified.status(),view.diagnostics())).orElse(verified));
                 if (entry.staticDefinitions().isEmpty()) bases.add(projected.get());
                 else if (singleStatic) bases.add(entry.staticDefinitions().getFirst());
