@@ -20,14 +20,26 @@ final class GregTechPresentation {
     private final int defaultChanceScale;
 
     GregTechPresentation(final Map<String,String> metadata) {
+        this(metadata,"UNKNOWN");
+    }
+
+    GregTechPresentation(final Map<String,String> metadata,final String observedVersion) {
         geometry=decode(metadata.get("gt.presentation.layout"),Geometry.class).or(()->capacityLayout(metadata));
         icon=metadata.getOrDefault("gt.presentation.icon","");
         tiers=list(metadata.get("gt.presentation.tiers"),new TypeToken<List<Tier>>(){});
         coils=list(metadata.get("gt.presentation.coils"),new TypeToken<List<Coil>>(){});
-        defaultChanceScale="7.5.3".equals(metadata.get("gt.machineVersion"))?10_000:0;
+        defaultChanceScale=chanceScale(metadata.getOrDefault("gt.machineVersion",observedVersion));
     }
     Optional<Geometry> geometry(){return geometry;}
     int defaultChanceScale(){return defaultChanceScale;}
+
+    static int chanceScale(final String version) {
+        // The installed builds' Content codecs use ChanceLogic.getMaxChancedValue() for omitted maxChance.
+        return switch(version){
+            case "7.1.4","7.5.3","8.0.0-SNAPSHOT+20261104-224207-e24b238" -> 10_000;
+            default -> 0;
+        };
+    }
 
     private Optional<Geometry> capacityLayout(final Map<String,String> metadata) {
         if(!"OBSERVED".equals(metadata.get("gt.capabilityStatus")))return Optional.empty();

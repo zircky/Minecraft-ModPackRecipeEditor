@@ -185,7 +185,8 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
             else visual.getChildren().add(new Label("Changing machine requires a compatible target and captured slot limits."));
             final var target=machines.stream().filter(machine->machine.id().equals(selected)).findFirst();
             final var draft=value.validation().recipe();
-            final var presentation=new GregTechPresentation(target.map(GregTechMachineCatalog.Machine::metadata).orElse(Map.of()));
+            final var presentation=new GregTechPresentation(target.map(GregTechMachineCatalog.Machine::metadata).orElse(Map.of()),
+                    integration.mods().getOrDefault("gtceu","UNKNOWN"));
             new GregTechRecipeVisualization().project(draft.id(),draft.type().displayId(),
                     com.google.gson.JsonParser.parseString(draft.rawJson()).getAsJsonObject(),draft.source(),presentation)
                     .flatMap(layoutResolver::resolve)

@@ -8,9 +8,12 @@ public record RecipeMachineLayout(Style style,List<Group> groups,Map<String,Stri
     public enum Style { LINEAR, BATCH, BREWING }
     public enum Direction { INPUT, OUTPUT, AUXILIARY }
     public enum SlotKind { ITEM, BLOCK, FLUID, CHEMICAL }
-    public record Slot(SlotKind kind,String role,String rawJson,int contentIndex,String annotation,String badge) {
+    public record Slot(SlotKind kind,String role,String rawJson,int contentIndex,String annotation,String badge,String chanceOverlay) {
         public Slot(final SlotKind kind,final String role,final String rawJson){this(kind,role,rawJson,-1,"","");}
-        public Slot { Objects.requireNonNull(kind);Objects.requireNonNull(role);Objects.requireNonNull(rawJson);Objects.requireNonNull(annotation);Objects.requireNonNull(badge); }
+        public Slot(final SlotKind kind,final String role,final String rawJson,final int contentIndex,final String annotation,final String badge){
+            this(kind,role,rawJson,contentIndex,annotation,badge,"");
+        }
+        public Slot { Objects.requireNonNull(kind);Objects.requireNonNull(role);Objects.requireNonNull(rawJson);Objects.requireNonNull(annotation);Objects.requireNonNull(badge);Objects.requireNonNull(chanceOverlay); }
     }
     public record Group(String label,Direction direction,List<Slot> slots) {
         public Group {Objects.requireNonNull(label);Objects.requireNonNull(direction);slots=List.copyOf(slots);}

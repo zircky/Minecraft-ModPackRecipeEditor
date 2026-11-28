@@ -125,6 +125,12 @@
 .minecraft-recipe-slot.recipe-fluid-tank:filled { -fx-border-color: #57798a #19252b #19252b #57798a; }
 .gregtech-layout-scroll, .gregtech-layout-scroll > .viewport { -fx-background-color: transparent; }
 .slot-quantity { -fx-text-fill: white; -fx-font-weight: bold; -fx-effect: dropshadow(gaussian, black, 2, 1, 1, 1); }
+.recipe-chance-overlay { -fx-fill: #a4f37c; -fx-stroke: #151914; -fx-stroke-width: 0.65; -fx-stroke-type: outside; -fx-effect: dropshadow(gaussian, black, 2, 0.75, 0, 1); }
+.dev-level-trace { -fx-text-fill: #969ba4; }
+.dev-level-debug { -fx-text-fill: #8bcaff; }
+.dev-level-info { -fx-text-fill: #e2e6eb; }
+.dev-level-warn { -fx-text-fill: #ffcb70; }
+.dev-level-error { -fx-text-fill: #ff9696; }
 .pagination-footer { -fx-padding: 12 0 0 0; -fx-alignment: center; }
 .pagination-controls { -fx-hgap: 6; -fx-vgap: 6; -fx-alignment: center; }
 .pagination-controls .button, .pagination-controls .toggle-button { -fx-min-width: 36; -fx-min-height: 34; -fx-padding: 6 10; }

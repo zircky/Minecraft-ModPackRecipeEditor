@@ -112,6 +112,7 @@ final class ProcessingRecipeLayoutView extends VBox {
         slot.setAccessibleText(value.role()+" · "+value.kind()+(value.annotation().isBlank()?"":" · "+value.annotation().strip()));
         if(value.kind()==SlotKind.BLOCK)slot.getTooltip().setText("Block-state catalyst\n"+value.rawJson()+"\n"+slot.getTooltip().getText());
         if(!value.annotation().isBlank())slot.getTooltip().setText(slot.getTooltip().getText()+"\n"+value.annotation().strip());
+        if(output)slot.showChance(value.chanceOverlay(),size);
         if(!value.badge().isBlank()&&slot.getGraphic() instanceof StackPane graphic){
             final var badge=new Label(value.badge());badge.getStyleClass().add("slot-quantity");StackPane.setAlignment(badge,Pos.TOP_RIGHT);
             graphic.getChildren().add(badge);

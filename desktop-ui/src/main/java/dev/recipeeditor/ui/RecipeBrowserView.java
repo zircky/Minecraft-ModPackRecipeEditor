@@ -18,6 +18,7 @@ import javafx.scene.layout.*;
 import java.util.*;
 
 public final class RecipeBrowserView extends BorderPane implements AutoCloseable {
+  private final org.slf4j.Logger logger=org.slf4j.LoggerFactory.getLogger(RecipeBrowserView.class);
   private final java.util.function.BiConsumer<RecipeDefinition, dev.recipeeditor.exporters.ExportFormat> exportRecipe;
   private DiscoveryResult editorDiscovery;
   private List<dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog.Machine> machines=List.of();
@@ -336,7 +337,10 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
             && (state.change().isEmpty() || (state.change().equals("Conflicts") ? editor.hasConflict(recipe.id()) : editor.status(recipe.id()).name().equals(state.change())))
             && (state.query().isEmpty()||searchTerms(recipe,names,state.language(),observation,indexed).contains(state.query()))) accepted.add(recipe);
       }
+      final long started=System.nanoTime();
       final var projected=grouping.group(accepted,grouped);
+      logger.debug("Catalogue: {} filtered recipes, {} rows, grouping took {} ms",accepted.size(),projected.size(),
+          java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
       final Runnable apply=()->{
         if(closed||filterRevision!=revision)return;
         final var previous=table.getSelectionModel().getSelectedItem();
@@ -574,6 +578,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   }
 
   private void error(final Throwable error) {
+    logger.warn("Recipe operation failed",error);
     if (!closed) new UiTheme().apply(new Alert(Alert.AlertType.ERROR, error.getMessage(), ButtonType.OK)).showAndWait();
   }
 
@@ -861,19 +866,17 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final var output=recipe.outputs().getFirst();
     final String raw=output instanceof RecipeOutput.Fixed fixed?fixed.rawDetails():
         output instanceof RecipeOutput.Capability capability?capability.rawDetails():"";
-    final boolean verifiedDefault=runtime!=null&&"7.5.3".equals(runtime.gtVersion())
-        &&recipe.type().displayId().startsWith("gtceu:");
+    final int defaultScale=runtime!=null&&recipe.type().displayId().startsWith("gtceu:")
+        ?GregTechPresentation.chanceScale(runtime.gtVersion()):0;
     try {
       final var parsed=com.google.gson.JsonParser.parseString(raw);
       if(!parsed.isJsonObject())return Optional.empty();
       final var details=parsed.getAsJsonObject();
-      if(!details.has("chance")&&!verifiedDefault)return Optional.empty();
-      if(!details.has("maxChance")&&!verifiedDefault)return Optional.empty();
-      // GTCEu 7.5.3 Content codec defaults to ChanceLogic.getMaxChancedValue() = 10,000.
-      final double max=details.has("maxChance")?details.get("maxChance").getAsDouble():10_000;
-      final double chance=details.has("chance")?details.get("chance").getAsDouble():max;
-      if(max<=0||chance<0||chance>max||!Double.isFinite(max)||!Double.isFinite(chance))return Optional.empty();
-      return Optional.of(new java.text.DecimalFormat("0.##").format(100*chance/max)+"%");
+      if(!details.has("chance"))return Optional.empty();
+      final var max=details.has("maxChance")?details.get("maxChance").getAsBigDecimal():java.math.BigDecimal.valueOf(defaultScale);
+      final var chance=details.has("chance")?details.get("chance").getAsBigDecimal():max;
+      if(max.signum()<=0)return Optional.empty();
+      return Optional.of(new ChanceFormat().percent(chance.divide(max,java.math.MathContext.DECIMAL128))).filter(value->!value.isEmpty());
     }catch(RuntimeException invalid){return Optional.empty();}
   }
 
@@ -924,7 +927,11 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final String quantity=gregTech?presentation.previewOutput().map(out->out.kind()==dev.recipeeditor.registry.ResourceKind.FLUID
         ?" · "+out.amount()+" mB":" · ×"+out.amount()).orElse(""):"";
     viewer.getChildren().addAll(label(presentation.name()+quantity),machineName,label("Recipe ID: "+recipe.id()),label("Recipe status: "+parseStatus(recipe)+" · "+editor.status(recipe.id())+(editor.hasConflict(recipe.id())?" · SOURCE CONFLICT":"")));
-    outputChance(recipe).ifPresent(chance->viewer.getChildren().add(label("Base output chance "+chance)));
+    final boolean chanceInSlots=viewed.layout().machine().stream().flatMap(layout->layout.groups().stream())
+        .filter(group->group.direction()==RecipeMachineLayout.Direction.OUTPUT)
+        .flatMap(group->group.slots().stream()).anyMatch(slot->!slot.chanceOverlay().isBlank());
+    if(!chanceInSlots)outputChance(recipe).filter(chance->!chance.equals("100%"))
+        .ifPresent(chance->viewer.getChildren().add(label("Base output chance "+chance)));
     pagination(table.getSelectionModel().getSelectedItem()).ifPresent(viewer.getChildren()::add);
     presentation.previewOutput().ifPresent(output->editorDiscovery.registry().find(output.id()).stream()
         .filter(entry->entry.kind()==output.kind()).findFirst().ifPresent(entry->viewer.getChildren().addFirst(
@@ -1001,7 +1008,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       final var raw=com.google.gson.JsonParser.parseString(recipe.rawJson());
       if(!raw.isJsonObject())return recipe;
       return new GregTechRecipeVisualization().project(recipe.id(),recipe.type().displayId(),raw.getAsJsonObject(),recipe.source(),
-          new GregTechPresentation(machine.map(dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog.Machine::metadata).orElse(Map.of())))
+          new GregTechPresentation(machine.map(dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog.Machine::metadata).orElse(Map.of()),
+              runtime==null?integration.mods().getOrDefault("gtceu","UNKNOWN"):runtime.gtVersion()))
           .orElse(recipe);
     }catch(com.google.gson.JsonParseException invalid){return recipe;}
   }

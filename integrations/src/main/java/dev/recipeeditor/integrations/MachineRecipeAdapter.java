@@ -23,6 +23,8 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
         add("bloodmagic","filteralchemytable",fields("input","output","","","filter"));
         add("bloodmagic","arc arc_potion",fields("input","output addedoutput","inputFluid","","tool"));
         add("bloodmagic","soulforge",fields("input0 input1 input2 input3","output","","",""));
+        add("create","crushing milling cutting pressing compacting mixing splashing haunting smoking blasting",fields("ingredients","results","","",""));
+        add("mekanism","sawing",fields("input","mainOutput main_output secondaryOutput secondary_output","","",""));
         add("bloodmagic","flask_potioncycle flask_potioneffect flask_potionfill flask_potionlength flask_potionpotency flask_potiontransform flask_potionflasktransform livingdowngrade meteor",fields("input","output","","",""));
         add("ad_astra","alloying compressing nasa_workbench space_station_recipe",fields("ingredient ingredients","result","","",""));
         add("ad_astra","cryo_freezing",fields("ingredient","","","result",""));
@@ -131,7 +133,7 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
                 final String label=field.key()+" "+(++slot);
                 final var prepared=slot(node,field.kind(),schema!=null,label);
                 if(prepared.isEmpty())continue;
-                final var result=prepared.get();
+                final var result=outputChance(type,field,root,node,prepared.get());
                 slots.add(result);
                 describe(result,field.direction(),inputs,outputs);
                 for(final String detail:List.of("chance","mainchance","nonConsumable"))
@@ -168,6 +170,32 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
             if(!entry.getKey().equals("type")&&!handled.contains(entry.getKey()))properties.put(entry.getKey(),entry.getValue().toString());
         });
         return new Extracted(new RecipeMachineLayout(Style.BATCH,groups,properties,Optional.empty()),inputs,outputs);
+    }
+
+    private Slot outputChance(final RecipeTypeDefinition type,final Field field,final JsonNode root,final JsonNode node,final Slot slot) {
+        if(field.direction()!=Direction.OUTPUT||slot.kind()!=SlotKind.ITEM)return slot;
+        final String typeId=type.displayId();
+        final boolean create=typeId.startsWith("create:")&&field.key().equals("results");
+        final boolean bloodMagic=typeId.equals("bloodmagic:arc")&&field.key().equals("addedoutput");
+        final JsonNode value;
+        if(create)value=node.path("chance");
+        else if(bloodMagic)value=node.path("mainchance");
+        else if(typeId.equals("mekanism:sawing")&&field.key().equals("secondaryOutput"))value=root.path("secondaryChance");
+        else if(typeId.equals("mekanism:sawing")&&field.key().equals("secondary_output"))value=root.path("secondary_chance");
+        else return slot;
+        if(!value.isNumber())return slot;
+        final var coefficient=node.path("chance");
+        if(bloodMagic&&!coefficient.isNumber())return slot;
+        // The ARC uses 1 for its standard tool multiplier and reads overrides from IARCTool.
+        final var probability=bloodMagic?value.decimalValue().add(coefficient.decimalValue())
+                .max(java.math.BigDecimal.ZERO).min(java.math.BigDecimal.ONE):value.decimalValue();
+        final var percent=new ChanceFormat().percent(probability);
+        if(percent.isEmpty())return slot;
+        final String description=bloodMagic?"Chance with standard ARC tool (×1): "+percent
+                +" · Formula: "+value.asText()+" + tool multiplier × "+coefficient.asText()
+                : (create?"Base chance per item: ":"Base chance: ")+percent;
+        return new Slot(slot.kind(),slot.role(),slot.rawJson(),slot.contentIndex(),
+                description,slot.badge(),percent);
     }
 
     private Optional<Slot> slot(final JsonNode raw,final SlotKind declared,final boolean known,final String role){

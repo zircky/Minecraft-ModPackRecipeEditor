@@ -30,11 +30,11 @@ final class RuntimeRecipeCatalog {
         final var incompatible = new HashSet<>(merge.changedOrMissing());
         final var instance = Path.of(snapshot.environment().sourceInstance());
         final var presentation = new HashMap<String,GregTechPresentation>();
-        final var genericPresentation = new GregTechPresentation(Map.of());
         final String gtVersion=snapshot.mods().stream().filter(mod->mod.id().equals("gtceu"))
                 .map(RuntimeData.Mod::version).findFirst().orElse("UNKNOWN");
+        final var genericPresentation = new GregTechPresentation(Map.of(),gtVersion);
         snapshot.registries().stream().filter(row->row.kind()==RuntimeData.Kind.RECIPE_TYPE&&"GTCEU".equals(row.metadata().get("gt.registry")))
-                .forEach(row->presentation.put(row.id(),new GregTechPresentation(row.metadata())));
+                .forEach(row->presentation.put(row.id(),new GregTechPresentation(row.metadata(),gtVersion)));
         for (final var entry : merge.entries()) {
             if (entry.runtime() == null) {
                 if(snapshot.gregTechOnly()) {
