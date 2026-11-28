@@ -90,3 +90,21 @@
 - [Правая панель и смена типа машины GregTech](PHASE24_SIDEBAR_REPORT.md)
 - [Единый статический и Runtime-каталог](PHASE24_UNIFIED_REPORT.md)
 - [Рендеринг предметов и постоянный кэш](PHASE24_RENDERING_REPORT.md)
+
+## Phase 25 — Визуализация рецептов вне GregTech
+
+- [Архитектура и результаты](PHASE25_REPORT.md)
+
+## Phase 26 — Превью вариантов ItemStack
+
+- [Blood Magic, кэш и аудит ISG](PHASE26_REPORT.md)
+
+## Phase 27 — Динамический реестр GregTech
+
+- [Причина, архитектура и проверка](PHASE27_REPORT.md)
+- [Визуализация рецептов, снимки и правая панель](PHASE27_VISUALIZATION_REPORT.md)
+- [Извлечение содержимого и покрытие исторического снимка](PHASE27_EXTRACTION_REPORT.md)
+
+## Phase 28 — Клиентский рендер Companion
+
+- [Диагностика, совместимость и проверка](PHASE28_REPORT.md)

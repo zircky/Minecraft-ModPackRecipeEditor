@@ -15,8 +15,9 @@ public final class ResourceBrowserViewModel {
     private UnifiedResourceIndex unified(){if(unified==null)unified=new UnifiedResourceIndex(index);return unified;}
     public List<RegistryEntry> unifiedSearch(final UnifiedResourceIndex.Type type,final String query,final FilterMode mode,final String selected,final Evidence evidence) {
         final String text=query.strip().toLowerCase(Locale.ROOT);
+        final var resources=new RegistrySearchService(index);
         return unified().entries(type).stream().filter(e->text.isEmpty()||e.id().toString().contains(text)||e.localizedNames().values().stream().anyMatch(n->n.toLowerCase(Locale.ROOT).contains(text)))
-                .filter(e->selected.isEmpty()||(mode==FilterMode.NAMESPACE?e.id().namespace().equals(selected):e.sources().stream().anyMatch(origin->origin.modIds().contains(selected))))
+                .filter(e->selected.isEmpty()||(mode==FilterMode.NAMESPACE?e.id().namespace().equals(selected):resources.fromMod(e,selected)))
                 .filter(e->matches(e,evidence)).toList();
     }
     public boolean matches(final RegistryEntry entry,final Evidence evidence){return switch(evidence){
@@ -25,7 +26,7 @@ public final class ResourceBrowserViewModel {
         case MISSING_TEXTURE->entry.visual().status()==ResourceVisual.Status.TEXTURE_NOT_FOUND||entry.visual().status()==ResourceVisual.Status.INVALID_TEXTURE;
         case UNSUPPORTED_RENDERER->entry.visual().status()==ResourceVisual.Status.RENDERING_UNSUPPORTED||entry.visual().status()==ResourceVisual.Status.UNSUPPORTED_RENDERER;
     };}
-    public List<String> unifiedFilterValues(final FilterMode mode){return java.util.stream.Stream.concat(index.entries(ResourceKind.ITEM).stream(),index.entries(ResourceKind.BLOCK).stream()).flatMap(e->mode==FilterMode.NAMESPACE?java.util.stream.Stream.of(e.id().namespace()):e.sources().stream().flatMap(s->s.modIds().stream())).distinct().sorted().toList();}
+    public List<String> unifiedNamespaces(){return java.util.stream.Stream.concat(index.entries(ResourceKind.ITEM).stream(),index.entries(ResourceKind.BLOCK).stream()).map(e->e.id().namespace()).distinct().sorted().toList();}
     public String displayName(final RegistryEntry entry,final String language) {
         return entry.localizedNames().getOrDefault(language,entry.localizedNames().getOrDefault("en_us",
                 entry.confidence()==DiscoveryConfidence.CONFIRMED_BY_RUNTIME&&entry.localizedNames().size()==1
@@ -47,8 +48,23 @@ public final class ResourceBrowserViewModel {
         final var mods=entry.sources().stream().flatMap(s->s.modIds().stream()).distinct().sorted().toList();
         return mods.isEmpty()?"Namespace: "+entry.id().namespace():"Archive mods: "+String.join(", ",mods);
     }
-    public List<String> filterValues(final ResourceKind kind,final FilterMode mode) {
-        return (mode==FilterMode.NAMESPACE?index.entries(kind).stream().map(e->e.id().namespace()):index.entries(kind).stream().flatMap(e->e.sources().stream()).flatMap(s->s.modIds().stream())).distinct().sorted().toList();
+    public List<String> namespaces(final ResourceKind kind) {
+        return index.entries(kind).stream().map(e->e.id().namespace()).distinct().sorted().toList();
+    }
+    String modAudit(final dev.recipeeditor.core.importing.InstalledMods installed) {
+        final var namespaces=new TreeSet<String>();
+        final var excluded=new TreeSet<String>();
+        int unknown=0;
+        for(final var entry:index.entries()) {
+            namespaces.add(entry.id().namespace());
+            final var ids=entry.sources().stream().flatMap(origin->origin.modIds().stream()).distinct().toList();
+            if(ids.isEmpty()&&entry.sources().stream().noneMatch(origin->origin.type()==SourceType.VANILLA_ASSET))unknown++;
+            ids.stream().filter(id->!installed.contains(id)).forEach(excluded::add);
+        }
+        namespaces.stream().filter(id->!installed.contains(id)).forEach(excluded::add);
+        return "MOD FILTER AUDIT · Installed choices including Minecraft: "+installed.ids().size()
+                +" · Resource namespaces: "+namespaces.size()+" · Resources without source-mod evidence: "+unknown
+                +"\nExcluded IDs (namespace or source evidence with no matching installed mod): "+excluded;
     }
     public List<RegistryEntry> search(final ResourceKind kind,final String query,final FilterMode mode,final String selected) {
         return new RegistrySearchService(index).search(kind,query,mode==FilterMode.SOURCE_MOD?selected:"").stream().filter(e->mode!=FilterMode.NAMESPACE||selected.isEmpty()||e.id().namespace().equals(selected)).toList();

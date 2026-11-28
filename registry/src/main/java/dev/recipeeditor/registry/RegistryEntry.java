@@ -14,7 +14,8 @@ public record RegistryEntry(ResourceLocation id, ResourceKind kind, String displ
         Objects.requireNonNull(id); Objects.requireNonNull(kind); Objects.requireNonNull(displayName);
         localizedNames=Map.copyOf(localizedNames); sources=List.copyOf(sources); textures=List.copyOf(textures);
         Objects.requireNonNull(visual); metadata=Map.copyOf(metadata);
-        if (confidence==DiscoveryConfidence.CONFIRMED_BY_RUNTIME && sources.stream().anyMatch(source->source.type()!=SourceType.RUNTIME))
+        if (confidence==DiscoveryConfidence.CONFIRMED_BY_RUNTIME && !sources.isEmpty()
+                && sources.stream().noneMatch(source->source.type()==SourceType.RUNTIME))
             throw new IllegalArgumentException("Static evidence cannot assert runtime registration");
     }
 }

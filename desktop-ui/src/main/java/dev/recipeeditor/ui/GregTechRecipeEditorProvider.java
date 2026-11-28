@@ -39,6 +39,8 @@ public final class GregTechRecipeEditorProvider implements RecipeEditorProvider 
         final var root = new GregTechRecipeMapper().object(model.rawJson());
 
         if (root.has("duration")) box.getChildren().add(field("Duration (ticks)", "/duration", root.get("duration"), context));
+        if (root.path("data").path("ebf_temp").isIntegralNumber())
+            box.getChildren().add(field("Temperature (K)", "/data/ebf_temp", root.path("data").path("ebf_temp"), context));
 
         for (final String role : List.of("inputs", "outputs", "tickInputs", "tickOutputs")) {
 
@@ -85,6 +87,24 @@ public final class GregTechRecipeEditorProvider implements RecipeEditorProvider 
     }
 
     private void leaves(final JsonNode value, final String pointer, final RecipeEditorContext context, final VBox box) {
+
+        if (GregTechCircuit.TYPE.equals(value.path("type").asText())) {
+            final var configuration=new GregTechCircuit().configuration(value);
+            if(configuration.isEmpty()) {
+                box.getChildren().add(new Label("Invalid integrated circuit configuration. See Raw JSON."));
+                return;
+            }
+            final var numbers=new Spinner<Integer>(GregTechCircuit.MIN,GregTechCircuit.MAX,configuration.getAsInt());
+            numbers.setAccessibleText("Integrated Circuit configuration");
+            final String path=pointer+"/configuration";
+            final var pending=context.pending().get("GT"+path);
+            if(pending!=null)numbers.getValueFactory().setValue(Integer.parseInt(pending));
+            numbers.valueProperty().addListener((obs,before,after)->context.changed().accept("GT"+path,after.toString()));
+            final var apply=new Button("Apply");
+            apply.setOnAction(event->context.apply().accept(path,numbers.getValue().toString()));
+            box.getChildren().add(new HBox(8,new Label("Integrated Circuit configuration"),numbers,apply));
+            return;
+        }
 
         if (value.isObject()) value.fields().forEachRemaining(entry -> {
 

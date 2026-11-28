@@ -1,7 +1,7 @@
 plugins { `java-library` }
 java { toolchain { languageVersion.set(JavaLanguageVersion.of(21)) } }
 tasks.withType<JavaCompile>().configureEach { options.release.set(21) }
-dependencies { api(project(":companion-protocol"));api(project(":recipe-engine")); }
+dependencies { api(project(":companion-protocol"));api(project(":recipe-engine")); implementation("org.slf4j:slf4j-api:2.0.16"); }
 dependencies { runtimeOnly("org.xerial:sqlite-jdbc:3.50.3.0") }
 
 dependencies { testImplementation(project(":companion-server")) }

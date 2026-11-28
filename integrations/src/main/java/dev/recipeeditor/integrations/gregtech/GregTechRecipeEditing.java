@@ -11,6 +11,9 @@ public final class GregTechRecipeEditing implements RecipeEditing {
         if (root.at(pointer).isMissingNode()) throw new IllegalArgumentException("Property is unavailable");
         try {
             final var value = new dev.recipeeditor.registry.ResourceJsonReader().read(jsonValue);
+            if (key.equals("configuration") && parent.path("type").asText().equals(GregTechCircuit.TYPE)
+                    && (!value.isIntegralNumber() || !value.canConvertToInt() || !new GregTechCircuit().accepts(value.intValue())))
+                throw new IllegalArgumentException("Circuit configuration must be an integer from "+GregTechCircuit.MIN+" to "+GregTechCircuit.MAX);
             if (parent instanceof ObjectNode object) object.set(key, value);
             else if (parent instanceof ArrayNode array) array.set(Integer.parseInt(key), value);
             else throw new IllegalArgumentException("Not an editable property");

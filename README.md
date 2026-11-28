@@ -16,6 +16,18 @@
 
 Перед clean закройте приложение: Windows блокирует используемые JAR. JavaFX использует механизм classpath из Phase 1; предупреждение об unnamed module не мешает запуску. Другие ОС и Windows ARM пока не поддерживаются.
 
+## Developer Console
+
+Запуск с отдельным окном журналов:
+
+```powershell
+.\gradlew.bat runDev
+```
+
+Консоль принимает события приложения из SLF4J/Logback и хранит последние 10 000 событий сессии. Доступны фильтры по уровню и подсистеме, поиск по тексту, пауза, автопрокрутка, копирование и экспорт отфильтрованных событий. **Capture TRACE** включает дополнительную детализацию. **Clear** очищает историю окна, сохраняя файл журнала. Чтобы открыть закрытое окно, используйте **Developer Console** на панели основного приложения.
+
+Обычный запуск и Windows EXE работают в Production Mode. События Companion в консоли описывают операции подключения и обмена данными со стороны Desktop.
+
 ## Начало работы
 
 Для нового проекта нажмите **Import Modpack** и выберите отдельный инстанс (например, внутри `G:\PrismLauncher\instances`), а не общий каталог instances. После импорта запускается фоновый анализ. **Index resources** повторяет статический анализ импортированных источников; для обновлённого набора модов выполните импорт заново или Open Project.
@@ -174,7 +186,7 @@ Desktop работает на JDK 21, Forge Companion — на JDK 17. Нужн�
 .\gradlew.bat buildCompanion
 ```
 
-Результат: `minecraft-companions/forge-1.20.1/build/libs/mre_companion-forge-1.20.1-0.1.0.jar`.
+Результат для текущей версии: `minecraft-companions/forge-1.20.1/build/libs/mre_companion-forge-1.20.1-0.1.2.jar`. Задача `stageCompanion` проверяет клиентские классы и помещает этот JAR в `build/distributions/companion` рядом с отдельной поставкой Desktop.
 Задача выбирает установленный Java 17 toolchain и запускает отдельный Wrapper Gradle 8.8 / ForgeGradle 6.0.54.
 Первый запуск требует доступа также к Maven Forge и Minecraft libraries. Desktop использует собственный Gradle 9.2.
 Прямая сборка: перейдите в `minecraft-companions/forge-1.20.1`, установите JAVA_HOME на JDK 17 и выполните `./gradlew.bat clean build`.
@@ -267,7 +279,7 @@ Opt-in snapshot test читает реальные ранее сохранённ
 
 ## Phase 10 — Release Foundation и Windows Packaging
 
-Реализованы только Step 1–2. Локальная версия: **1.0.0-alpha.1**, stable release **NOT READY**. Desktop version задаётся один раз в `gradle.properties`, build metadata генерируются автоматически. Companion/protocol/project format имеют отдельные версии.
+Текущая версия Desktop задаётся параметром `appVersion` в `gradle.properties`. Из него Gradle формирует метаданные интерфейса и Windows-поставки. Версии Companion, протокола, формата проекта и Runtime Snapshot управляются отдельно. Изменения описаны в [CHANGELOG.md](CHANGELOG.md).
 
 ```powershell
 .\gradlew.bat clean build
@@ -278,7 +290,7 @@ Opt-in snapshot test читает реальные ранее сохранённ
 .\gradlew.bat releaseWindows '-PwixHome=<absolute-path-to-WiX-3-binaries>'
 ```
 
-Application Image: `app/build/windows/image/MinecraftRecipeEditor/MinecraftRecipeEditor.exe`. Java 21 и JavaFX включены; для запуска пользователю не нужны Gradle/IDE/системная Java. Для portable запуска нужен весь каталог image, а не один EXE. Installers: `app/build/windows/installers`; собранный alpha bundle с ZIP/EXE/MSI/Companion/SHA256/manifest: `app/build/windows/artifacts/1.0.0-alpha.1`.
+Application Image находится в `app/build/windows/image/MinecraftRecipeEditor`. Java 21 и JavaFX включены. Для portable запуска нужен весь каталог image. Установщики сохраняются в `app/build/windows/installers`, а комплект с ZIP, EXE, MSI, Companion, SHA-256 и манифестом — в `app/build/windows/artifacts/<appVersion>`. Windows использует числовую версию без суффикса `-alpha`, а интерфейс и манифест показывают полную SemVer.
 
 Новые логи/кэши/snapshots размещаются в Windows APPDATA/LOCALAPPDATA; проекты остаются в выбранных пользователем каталогах. Подробнее: [WINDOWS_PACKAGING.md](WINDOWS_PACKAGING.md), [Release Readiness](RELEASE_READINESS.md), [PHASE10_REPORT.md](docs/reports/PHASE10_REPORT.md). Публичная публикация и git tags не выполняются. Step 3–8, а также ранее отложенные функции Phase 7–9 не реализуются этим запросом.
 

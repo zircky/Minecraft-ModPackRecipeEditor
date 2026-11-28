@@ -30,6 +30,51 @@ final class ClientItemPreviewProtocolTest {
             server.start();client.connect(server.credentials()).get(5,TimeUnit.SECONDS);assertFalse(client.itemPreviewsAvailable());assertThrows(ExecutionException.class,()->client.itemPreviews(List.of(new ItemPreviewRequest("minecraft:stone",64))).get(2,TimeUnit.SECONDS));assertEquals(CompanionConnectionStatus.CONNECTED,client.status());
         }
     }
+    @Test void distinguishesDedicatedServerFromMissingLegacyCapability()throws Exception{
+        final var calls=new AtomicInteger();
+        final var headless=new ItemPreviewProvider(){
+            public boolean available(){return false;}
+            public String rendererState(){return "DEDICATED_SERVER";}
+            public String context(){return "";}
+            public CompletableFuture<List<ItemPreviewResponse>> capture(final List<ItemPreviewRequest> requests,final BooleanSupplier cancelled){
+                calls.incrementAndGet();return CompletableFuture.failedFuture(new AssertionError("Dedicated server reached rendering"));
+            }
+        };
+        try(final var server=new ReadOnlyCompanionServer(snapshots(),headless);final var client=new CompanionConnectionService()){
+            server.start();client.connect(server.credentials()).get(5,TimeUnit.SECONDS);
+            assertTrue(client.previewUnavailableReason().startsWith("DEDICATED_SERVER:"));
+            assertFalse(client.itemPreviewsAvailable());
+            client.refreshCapabilities().get(5,TimeUnit.SECONDS);
+            assertEquals(CompanionConnectionStatus.CONNECTED,client.status());
+            assertEquals(0,calls.get());
+        }
+    }
+    @Test void rendererReadinessChangesOnSameAuthenticatedConnection()throws Exception{
+        final var state=new java.util.concurrent.atomic.AtomicReference<>("RESOURCE_INITIALIZATION_PENDING");
+        final var ready=previews();
+        final var switching=new ItemPreviewProvider(){
+            public boolean available(){return state.get().equals("READY");}
+            public String rendererState(){return state.get();}
+            public String context(){return ready.context();}
+            public boolean localizedNames(){return true;}
+            public String clientLanguage(){return "ru_ru";}
+            public CompletableFuture<List<ItemPreviewResponse>> capture(final List<ItemPreviewRequest> requests,final BooleanSupplier cancelled){return ready.capture(requests,cancelled);}
+        };
+        try(final var server=new ReadOnlyCompanionServer(snapshots(),switching);final var client=new CompanionConnectionService()){
+            server.start();client.connect(server.credentials()).get(5,TimeUnit.SECONDS);
+            assertFalse(client.itemPreviewsAvailable());
+            assertEquals("RESOURCE_INITIALIZATION_PENDING",client.previewUnavailableReason());
+            state.set("READY");client.refreshCapabilities().get(5,TimeUnit.SECONDS);
+            assertTrue(client.itemPreviewsAvailable());
+            assertTrue(client.itemLocalizationAvailable());
+            assertEquals("ru_ru",client.clientLanguage());
+            assertEquals("READY",client.itemPreviews(List.of(new ItemPreviewRequest("minecraft:stone",64))).get(5,TimeUnit.SECONDS).getFirst().status());
+            state.set("RESOURCE_RELOAD_IN_PROGRESS");client.refreshCapabilities().get(5,TimeUnit.SECONDS);
+            assertFalse(client.itemPreviewsAvailable());
+            assertEquals("RESOURCE_RELOAD_IN_PROGRESS",client.previewUnavailableReason());
+            assertEquals(CompanionConnectionStatus.CONNECTED,client.status());
+        }
+    }
     @Test void wrongResourceIdentityCannotBecomeAnotherItemsCachedImage()throws Exception{
         final var broken=new ItemPreviewProvider(){public boolean available(){return true;}public String context(){return "packs-1";}public CompletableFuture<List<ItemPreviewResponse>> capture(List<ItemPreviewRequest> requests,BooleanSupplier cancelled){try{return CompletableFuture.completedFuture(List.of(image(new ItemPreviewRequest("wrong:neighbor",64))));}catch(IOException e){return CompletableFuture.failedFuture(e);}}};
         try(final var server=new ReadOnlyCompanionServer(snapshots(),broken);final var client=new CompanionConnectionService()){

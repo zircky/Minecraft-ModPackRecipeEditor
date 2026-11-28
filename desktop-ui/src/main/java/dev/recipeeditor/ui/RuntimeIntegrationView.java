@@ -19,6 +19,7 @@ import javafx.scene.layout.*;
 import javafx.stage.FileChooser;
 
 public final class RuntimeIntegrationView extends BorderPane implements AutoCloseable {
+    private final org.slf4j.Logger logger=org.slf4j.LoggerFactory.getLogger(RuntimeIntegrationView.class);
     private java.util.function.BooleanSupplier openRecipes=()->false;
     private final InventoryPreviewProvider previews;
     private volatile boolean collectionPaused,collectionCancelled;
@@ -41,7 +42,8 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     private final SnapshotLifecycle lifecycle=new SnapshotLifecycle(store);
     private final RecipeTypeCatalogView recipeTypes=new RecipeTypeCatalogView();
     private final Button offline=new Button("Open Cached Snapshot");
-    private ModpackDefinition pack;
+    private final Button refreshGregTech=new Button("Refresh GregTech Data");
+    private volatile ModpackDefinition pack;
     private long inspectionRevision;
     private CompletableFuture<?> previewRequest;
     private java.util.function.Consumer<CompanionConnectionStatus> previewListener;
@@ -53,15 +55,19 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
             final BiConsumer<RuntimeData.Snapshot,Path> apply,final InventoryPreviewProvider previews) {
         this.connection=connection;this.snapshots=snapshots;this.apply=apply;this.previews=previews;getStyleClass().add("workspace-view");session.setPromptText("Minecraft config/mre_companion/session.json — token is read privately, never displayed");HBox.setHgrow(session,Priority.ALWAYS);
         final var browse=new Button("Session File…");browse.setOnAction(e->{final var chooser=new FileChooser();chooser.setTitle("Select Companion session.json in the chosen Minecraft instance");final var file=chooser.showOpenDialog(getScene().getWindow());if(file!=null)session.setText(file.toString());});
-        connect.setOnAction(e->{try{busy(true);connection.connect(Path.of(session.getText())).whenComplete((done,error)->Platform.runLater(()->{busy(false);if(error!=null)error(error);}));}catch(RuntimeException failure){busy(false);error(failure);}});
+        connect.setOnAction(e->{try{busy(true);final var selected=pack;
+            connection.connect(Path.of(session.getText()),selected==null?null:selected.gameDirectory()).whenComplete((done,error)->Platform.runLater(()->{
+                if(closed||pack!=selected)return;busy(false);if(error!=null)error(error);
+            }));}catch(RuntimeException failure){busy(false);error(failure);}});
         disconnect.setOnAction(e->connection.disconnect());cancel.setOnAction(e->connection.cancelSynchronization());sync.setOnAction(e->synchronize());view.setDisable(true);view.setOnAction(e->showSnapshot());
-        load.setOnAction(e->{final var chooser=new FileChooser();chooser.setTitle("Open runtime snapshot (cached evidence, not a live connection)");chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Runtime snapshot","*.mresnapshot"));final var file=chooser.showOpenDialog(getScene().getWindow());if(file!=null){busy(true);CompletableFuture.supplyAsync(()->{try{return snapshots.load(file.toPath());}catch(java.io.IOException failure){throw new CompletionException(failure);}},storage).whenComplete((loaded,error)->Platform.runLater(()->{busy(false);if(error!=null){error(error);return;}accept(loaded,file.toPath(),true);}));}});
+        load.setOnAction(e->openPortableSnapshot());
         progress.setMaxWidth(Double.MAX_VALUE);diagnostics.setEditable(false);
         offline.setOnAction(event->openCached());
-        final var actions=new FlowPane(connect,disconnect,sync,cancel,load,offline,view);actions.getStyleClass().add("filter-row");
+        refreshGregTech.setOnAction(event->refreshGregTech());
+        final var actions=new FlowPane(connect,disconnect,sync,refreshGregTech,cancel,load,offline,view);actions.getStyleClass().add("filter-row");
         final var top=new VBox(new Label("Runtime connection · read only / localhost"),new HBox(10,session,browse),status,snapshotStatus,previewAvailability,environment,actions,progress,counts,lastSync);top.getStyleClass().add("view-header");setTop(top);
         snapshotStatus.setWrapText(true);
-        status.setWrapText(true);environment.setWrapText(true);counts.setWrapText(true);lastSync.setWrapText(true);
+        status.setWrapText(true);environment.setWrapText(true);counts.setWrapText(true);lastSync.setWrapText(true);previewAvailability.setWrapText(true);
         registries.setPlaceholder(new EmptyStateView("No runtime snapshot","Select the Companion session file, connect and synchronize with an open Minecraft world, or open a previously saved snapshot. Static project data remains available."));
         registries.getColumns().add(column("Registry",r->r.kind().name(),140));registries.getColumns().add(column("ID",RuntimeData.Registry::id,300));registries.getColumns().add(column("Display name",RuntimeData.Registry::displayName,250));registries.getColumns().add(column("Runtime class",RuntimeData.Registry::runtimeClass,380));
         final var registryDetails=new TextArea();registryDetails.setEditable(false);registries.getSelectionModel().selectedItemProperty().addListener((o,a,b)->registryDetails.setText(b==null?"":b.metadata()+"\nBlockState property descriptors: "+b.stateProperties()+"\nConfirmed only in snapshot "+snapshot.snapshotId()+" @ "+snapshot.environment().collectedAt()));
@@ -80,7 +86,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         final var resume=new Button("Resume");
         final var stop=new Button("Cancel");
         final var actions=new FlowPane(8,8);
-        final var names=List.of("Collect Missing Previews","Refresh Failed Previews","Full Preview Rebuild");
+        final var names=List.of("Collect Missing Previews","Retry Failed Previews","Rebuild Preview Cache","Validate Preview Cache","Refresh Localized Names");
         for(final var mode:InventoryPreviewProvider.CollectionMode.values()){
             final var button=new Button(names.get(mode.ordinal()));
             collectors.add(button);actions.getChildren().add(button);
@@ -92,7 +98,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
                     try{previews.collect(mode,()->collectionPaused,()->collectionCancelled,report->Platform.runLater(()->{
                         if(closed)return;
                         progress.setProgress(report.registered()==0?1:(double)report.processed()/report.registered());
-                        status.setText("Registered: "+report.registered()+" · Cached: "+report.cached()+" · Missing: "+report.missing()
+                        status.setText("Preview targets: "+report.registered()+" · Cached: "+report.cached()+" · Missing: "+report.missing()
                                 +" · Failed: "+report.failed()+" · Corrupted: "+report.corrupted()+" · Stale: "+report.stale()
                                 +" · Progress: "+Math.round(progress.getProgress()*100)+"%");
                     }));}catch(Exception failure){throw new CompletionException(failure);}
@@ -146,7 +152,12 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         final var tab=new Tab("Client Item Preview",scroll);tab.setClosable(false);return tab;
     }
     void selectModpack(final ModpackDefinition selected) {
-        collectionCancelled=true;previews.clearSnapshot();
+        if(pack==selected)return;
+        collectionCancelled=true;previews.clearSnapshot();connection.disconnect();
+        snapshot=null;snapshotFile=null;session.clear();view.setDisable(true);
+        registries.getItems().clear();recipeTypes.show(List.of());diagnostics.clear();
+        environment.setText("No runtime environment received");counts.setText("No complete snapshot");lastSync.setText("Last sync: not available");
+        progress.setProgress(0);busy=false;
         pack=selected;
         recipeTypes.createWith(null);
         buttons();
@@ -155,10 +166,34 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
 
     private record CachedSnapshot(RuntimeData.Snapshot snapshot, Path path) {}
 
+    private void openPortableSnapshot() {
+        final var chooser=new FileChooser();
+        chooser.setTitle("Open runtime snapshot (cached evidence, not a live connection)");
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Runtime snapshot","*.mresnapshot"));
+        final var file=chooser.showOpenDialog(getScene().getWindow());
+        if(file==null)return;
+        final var selected=pack;
+        busy(true);
+        CompletableFuture.supplyAsync(()->{
+            try {
+                final var data=snapshots.load(file.toPath());
+                if(selected!=null)lifecycle.verifyEnvironment(selected,data);
+                return data;
+            }catch(IOException failure){throw new CompletionException(failure);}
+        },storage).whenComplete((loaded,failure)->Platform.runLater(()->{
+            if(closed||pack!=selected)return;
+            busy(false);
+            if(failure!=null){error(failure);return;}
+            accept(loaded,file.toPath(),true);
+        }));
+    }
+
     private void openCached() {
         final var selected=pack;
         if(selected==null)return;
         busy(true);
+        final long started=System.nanoTime();
+        logger.info("Opening cached runtime snapshot");
         CompletableFuture.supplyAsync(()->{
             final var key=fingerprint(selected);
             try {
@@ -167,10 +202,11 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
                 return new CachedSnapshot(data,store.database(key));
             } catch(IOException failure) { throw new CompletionException(failure); }
         },storage).whenComplete((loaded,failure)->Platform.runLater(()->{
-            if(closed)return;
+            if(closed||pack!=selected)return;
             busy(false);
-            if(pack!=selected)return;
             if(failure!=null){error(failure);return;}
+            logger.info("Cached runtime snapshot loaded: {} recipes in {} ms",loaded.snapshot().recipes().size(),
+                    java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
             accept(loaded.snapshot(),loaded.path(),true);
         }));
     }
@@ -202,17 +238,72 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         final var selected=pack;
         final var fingerprint=selected==null?CompletableFuture.<ModpackFingerprint>completedFuture(null)
                 :CompletableFuture.supplyAsync(()->fingerprint(selected),storage);
-        fingerprint.thenCompose(before->connection.synchronize(stage->Platform.runLater(()->status.setText(stage)))
-                .thenApplyAsync(data->saveCollected(selected,before,data),storage))
+        fingerprint.thenCompose(before->{
+            if(pack!=selected)return CompletableFuture.failedFuture(new CancellationException("Project changed"));
+            return connection.synchronize(stage->showProgress(selected,stage))
+                .thenApplyAsync(data->saveCollected(selected,before,data),storage);
+        })
                 .whenComplete((result,error)->Platform.runLater(()->{
-                    if(closed)return;
+                    if(closed||pack!=selected)return;
                     busy(false);progress.setProgress(error==null?1:0);
                     if(error!=null){error(error);inspectSnapshot();return;}
-                    if(pack!=selected)return;
                     if(selected!=null)snapshotStatus.setText("Snapshot: AVAILABLE · "+result.getValue());
                     else snapshotStatus.setText("Snapshot saved as portable evidence. Import a modpack for fingerprinted storage.");
                     accept(result.getKey(),result.getValue(),false);
                 }));
+    }
+
+    private void refreshGregTech() {
+        final var selected=pack;
+        final var previous=snapshot;
+        final var path=snapshotFile;
+        if(selected==null||!connection.gregTechRefreshAvailable())return;
+        busy(true);
+        progress.setProgress(-1);
+        ++inspectionRevision;
+        CompletableFuture.supplyAsync(()->{
+            final var key=fingerprint(selected);
+            return key;
+        },storage).thenCompose(key->{
+            if(pack!=selected)return CompletableFuture.failedFuture(new CancellationException("Project changed"));
+            return connection.refreshGregTech(store.database(key).equals(path)?previous:null,stage->showProgress(selected,stage))
+                    .thenApplyAsync(data->saveCollected(selected,key,data),storage);
+        })
+                .whenComplete((result,failure)->Platform.runLater(()->{
+                    if(closed||pack!=selected)return;
+                    if(failure==null)accept(result.getKey(),result.getValue(),false);
+                    busy(false);
+                    progress.setProgress(failure==null?1:0);
+                    if(failure!=null)error(failure);
+                    inspectSnapshot();
+                }));
+    }
+
+    private void showProgress(final ModpackDefinition selected,final String stage) {
+        Platform.runLater(()->{if(!closed&&pack==selected)status.setText(stage);});
+    }
+
+    Optional<RuntimeData.Snapshot> gregTechSnapshot() {
+        if(snapshot==null||pack==null)return Optional.empty();
+        return Path.of(snapshot.environment().sourceInstance()).toAbsolutePath().normalize().equals(pack.gameDirectory().toAbsolutePath().normalize())
+                ? Optional.of(snapshot) : Optional.empty();
+    }
+
+    CompletableFuture<Map<String,String>> gregTechExportSchemas() {
+        final var selected=pack;
+        final var file=snapshotFile;
+        final var current=gregTechSnapshot();
+        if(current.isEmpty()||file==null||!file.getFileName().toString().equals("snapshot.db"))
+            return CompletableFuture.completedFuture(Map.of());
+        return CompletableFuture.<Map<String,String>>supplyAsync(()->{
+            if(!store.database(fingerprint(selected)).equals(file))return Map.of();
+            final var schemas=new TreeMap<String,String>();
+            for(final var row:current.orElseThrow().registries()) {
+                if("GTCEU".equals(row.metadata().get("gt.registry")))
+                    schemas.put(row.id(),row.metadata().getOrDefault("gt.schemaStatus","UNAVAILABLE"));
+            }
+            return Map.copyOf(schemas);
+        },storage).exceptionally(failure->Map.of());
     }
 
     private Map.Entry<RuntimeData.Snapshot,Path> saveCollected(final ModpackDefinition selected,
@@ -240,7 +331,10 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
             if(failure==null)recipeTypes.show(types);
             else addDiagnostic("Recipe type catalog: "+failure.getCause().getMessage());
         }));
-        snapshot=data;snapshotFile=file;status.setText(connection.status()+" — snapshot is historical evidence from "+data.environment().collectedAt());environment.setText(data.environment().minecraftVersion()+" / "+data.environment().loader()+" "+data.environment().loaderVersion()+" / Companion "+data.environment().companionVersion()+" / source: "+data.environment().sourceInstance());
+        final boolean legacyGt=data.mods().stream().anyMatch(mod->mod.id().equals("gtceu"))
+                && data.registries().stream().noneMatch(row->"GTCEU".equals(row.metadata().get("gt.registry")));
+        snapshot=data;snapshotFile=file;status.setText(connection.status()+" — snapshot captured at "+data.environment().collectedAt()
+                +(legacyGt?" · GTCEu registry is legacy evidence":""));environment.setText(data.environment().minecraftVersion()+" / "+data.environment().loader()+" "+data.environment().loaderVersion()+" / Companion "+data.environment().companionVersion()+" / source: "+data.environment().sourceInstance());
         counts.setText("Items: "+count(RuntimeData.Kind.ITEM)+"   Blocks: "+count(RuntimeData.Kind.BLOCK)+"   Fluids: "+count(RuntimeData.Kind.FLUID)+"   Recipe types: "+count(RuntimeData.Kind.RECIPE_TYPE)+"   Serializers: "+count(RuntimeData.Kind.RECIPE_SERIALIZER)+"   Tags: "+data.tags().size()+"   Recipes: "+data.recipes().size());lastSync.setText((cached?"Cached snapshot collected: ":"Last sync: ")+data.environment().collectedAt());registries.getItems().setAll(data.registries());diagnostics.setText(String.join("\n",data.diagnostics())+"\nSnapshot: "+file+"\nRuntime confidence applies only to this environment/time. Original source JSON is not inferred.");view.setDisable(false);apply.accept(data,file);
     }
     void enableRecipeCreation(final RuntimeData.Snapshot data, final java.util.function.Consumer<String> create) {
@@ -262,8 +356,10 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         if(!openRecipes.getAsBoolean())addDiagnostic("Open the matching project and wait for its snapshot to finish merging to browse recipes.");
     }
     private void busy(final boolean value){busy=value;buttons();}
-    private void buttons(){collectors.forEach(button->button.setDisable(collecting||busy||!previews.canCollect()));previewAvailability.setText("Item preview: "+connection.previewUnavailableReason());view.setDisable(busy||snapshot==null);final var s=connection.status();connect.setDisable(busy||s==CompanionConnectionStatus.CONNECTING||s==CompanionConnectionStatus.SYNCHRONIZING);disconnect.setDisable(s==CompanionConnectionStatus.DISCONNECTED);sync.setDisable(busy||collecting||s!=CompanionConnectionStatus.CONNECTED);cancel.setDisable(s!=CompanionConnectionStatus.SYNCHRONIZING);load.setDisable(busy);offline.setDisable(busy||pack==null);session.setDisable(busy);}
-    private void error(final Throwable failure){Throwable cause=failure;while(cause.getCause()!=null)cause=cause.getCause();diagnostics.appendText("\n"+cause.getClass().getSimpleName()+": "+cause.getMessage());status.setText(connection.status()+" — synchronization failed/cancelled; previous complete snapshot retained");}
+    private void buttons(){refreshGregTech.setDisable(busy||collecting||pack==null||!connection.gregTechRefreshAvailable());
+        collectors.forEach(button->button.setDisable(collecting||busy||
+            !(button.getText().equals("Validate Preview Cache")?previews.canValidate():previews.canCollect())||button.getText().equals("Refresh Localized Names")&&!connection.itemLocalizationAvailable()));previewAvailability.setText("Item preview: "+connection.previewUnavailableReason()+"\n"+connection.capabilitySummary());view.setDisable(busy||snapshot==null);final var s=connection.status();connect.setDisable(busy||s==CompanionConnectionStatus.CONNECTING||s==CompanionConnectionStatus.SYNCHRONIZING);disconnect.setDisable(s==CompanionConnectionStatus.DISCONNECTED);sync.setDisable(busy||collecting||s!=CompanionConnectionStatus.CONNECTED);cancel.setDisable(s!=CompanionConnectionStatus.SYNCHRONIZING);load.setDisable(busy);offline.setDisable(busy||pack==null);session.setDisable(busy);}
+    private void error(final Throwable failure){logger.warn("Runtime operation failed; previous complete snapshot retained",failure);Throwable cause=failure;while(cause.getCause()!=null)cause=cause.getCause();diagnostics.appendText("\n"+cause.getClass().getSimpleName()+": "+cause.getMessage());status.setText(connection.status()+" — synchronization failed/cancelled; previous complete snapshot retained");}
     private TableColumn<RuntimeData.Registry,String> column(final String name,final java.util.function.Function<RuntimeData.Registry,String> text,final int width){final var c=new TableColumn<RuntimeData.Registry,String>(name);c.setCellValueFactory(v->new ReadOnlyStringWrapper(text.apply(v.getValue())));c.setPrefWidth(width);return c;}
     @Override public void close(){closed=true;collectionCancelled=true;connection.removeListener(previewListener);if(previewRequest!=null)previewRequest.cancel(false);connection.disconnect();storage.shutdown();}
 }

@@ -156,6 +156,16 @@ public final class MainWindow {
     exportButton.setDisable(true);
     final var integrationInfo = new Button("GregTech capabilities");
     integrationInfo.setOnAction(event -> {
+      final var snapshot = runtime.gregTechSnapshot();
+      if (snapshot.isPresent()) {
+        final var details = new UiTheme().apply(new Alert(Alert.AlertType.INFORMATION, "", ButtonType.OK));
+        details.initOwner(stage);
+        details.setHeaderText("GregTech registry and recipe capabilities");
+        details.getDialogPane().setContent(new GregTechCapabilitiesView(snapshot.orElseThrow()));
+        details.setResizable(true);
+        details.showAndWait();
+        return;
+      }
       final var registry = new dev.recipeeditor.integrations.api.IntegrationRegistry();
       registry.register(new dev.recipeeditor.integrations.gregtech.GregTechIntegration());
       final var context = imported == null ? new dev.recipeeditor.integrations.api.IntegrationContext("UNKNOWN", ModLoaderType.UNKNOWN, Map.of(), Map.of()) : dev.recipeeditor.integrations.api.IntegrationContext.from(imported.modpack());
@@ -325,6 +335,7 @@ public final class MainWindow {
         materials = new MaterialsBrowserView(result, textures, this::forForm);
         staticRecipes = new StaticRecipeCatalogView(result.recipes());
         runtime.selectModpack(imported.modpack());
+        runtime.addDiagnostic(new ResourceBrowserViewModel(result.registry()).modAudit(result.installedMods()));
         setBusy(false);
         select(NavigationSection.RECIPES);
         status.setText("Minecraft " + version + " · " + result.recipes().recipes().size()
@@ -362,6 +373,7 @@ public final class MainWindow {
         select(NavigationSection.ITEMS);
         updateProjectState();
         runtime.selectModpack(imported.modpack());
+        runtime.addDiagnostic(new ResourceBrowserViewModel(result.registry()).modAudit(result.installedMods()));
         status.setText("Completed: " + result.registry().entries().size() + " resources, " + result.recipes().recipes().size() + " recipes · " + editor.conflicts().size() + " blocked changes");
         notifications.show(editor.conflicts().isEmpty()?NotificationBanner.Kind.SUCCESS:NotificationBanner.Kind.WARNING,status.getText());
       }, failure -> finishError(false, "Restore project", failure));
@@ -559,7 +571,8 @@ public final class MainWindow {
   }
 
   private record RuntimeMerge(RegistryMergeService.Result registry, RecipeMergeService.Result recipes, RuntimeRecipeCatalog.Catalog catalog,
-          List<dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog.Machine> machines, String fingerprint) {
+          List<dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog.Machine> machines, String fingerprint,
+          List<dev.recipeeditor.companionprotocol.ItemPreviewRequest> variantPreviews) {
   }
 
   private void applyRuntime(final RuntimeData.Snapshot snapshot, final Path file) {
@@ -601,17 +614,19 @@ public final class MainWindow {
           snapshot.environment().sourceInstance()+" @ "+snapshot.environment().collectedAt());
       return new RuntimeMerge(registry, recipes, catalog,
               new dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog().load(snapshot),
-              fingerprint);
+              fingerprint,new RecipePreviewVariants().collect(current.effective().recipes()));
     }, merged -> {
       setBusy(false);
       if (closed || request != generation || editor != current) return;
       dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared().bindSnapshot(merged.registry().preferred(),snapshot,merged.fingerprint());
-      final var unified = new DiscoveryResult(source.selectedRoot(), merged.registry().preferred(), new RecipeIndex(source.recipes().recipes(), merged.registry().runtimeTags()), source.diagnostics(), source.elapsedMillis());
+      dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared().recipeVariants(merged.variantPreviews());
+      final var unified = new DiscoveryResult(source.selectedRoot(), merged.registry().preferred(), new RecipeIndex(source.recipes().recipes(), merged.registry().runtimeTags()), source.diagnostics(), source.elapsedMillis(),source.installedMods());
       if (resources != null) resources.deactivate();
       if (materials != null) materials.deactivate();
       resources = createResources(unified);
       materials = new MaterialsBrowserView(unified, textures, this::forForm);
       recipes.runtime(merged.catalog(),unified,merged.machines());
+      runtime.addDiagnostic(new ResourceBrowserViewModel(unified.registry()).modAudit(unified.installedMods()));
       runtime.enableRecipeCreation(snapshot, serializer -> {
         if (!busy && editor == current && recipes != null) {
           select(NavigationSection.RECIPES);
@@ -654,13 +669,14 @@ public final class MainWindow {
       if (!document.modpackDirectory().toAbsolutePath().normalize().equals(pack.selectedDirectory().toAbsolutePath().normalize()))
         throw new IllegalStateException("Saved project references a different modpack; re-open it before export");
       return new Object[]{document, workspace};
-    }).whenComplete((loaded, error) -> Platform.runLater(() -> {
+    }).thenCombine(runtime.gregTechExportSchemas(), (loaded, schemas) -> Map.entry(loaded,schemas)).whenComplete((inputs, error) -> Platform.runLater(() -> {
       if (closed || request != generation) return;
       if (error != null) {
         setBusy(false);
         new UiTheme().apply(new Alert(Alert.AlertType.ERROR, rootMessage(error), ButtonType.OK)).showAndWait();
         return;
       }
+      final var loaded=inputs.getKey();
       editorTasks.submit(() -> ((ProjectDocument) loaded[0]).materialize(current.validator(), file), saved -> {
         setBusy(false);
         if (closed || request != generation) return;
@@ -676,7 +692,7 @@ public final class MainWindow {
           copies.add(originals.getFirst());
         }
         final var blocked = current.conflicts().stream().map(SourceConflict::recipeId).collect(java.util.stream.Collectors.toSet());
-        new ExportWizard(stage, exports, pack, current.authoringBases(), saved, file, blocked, (ExportWorkspace) loaded[1], selected == null ? Set.of() : Set.of(selected.id()), format, copies, openDirectory).show();
+        new ExportWizard(stage, exports, pack, current.authoringBases(), saved, file, blocked, (ExportWorkspace) loaded[1], selected == null ? Set.of() : Set.of(selected.id()), format, copies, openDirectory,inputs.getValue()).show();
         status.setText("Export uses the project snapshot saved on disk. Unsaved edits are excluded.");
       }, failure -> {
         setBusy(false);

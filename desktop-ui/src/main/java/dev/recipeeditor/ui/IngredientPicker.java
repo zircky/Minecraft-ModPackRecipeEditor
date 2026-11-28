@@ -23,7 +23,8 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
     IngredientPicker(final Window owner,final DiscoveryResult result,final ResourceKind kind,final boolean allowTag,final boolean allowAmount,final String initialJson,final String language) {
         initOwner(owner); new UiTheme().apply(getDialogPane()); setTitle(kind==ResourceKind.FLUID?"Pick fluid reference":"Pick ingredient"); setResizable(true);
         final var search=new TextField(); search.setPromptText("Search name / ID");
-        final var mods=new ComboBox<String>(); mods.getItems().add("All mods"); result.registry().entries(kind).stream().flatMap(e->e.sources().stream()).flatMap(s->s.modIds().stream()).distinct().sorted().forEach(mods.getItems()::add); mods.getSelectionModel().selectFirst();
+        final var mods=new ComboBox<String>();mods.setAccessibleText("Installed mod filter");mods.getItems().add("All mods");
+        mods.getItems().addAll(result.installedMods().ids());new ModFilterCells().install(mods,result.installedMods(),()->true);mods.getSelectionModel().selectFirst();
         final var textures=new TextureResourceService();
         final var resourceNames=new ResourceBrowserViewModel(result.registry());
         addEventHandler(javafx.scene.control.DialogEvent.DIALOG_HIDDEN,event->textures.close());
@@ -52,7 +53,9 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
             for(int index=number*30;index<Math.min(entries.size(),number*30+30);index++) {
                 final var entry=entries.get(index);final var button=new Button();button.setPrefSize(150,115);
                 final var name=new Label(resourceNames.displayName(entry,language));name.setMaxWidth(125);name.setTextOverrun(OverrunStyle.ELLIPSIS);
-                button.setGraphic(new VBox(5,new ResourcePreview(entry,result,textures,40,()->button.getScene()!=null,preview->{}),name,new Label(entry.confidence()==DiscoveryConfidence.CONFIRMED_BY_RUNTIME?"Runtime confirmed":"Static candidate")));
+                final var image=new ResourcePreview(entry,result,textures,40,()->button.getScene()!=null,preview->{});
+                image.localize(name,language,"");
+                button.setGraphic(new VBox(5,image,name,new Label(entry.confidence()==DiscoveryConfidence.CONFIRMED_BY_RUNTIME?"Runtime confirmed":"Static candidate")));
                 button.setTooltip(new Tooltip(resourceNames.tooltip(entry,language)));button.setOnAction(event->{id.setText(entry.id().toString());mode.setValue("Exact Item");});grid.getChildren().add(button);
             }
             final var scroll=new ScrollPane(grid);scroll.setFitToWidth(true);return scroll;

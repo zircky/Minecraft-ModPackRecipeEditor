@@ -19,6 +19,7 @@ import java.util.concurrent.*;
 
 /** Single versioned project file, integrity hash, previous-good backup and replace-on-success. */
 public final class FileProjectPersistence implements ProjectPersistence {
+    private final org.slf4j.Logger logger=org.slf4j.LoggerFactory.getLogger(FileProjectPersistence.class);
     private final ExecutorService worker=Executors.newSingleThreadExecutor(Thread.ofVirtual().name("project-storage-",0).factory());
     private final ObjectMapper mapper=new ObjectMapper();
     private final Map<Integer,ProjectFormatMigration> migrations;
@@ -31,8 +32,22 @@ public final class FileProjectPersistence implements ProjectPersistence {
         }
         this.migrations=Map.copyOf(indexed);
     }
-    @Override public CompletableFuture<ProjectDocument> load(final Path file) { return CompletableFuture.supplyAsync(()->{ try { return read(file); } catch(IOException error) { throw new CompletionException(error); } },worker); }
-    @Override public CompletableFuture<Void> save(final Path file,final ProjectDocument project) { return CompletableFuture.runAsync(()->{ try { write(file,project); } catch(IOException error) { throw new CompletionException(error); } },worker); }
+    @Override public CompletableFuture<ProjectDocument> load(final Path file) {
+        return CompletableFuture.supplyAsync(()->{
+            logger.info("Opening project {}",file.getFileName());
+            try {
+                final var project=read(file);
+                logger.info("Opened project format {}, {} changes",project.version(),project.changes().size());
+                return project;
+            }catch(IOException error){logger.warn("Project load failed",error);throw new CompletionException(error);}
+        },worker);
+    }
+    @Override public CompletableFuture<Void> save(final Path file,final ProjectDocument project) {
+        return CompletableFuture.runAsync(()->{
+            try {write(file,project);logger.info("Saved project {} with {} changes",file.getFileName(),project.changes().size());}
+            catch(IOException error){logger.warn("Project save failed",error);throw new CompletionException(error);}
+        },worker);
+    }
     public ProjectDocument read(final Path file) throws IOException {
         if(!Files.isRegularFile(file) || Files.size(file)>48L*1024*1024) throw new IOException("Invalid or oversized project file");
         try(final var input=Files.newInputStream(file)) {

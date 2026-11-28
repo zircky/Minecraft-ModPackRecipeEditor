@@ -19,15 +19,20 @@ public final class RuntimeRegistryScanner {
         ForgeRegistries.ITEMS.forEach(value->jobs.add(()->decorated.accept(new ItemRegistryCollector().collect(ForgeRegistries.ITEMS.getKey(value),value))));
         ForgeRegistries.BLOCKS.forEach(value->jobs.add(()->decorated.accept(new BlockRegistryCollector().collect(ForgeRegistries.BLOCKS.getKey(value),value,blocksWithItems.contains(value)))));
         ForgeRegistries.FLUIDS.forEach(value->jobs.add(()->decorated.accept(new FluidRegistryCollector().collect(ForgeRegistries.FLUIDS.getKey(value),value))));
-        metadata(ForgeRegistries.RECIPE_TYPES,RuntimeData.Kind.RECIPE_TYPE,jobs,output);metadata(ForgeRegistries.RECIPE_SERIALIZERS,RuntimeData.Kind.RECIPE_SERIALIZER,jobs,output);return jobs;
+        final var gregTech = new GregTechMachineMetadata().collect();
+        metadata(ForgeRegistries.RECIPE_TYPES,RuntimeData.Kind.RECIPE_TYPE,jobs,output,gregTech.types().keySet());
+        metadata(ForgeRegistries.RECIPE_SERIALIZERS,RuntimeData.Kind.RECIPE_SERIALIZER,jobs,output,Set.of());
+        gregTech.types().values().forEach(row -> jobs.add(() -> output.accept(row)));
+        gregTech.machines().forEach(row -> jobs.add(() -> output.accept(row)));
+        return jobs;
     }
-    private <T> void metadata(final IForgeRegistry<T> registry,final RuntimeData.Kind kind,final List<Runnable> jobs,final Consumer<RuntimeData.Registry> output) {
-        final var machines=new GregTechMachineMetadata();
+    private <T> void metadata(final IForgeRegistry<T> registry,final RuntimeData.Kind kind,final List<Runnable> jobs,
+            final Consumer<RuntimeData.Registry> output,final Set<net.minecraft.resources.ResourceLocation> collected) {
         registry.forEach(value->jobs.add(()->{
             final var id=registry.getKey(value);
+            if (id == null || collected.contains(id)) return;
             final var properties=new TreeMap<String,String>();
             properties.put("namespace",id.getNamespace());
-            if(kind==RuntimeData.Kind.RECIPE_TYPE)properties.putAll(machines.read(value));
             output.accept(new RuntimeData.Registry(kind,id.toString(),id.toString(),value.getClass().getName(),properties,Map.of()));
         }));
     }

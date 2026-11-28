@@ -1,0 +1,255 @@
+Observed type	Serializer	Static source candidates	Recipes	Native layout	Processing layout	Without layout	Inputs seen	Outputs seen	Properties seen	Verified draft base	Export	Reason for missing layouts
+ad_astra:alloying	ad_astra:alloying	ad_astra	1	0	1	0	1	1	1	0	No verified runtime draft	—
+ad_astra:compressing	ad_astra:compressing	ad_astra	10	0	10	0	10	10	10	0	No verified runtime draft	—
+ad_astra:cryo_freezing	ad_astra:cryo_freezing	ad_astra	4	0	4	0	4	4	4	0	No verified runtime draft	—
+ad_astra:nasa_workbench	ad_astra:nasa_workbench	ad_astra	4	0	4	0	4	4	0	0	No verified runtime draft	—
+ad_astra:oxygen_loading	ad_astra:oxygen_loading	ad_astra	2	0	2	0	2	2	2	0	No verified runtime draft	—
+ad_astra:refining	ad_astra:refining	ad_astra	1	0	1	0	1	1	1	0	No verified runtime draft	—
+ad_astra:space_station_recipe	ad_astra:space_station_recipe	ad_astra	6	0	6	0	6	0	6	0	No verified runtime draft	—
+ae2:charger	ae2:charger	ae2	3	0	3	0	3	3	0	0	No verified runtime draft	—
+ae2:entropy	ae2:entropy	ae2	10	0	10	0	10	10	10	0	No verified runtime draft	—
+ae2:inscriber	ae2:inscriber	ae2,megacells	8	0	8	0	8	8	8	0	No verified runtime draft	—
+ae2:matter_cannon	ae2:matter_cannon	ae2	44	0	44	0	0	0	44	0	No verified runtime draft	—
+ae2:transform	ae2:transform	ae2,megacells	9	0	9	0	9	9	9	0	No verified runtime draft	—
+ars_nouveau:armor_upgrade	ars_nouveau:armor_upgrade	ars_nouveau	2	0	2	0	2	0	2	0	No verified runtime draft	—
+ars_nouveau:budding_conversion	ars_nouveau:budding_conversion	UNKNOWN	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+ars_nouveau:caster_tome	ars_nouveau:caster_tome	ars_nouveau	27	0	27	0	0	0	27	0	No verified runtime draft	—
+ars_nouveau:crush	ars_nouveau:crush	ars_nouveau	26	0	26	0	26	26	26	0	No verified runtime draft	—
+ars_nouveau:dispel_entity	ars_nouveau:dispel_entity	UNKNOWN	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+ars_nouveau:enchanting_apparatus	ars_nouveau:enchanting_apparatus	ars_nouveau	75	0	75	0	75	75	75	0	No verified runtime draft	—
+ars_nouveau:enchantment	ars_nouveau:enchantment	ars_nouveau	96	0	96	0	96	0	96	0	No verified runtime draft	—
+ars_nouveau:glyph	ars_nouveau:glyph	ars_nouveau	81	0	81	0	81	0	81	0	No verified runtime draft	—
+ars_nouveau:imbuement	ars_nouveau:imbuement	ars_nouveau	13	0	13	0	13	13	13	0	No verified runtime draft	—
+ars_nouveau:reactive_enchantment	ars_nouveau:reactive_enchantment	ars_nouveau	1	0	1	0	1	0	1	0	No verified runtime draft	—
+ars_nouveau:scry_ritual	ars_nouveau:scry_ritual	UNKNOWN	12	0	0	12	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+ars_nouveau:spell_write	ars_nouveau:spell_write	ars_nouveau	1	0	1	0	1	0	1	0	No verified runtime draft	—
+ars_nouveau:summon_ritual	ars_nouveau:summon_ritual	ars_nouveau	1	0	1	0	0	0	1	0	No verified runtime draft	—
+bloodmagic:alchemytable	bloodmagic:alchemytable	bloodmagic	128	0	128	0	128	128	128	0	No verified runtime draft	—
+bloodmagic:alchemytable	bloodmagic:filteralchemytable	bloodmagic	3	0	3	0	3	3	3	0	No verified runtime draft	—
+bloodmagic:altar	bloodmagic:altar	bloodmagic	28	0	23	5	23	23	23	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+bloodmagic:arc	bloodmagic:arc	bloodmagic	96	0	96	0	96	96	96	0	No verified runtime draft	—
+bloodmagic:arc	bloodmagic:arc_potion	bloodmagic	1	0	1	0	1	1	1	0	No verified runtime draft	—
+bloodmagic:array	bloodmagic:array	bloodmagic	26	0	26	0	26	26	6	0	No verified runtime draft	—
+bloodmagic:livingdowngrade	bloodmagic:livingdowngrade	bloodmagic	9	0	9	0	9	0	9	0	No verified runtime draft	—
+bloodmagic:meteor	bloodmagic:meteor	bloodmagic	7	0	6	1	6	0	6	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+bloodmagic:potionflask	bloodmagic:flask_potioncycle	bloodmagic	1	0	1	0	1	0	1	0	No verified runtime draft	—
+bloodmagic:potionflask	bloodmagic:flask_potioneffect	bloodmagic	14	0	14	0	14	0	14	0	No verified runtime draft	—
+bloodmagic:potionflask	bloodmagic:flask_potionfill	bloodmagic	2	0	2	0	2	0	2	0	No verified runtime draft	—
+bloodmagic:potionflask	bloodmagic:flask_potionflasktransform	bloodmagic	2	0	2	0	2	2	2	0	No verified runtime draft	—
+bloodmagic:potionflask	bloodmagic:flask_potionlength	bloodmagic	46	0	46	0	46	0	46	0	No verified runtime draft	—
+bloodmagic:potionflask	bloodmagic:flask_potionpotency	bloodmagic	32	0	32	0	32	0	32	0	No verified runtime draft	—
+bloodmagic:potionflask	bloodmagic:flask_potiontransform	bloodmagic	13	0	13	0	13	0	13	0	No verified runtime draft	—
+bloodmagic:soulforge	bloodmagic:soulforge	bloodmagic	89	0	89	0	89	89	89	0	No verified runtime draft	—
+botania:brew	botania:brew	botania,extrabotany	25	0	25	0	25	25	0	0	No verified runtime draft	—
+botania:elven_trade	botania:elven_trade	botania,extrabotany,mythicbotany	16	0	16	0	16	16	0	0	No verified runtime draft	—
+botania:elven_trade	botania:elven_trade_lexicon	botania	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+botania:mana_infusion	botania:mana_infusion	botania,extrabotany,mythicbotany	156	0	153	3	153	153	153	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+botania:marimorphosis	botania:marimorphosis	botania	8	0	8	0	8	8	8	0	No verified runtime draft	—
+botania:orechid	botania:orechid	botania	16	0	16	0	16	16	16	0	No verified runtime draft	—
+botania:orechid_ignem	botania:orechid_ignem	botania	3	0	3	0	3	3	3	0	No verified runtime draft	—
+botania:petal_apothecary	botania:petal_apothecary	botania,extrabotany,mythicbotany	70	0	68	2	68	68	68	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+botania:pure_daisy	botania:pure_daisy	botania	9	0	8	1	8	8	1	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+botania:runic_altar	botania:runic_altar	botania,extrabotany,mythicbotany	34	0	31	3	31	31	31	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+botania:terra_plate	botania:terra_plate	botania,extrabotany	4	0	4	0	4	4	4	0	No verified runtime draft	—
+cataclysm:amethyst_bless	cataclysm:amethyst_bless	cataclysm	1	0	1	0	1	1	1	0	No verified runtime draft	—
+cataclysm:weapon_fusion	cataclysm:weapon_fusion	cataclysm	8	0	8	0	8	8	0	0	No verified runtime draft	—
+expatternprovider:circuit_cutter	expatternprovider:circuit_cutter	expatternprovider	5	0	4	1	4	4	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+extrabotany:edelweiss	extrabotany:edelweiss	extrabotany	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+extrabotany:omniviolet	extrabotany:omniviolet	extrabotany	2	0	2	0	2	0	2	0	No verified runtime draft	—
+extrabotany:pedestal_smash	extrabotany:pedestal_smash	extrabotany	2	0	2	0	2	2	2	0	No verified runtime draft	—
+extrabotany:stonesia	extrabotany:stonesia	extrabotany	28	0	28	0	28	0	28	0	No verified runtime draft	—
+farmersdelight:cooking	farmersdelight:cooking	farmersdelight,thirstwastaken2	30	0	30	0	30	30	30	0	No verified runtime draft	—
+farmersdelight:cutting	farmersdelight:cutting	farmersdelight	105	0	105	0	105	105	105	0	No verified runtime draft	—
+libx:empty	libx:empty	mythicbotany	3	0	0	3	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+malum:favor_of_the_void	malum:favor_of_the_void	malum	13	0	13	0	13	13	0	0	No verified runtime draft	—
+malum:runeworking	malum:runeworking	malum	24	0	24	0	24	24	0	0	No verified runtime draft	—
+malum:spirit_focusing	malum:spirit_focusing	malum	19	0	10	9	10	10	10	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+malum:spirit_infusion	malum:spirit_infusion	malum	107	0	98	9	98	98	98	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+malum:spirit_repair	malum:spirit_repair	malum	22	0	22	0	22	0	22	0	No verified runtime draft	—
+malum:spirit_transmutation	malum:spirit_transmutation	malum	66	0	66	0	66	66	44	0	No verified runtime draft	—
+minecraft:blasting	malum:node_blasting	malum	9	0	0	9	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:blasting	minecraft:blasting	ad_astra,ae2,bloodmagic,blue_skies,cataclysm,farmersdelight,malum,mythicbotany,nuclearcraft,sgjourney	2483	2483	0	0	2483	2483	2483	1488	Validate specific operation in Export Wizard	—
+minecraft:campfire_cooking	minecraft:campfire_cooking	blue_skies,cold_sweat,farmersdelight,sgjourney	26	26	0	0	26	26	26	26	Validate specific operation in Export Wizard	—
+minecraft:crafting	ae2:facade	ae2	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	ae2wtlib:combine	ae2wtlib,expatternprovider	6	0	0	6	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	ae2wtlib:upgrade	ae2wtlib,expatternprovider	4	0	0	4	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	ars_nouveau:book_upgrade	ars_nouveau	2	0	0	2	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	ars_nouveau:dye	ars_nouveau	15	0	0	15	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	ars_nouveau:potion_flask	ars_nouveau	3	0	0	3	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	bloodmagic:filter_copy	bloodmagic	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	bloodmagic:tome_combine	bloodmagic	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:aquite_axe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:aquite_hoe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:aquite_pickaxe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:aquite_shovel	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:aquite_sword	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:bluebright_axe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:bluebright_hoe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:bluebright_pickaxe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:bluebright_shovel	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:bluebright_sword	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:charoite_axe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:charoite_hoe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:charoite_pickaxe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:charoite_shovel	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:charoite_sword	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:comet_axe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:comet_hoe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:comet_pickaxe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:comet_shovel	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:comet_sword	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:diopside_axe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:diopside_hoe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:diopside_pickaxe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:diopside_shovel	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:diopside_sword	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:dusk_axe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:dusk_hoe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:dusk_pickaxe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:dusk_shovel	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:dusk_sword	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:frostbright_axe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:frostbright_hoe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:frostbright_pickaxe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:frostbright_shovel	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:frostbright_sword	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:horizonite_axe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:horizonite_hoe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:horizonite_pickaxe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:horizonite_shovel	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:horizonite_sword	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:lunar_axe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:lunar_hoe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:lunar_pickaxe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:lunar_shovel	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:lunar_stone_axe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:lunar_stone_hoe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:lunar_stone_pickaxe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:lunar_stone_shovel	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:lunar_stone_sword	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:lunar_sword	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:maple_axe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:maple_hoe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:maple_pickaxe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:maple_shovel	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:maple_sword	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:pyrope_axe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:pyrope_hoe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:pyrope_pickaxe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:pyrope_shovel	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:pyrope_sword	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:starlit_axe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:starlit_hoe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:starlit_pickaxe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:starlit_shovel	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:starlit_sword	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:turquoise_stone_axe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:turquoise_stone_hoe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:turquoise_stone_pickaxe	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:turquoise_stone_shovel	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	blue_skies:turquoise_stone_sword	blue_skies	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	botania:ancient_will_attach	botania	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	botania:armor_upgrade	botania	4	0	0	4	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	botania:black_hole_talisman_extract	botania	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	botania:composite_lens	botania	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	botania:cosmetic_attach	botania	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	botania:cosmetic_remove	botania	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	botania:keep_ivy	botania	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	botania:laputa_shard_upgrade	botania	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	botania:lens_dye	botania	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	botania:mana_gun_add_clip	botania	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	botania:mana_gun_add_lens	botania	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	botania:mana_gun_remove_lens	botania	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	botania:mana_upgrade	botania,extrabotany	3	0	0	3	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	botania:mana_upgrade_shapeless	botania	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	botania:merge_vial	botania	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	botania:phantom_ink_apply	botania	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	botania:spell_cloth_apply	botania	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	botania:split_lens	botania	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	botania:terra_pick_tipping	botania	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	botania:twig_wand	botania	2	0	0	2	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	botania:water_bottle_matching_shaped	botania	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	extrabotany:copy_brew_from_flask	extrabotany	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	extrabotany:copy_brew_from_mana_cocktail	extrabotany	3	0	0	3	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	extrabotany:das_rheingold_change_bind	extrabotany	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	extrabotany:potion_lens_change_potion	extrabotany	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	extrabotany:wand_of_the_forest_extension	extrabotany	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	farmersdelight:dough	farmersdelight	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	farmersdelight:food_serving	farmersdelight	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	kubejs:shaped	UNKNOWN	8	0	0	8	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	lodestone:nbt_carry	malum	6	0	0	6	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	minecraft:crafting_decorated_pot	UNKNOWN	1	0	1	0	0	1	1	0	No verified runtime draft	—
+minecraft:crafting	minecraft:crafting_shaped	ad_astra,ae2,ae2wtlib,ars_nouveau,biomesoplenty,bloodmagic,blue_skies,botania,cataclysm,cold_sweat,expatternprovider,extrabotany,farmersdelight,ftbquests,malum,megacells,mythicbotany,nuclearcraft,sereneseasons,sgjourney,thirstwastaken2	13337	13337	0	0	13337	13337	13328	12104	Validate specific operation in Export Wizard	—
+minecraft:crafting	minecraft:crafting_shapeless	ad_astra,ae2,ae2wtlib,ars_nouveau,biomesoplenty,bloodmagic,blue_skies,botania,cataclysm,cold_sweat,expatternprovider,extrabotany,farmersdelight,ftbquests,malum,megacells,mythicbotany,nuclearcraft,sgjourney,solcarrot,thirstwastaken2	2772	2772	0	0	2772	2772	2771	2750	Validate specific operation in Export Wizard	—
+minecraft:crafting	minecraft:crafting_special_armordye	UNKNOWN	1	0	1	0	0	1	1	0	No verified runtime draft	—
+minecraft:crafting	minecraft:crafting_special_bannerduplicate	UNKNOWN	1	0	1	0	0	1	1	0	No verified runtime draft	—
+minecraft:crafting	minecraft:crafting_special_bookcloning	UNKNOWN	1	0	1	0	0	1	1	0	No verified runtime draft	—
+minecraft:crafting	minecraft:crafting_special_firework_rocket	UNKNOWN	1	0	1	0	0	1	1	0	No verified runtime draft	—
+minecraft:crafting	minecraft:crafting_special_firework_star	UNKNOWN	1	0	1	0	0	1	1	0	No verified runtime draft	—
+minecraft:crafting	minecraft:crafting_special_firework_star_fade	UNKNOWN	1	0	1	0	0	1	1	0	No verified runtime draft	—
+minecraft:crafting	minecraft:crafting_special_mapcloning	UNKNOWN	1	0	1	0	0	1	1	0	No verified runtime draft	—
+minecraft:crafting	minecraft:crafting_special_mapextending	UNKNOWN	1	0	1	0	0	1	1	0	No verified runtime draft	—
+minecraft:crafting	minecraft:crafting_special_repairitem	UNKNOWN	1	0	1	0	0	1	1	0	No verified runtime draft	—
+minecraft:crafting	minecraft:crafting_special_shielddecoration	UNKNOWN	1	0	1	0	0	1	1	0	No verified runtime draft	—
+minecraft:crafting	minecraft:crafting_special_shulkerboxcoloring	UNKNOWN	1	0	1	0	0	1	1	0	No verified runtime draft	—
+minecraft:crafting	minecraft:crafting_special_suspiciousstew	UNKNOWN	1	0	1	0	0	1	1	0	No verified runtime draft	—
+minecraft:crafting	minecraft:crafting_special_tippedarrow	UNKNOWN	1	0	1	0	0	1	1	0	No verified runtime draft	—
+minecraft:crafting	nuclearcraft:reset_nbt	nuclearcraft	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	nuclearcraft:shielding	nuclearcraft	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	patchouli:shaped_book_recipe	ad_astra	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:crafting	sgjourney:nbt_retaining_shaped_recipe	sgjourney	2	0	0	2	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:smelting	malum:node_smelting	malum	9	0	0	9	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:smelting	minecraft:smelting	ad_astra,ae2,biomesoplenty,bloodmagic,blue_skies,botania,cataclysm,extrabotany,farmersdelight,malum,mythicbotany,nuclearcraft,sgjourney,thirstwastaken2	3223	3223	0	0	3223	3223	3223	2214	Validate specific operation in Export Wizard	—
+minecraft:smithing	bloodmagic:anointment_apply	bloodmagic	1	0	0	1	0	0	0	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+minecraft:smithing	minecraft:smithing_transform	ae2,cataclysm,extrabotany,farmersdelight,mythicbotany,sgjourney,thirstwastaken2	97	41	56	0	41	97	57	0	No verified runtime draft	—
+minecraft:smithing	minecraft:smithing_trim	blue_skies	20	4	16	0	4	20	16	0	No verified runtime draft	—
+minecraft:smoking	minecraft:smoking	blue_skies,farmersdelight,nuclearcraft,sgjourney,thirstwastaken2	34	34	0	0	34	34	34	28	Validate specific operation in Export Wizard	—
+minecraft:stonecutting	minecraft:stonecutting	ad_astra,ae2,ars_nouveau,biomesoplenty,bloodmagic,blue_skies,botania,cataclysm,malum,sgjourney	1306	1306	0	0	1306	1305	1306	1285	Validate specific operation in Export Wizard	—
+mythicbotany:infuser	mythicbotany:infuser	mythicbotany	2	0	2	0	2	2	2	0	No verified runtime draft	—
+mythicbotany:rune_ritual	mythicbotany:rune_ritual	mythicbotany	3	0	3	0	3	2	3	0	No verified runtime draft	—
+nuclearcraft:accelerator_coolant	nuclearcraft:accelerator_coolant	nuclearcraft	4	0	4	0	4	4	4	0	No verified runtime draft	—
+nuclearcraft:alloy_smelter	nuclearcraft:alloy_smelter	nuclearcraft	47	0	47	0	47	47	47	0	No verified runtime draft	—
+nuclearcraft:analyzer	nuclearcraft:analyzer	nuclearcraft	3	0	3	0	3	3	3	0	No verified runtime draft	—
+nuclearcraft:assembler	nuclearcraft:assembler	nuclearcraft	47	0	44	3	44	43	44	0	No verified runtime draft	No recognized semantic layout in preserved evidence
+nuclearcraft:centrifuge	nuclearcraft:centrifuge	nuclearcraft	50	0	50	0	50	50	50	0	No verified runtime draft	—
+nuclearcraft:chemical_reactor	nuclearcraft:chemical_reactor	nuclearcraft	169	0	169	0	169	169	169	0	No verified runtime draft	—
+nuclearcraft:collision_chamber	nuclearcraft:collision_chamber	nuclearcraft	39	0	39	0	0	0	39	0	No verified runtime draft	—
+nuclearcraft:crystallizer	nuclearcraft:crystallizer	nuclearcraft	33	0	33	0	33	33	33	0	No verified runtime draft	—
+nuclearcraft:decay_chamber	nuclearcraft:decay_chamber	nuclearcraft	34	0	34	0	0	0	34	0	No verified runtime draft	—
+nuclearcraft:decay_hastener	nuclearcraft:decay_hastener	nuclearcraft	34	0	34	0	34	34	34	0	No verified runtime draft	—
+nuclearcraft:electrolyzer	nuclearcraft:electrolyzer	nuclearcraft	3	0	3	0	3	3	3	0	No verified runtime draft	—
+nuclearcraft:extractor	nuclearcraft:extractor	nuclearcraft	1	0	1	0	1	1	1	0	No verified runtime draft	—
+nuclearcraft:fission_boiling	nuclearcraft:fission_boiling	nuclearcraft	3	0	3	0	3	3	3	0	No verified runtime draft	—
+nuclearcraft:fission_reactor_controller	nuclearcraft:fission_reactor_controller	nuclearcraft	109	0	109	0	109	109	109	0	No verified runtime draft	—
+nuclearcraft:fluid_enricher	nuclearcraft:fluid_enricher	nuclearcraft	16	0	16	0	16	16	16	0	No verified runtime draft	—
+nuclearcraft:fluid_infuser	nuclearcraft:fluid_infuser	nuclearcraft	190	0	190	0	190	190	190	0	No verified runtime draft	—
+nuclearcraft:fuel_reprocessor	nuclearcraft:fuel_reprocessor	nuclearcraft	56	0	56	0	56	56	56	0	No verified runtime draft	—
+nuclearcraft:fusion_coolant	nuclearcraft:fusion_coolant	nuclearcraft	4	0	4	0	4	4	4	0	No verified runtime draft	—
+nuclearcraft:fusion_core	nuclearcraft:fusion_core	nuclearcraft	21	0	21	0	21	21	21	0	No verified runtime draft	—
+nuclearcraft:gas_scrubber	nuclearcraft:gas_scrubber	nuclearcraft	1	0	1	0	1	1	1	0	No verified runtime draft	—
+nuclearcraft:heat_exchanger_controller	nuclearcraft:heat_exchanger_controller	nuclearcraft	6	0	6	0	6	6	6	0	No verified runtime draft	—
+nuclearcraft:ingot_former	nuclearcraft:ingot_former	nuclearcraft	288	0	288	0	288	288	288	0	No verified runtime draft	—
+nuclearcraft:irradiator	nuclearcraft:irradiator	nuclearcraft	12	0	12	0	12	12	12	0	No verified runtime draft	—
+nuclearcraft:isotope_separator	nuclearcraft:isotope_separator	nuclearcraft	32	0	32	0	32	32	32	0	No verified runtime draft	—
+nuclearcraft:kugelblitz_chamber	nuclearcraft:kugelblitz_chamber	nuclearcraft	52	0	52	0	52	52	52	0	No verified runtime draft	—
+nuclearcraft:leacher	nuclearcraft:leacher	nuclearcraft	16	0	16	0	16	16	16	0	No verified runtime draft	—
+nuclearcraft:manufactory	nuclearcraft:manufactory	nuclearcraft	99	0	99	0	99	99	99	0	No verified runtime draft	—
+nuclearcraft:melter	nuclearcraft:melter	nuclearcraft	604	0	604	0	604	604	604	0	No verified runtime draft	—
+nuclearcraft:msr_controller	nuclearcraft:msr_controller	nuclearcraft	27	0	27	0	27	27	27	0	No verified runtime draft	—
+nuclearcraft:nc_ore_veins	nuclearcraft:nc_ore_veins	nuclearcraft	9	0	9	0	9	9	9	0	No verified runtime draft	—
+nuclearcraft:nuclear_blast	nuclearcraft:nuclear_blast	nuclearcraft	2	0	2	0	2	2	2	0	No verified runtime draft	—
+nuclearcraft:pressurizer	nuclearcraft:pressurizer	nuclearcraft	52	0	52	0	52	52	52	0	No verified runtime draft	—
+nuclearcraft:pump	nuclearcraft:pump	nuclearcraft	10	0	10	0	10	10	10	0	No verified runtime draft	—
+nuclearcraft:rock_crusher	nuclearcraft:rock_crusher	nuclearcraft	15	0	15	0	15	15	15	0	No verified runtime draft	—
+nuclearcraft:steam_turbine	nuclearcraft:steam_turbine	nuclearcraft	2	0	2	0	2	2	2	0	No verified runtime draft	—
+nuclearcraft:subatomic_liquifier	nuclearcraft:subatomic_liquifier	nuclearcraft	73	0	73	0	73	73	73	0	No verified runtime draft	—
+nuclearcraft:supercooler	nuclearcraft:supercooler	nuclearcraft	9	0	9	0	9	9	9	0	No verified runtime draft	—
+nuclearcraft:target_chamber	nuclearcraft:target_chamber	nuclearcraft	441	0	441	0	441	418	441	0	No verified runtime draft	—
+nuclearcraft:turbine_controller	nuclearcraft:turbine_controller	nuclearcraft	3	0	3	0	3	3	3	0	No verified runtime draft	—
+sgjourney:advanced_crystallizing	sgjourney:advanced_crystallizing	sgjourney	6	0	6	0	6	6	6	0	No verified runtime draft	—
+sgjourney:crystallizing	sgjourney:crystallizing	sgjourney	18	0	18	0	18	18	18	0	No verified runtime draft	—
+sgjourney:naquadah_heavy_liquidizing	sgjourney:naquadah_heavy_liquidizing	sgjourney	1	0	1	0	1	1	1	0	No verified runtime draft	—
+sgjourney:naquadah_liquidizing	sgjourney:naquadah_liquidizing	sgjourney	1	0	1	0	1	1	1	0	No verified runtime draft	—
+# Excluded GTCEu recipe rows: 71087
+# Observed non-GTCEu types: 111
+# Observed type/serializer pairs: 251

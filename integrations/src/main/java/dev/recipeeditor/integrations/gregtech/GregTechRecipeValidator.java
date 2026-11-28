@@ -6,6 +6,9 @@ public final class GregTechRecipeValidator implements IntegrationRecipeValidator
     @Override public List<ValidationIssue> validate(final GregTechRecipeDefinition recipe) {
         final var issues = new ArrayList<ValidationIssue>();
         if (recipe.duration().isEmpty() || recipe.duration().getAsInt() < 1) error(issues, "duration", "Positive integral duration is required");
+        final var temperature=new GregTechRecipeMapper().object(recipe.rawJson()).path("data").path("ebf_temp");
+        if(!temperature.isMissingNode()&&(!temperature.isIntegralNumber()||!temperature.canConvertToInt()||temperature.intValue()<1))
+            error(issues,"temperature","A positive integral temperature in kelvin is required");
         for (final var content : recipe.contents()) {
             ingredient(content.ingredient(),content.role(),issues);
             if (content.amount().isPresent() && content.amount().getAsLong() < 1) error(issues, content.role(), "Positive content amount required");
@@ -32,8 +35,13 @@ public final class GregTechRecipeValidator implements IntegrationRecipeValidator
             if(alternatives.choices().isEmpty()) error(issues,field,"Empty ingredient alternatives are invalid");
             alternatives.choices().forEach(choice->ingredient(choice,field,issues));
         } else if(value instanceof dev.recipeeditor.recipeengine.IngredientDefinition.Sized sized) ingredient(sized.ingredient(),field,issues);
-        else if(value instanceof dev.recipeeditor.recipeengine.IngredientDefinition.Custom custom && !custom.type().equals("eu"))
-            issues.add(new ValidationIssue(ValidationIssue.Severity.WARNING,field,"Custom ingredient representation preserved; semantics require its codec: "+custom.type()));
+        else if(value instanceof dev.recipeeditor.recipeengine.IngredientDefinition.Custom custom && !custom.type().equals("eu")) {
+            if(custom.type().equals(GregTechCircuit.TYPE)) {
+                if(new GregTechCircuit().configuration(new GregTechRecipeMapper().object(custom.rawJson())).isEmpty())
+                    error(issues,field,"Invalid integrated circuit configuration");
+                if(!field.equals("inputs")&&!field.equals("tickInputs"))error(issues,field,"Circuit selector is an input ingredient");
+            } else issues.add(new ValidationIssue(ValidationIssue.Severity.WARNING,field,"Custom ingredient representation preserved; semantics require its codec: "+custom.type()));
+        }
     }
     private void error(final List<ValidationIssue> issues, final String field, final String message) { issues.add(new ValidationIssue(ValidationIssue.Severity.ERROR, field, message)); }
 }

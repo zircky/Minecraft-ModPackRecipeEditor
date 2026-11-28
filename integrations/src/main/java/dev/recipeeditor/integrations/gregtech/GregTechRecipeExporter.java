@@ -65,6 +65,9 @@ public final class GregTechRecipeExporter implements IntegrationRecipeExporter<G
         if (value.isArray()) { if(value.isEmpty()) errors.add("Empty alternatives"); value.forEach(v -> item(v, errors)); return; }
         if (value.path("type").asText().equals("gtceu:sized")) {
             fields(value, Set.of("type", "count", "ingredient"), errors); positive(value.path("count"), errors); item(value.path("ingredient"), errors);
+        } else if (value.path("type").asText().equals(GregTechCircuit.TYPE)) {
+            fields(value,Set.of("type","configuration"),errors);
+            if(new GregTechCircuit().configuration(value).isEmpty())errors.add("Invalid integrated circuit configuration");
         } else reference(value, "item", errors);
     }
     private void reference(final JsonNode value, final String kind, final List<String> errors) {

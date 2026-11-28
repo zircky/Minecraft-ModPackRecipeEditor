@@ -182,17 +182,17 @@ val imageZip by tasks.registering(Zip::class) {
 tasks.register("releaseManifest") {
     group = "distribution"
     description = "Prepares unsigned alpha artifacts, SHA-256 and an honest machine-readable release manifest."
-    dependsOn(createInstaller, createMsiInstaller, imageZip, rootProject.tasks.named("buildCompanion"))
+    dependsOn(createInstaller, createMsiInstaller, imageZip, rootProject.tasks.named("stageCompanion"))
     val artifacts = windowsRoot.map { it.dir("artifacts/$fullVersion") }
     doLast {
         val output = artifacts.get().asFile; output.mkdirs()
         installerDirectory.get().asFile.listFiles().orEmpty().filter { it.name.contains(fullVersion) && it.extension in setOf("exe", "msi") }
             .forEach { it.copyTo(File(output, it.name), overwrite = true) }
         val companionVersion = providers.gradleProperty("companionVersion").get()
-        val companion = rootProject.file("minecraft-companions/forge-1.20.1/build/libs/mre_companion-forge-1.20.1-$companionVersion.jar")
+        val companion = rootProject.layout.buildDirectory.file("distributions/companion/mre_companion-forge-1.20.1-$companionVersion.jar").get().asFile
         check(companion.isFile) { "Supported Companion was not built" }
         companion.copyTo(File(output, companion.name), overwrite = true)
-        val files = output.listFiles().orEmpty().filter { it.extension in setOf("exe", "msi", "zip", "jar") }.sortedBy { it.name }
+        val files = output.listFiles().orEmpty().filter { it.name == companion.name || it.extension in setOf("exe", "msi", "zip") }.sortedBy { it.name }
         val hashes = files.associateWith(::sha256)
         File(output, "SHA256SUMS.txt").writeText(hashes.entries.joinToString("\n", postfix = "\n") { "${it.value}  ${it.key.name}" }, Charsets.UTF_8)
         val rows = hashes.entries.joinToString(",\n") { (file, hash) -> "    {\"name\":${json(file.name)},\"sha256\":${json(hash)},\"bytes\":${file.length()}}" }

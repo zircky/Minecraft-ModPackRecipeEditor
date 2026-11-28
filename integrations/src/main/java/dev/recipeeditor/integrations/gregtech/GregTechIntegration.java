@@ -10,6 +10,13 @@ public final class GregTechIntegration implements ModIntegration {
             return unavailable(SupportLevel.UNSUPPORTED, "Requires Minecraft 1.20.1 Forge");
         try {
             final var version = ModVersion.parse(context.mods().get(modId()));
+            if (version.release(7, 5, 3))
+                return new IntegrationCapabilities(SupportLevel.PARTIALLY_SUPPORTED,"gtceu-7.5.3/codec-draft",
+                        Map.of("Runtime Extraction",SupportLevel.PARTIALLY_SUPPORTED,
+                                "Recipe Mapping",SupportLevel.PARTIALLY_SUPPORTED,"Visual Editing",SupportLevel.SUPPORTED,
+                                "KubeJS Export",SupportLevel.UNSUPPORTED),
+                        List.of("Only complete, unambiguous runtime codec payloads can become local drafts.",
+                                "KubeJS export and machine migration require separately verified profiles."));
             if (!version.release(7, 1, 4)) {
                 final String build = version.build().isEmpty() ? "no build identity" : "build=" + version.build();
                 return unavailable(SupportLevel.UNKNOWN, "Unverified GTCEu ABI/schema: " + context.mods().get(modId()) + " (" + build + "). 8.0 changes Content fields/chance semantics; editing/export disabled.");

@@ -67,7 +67,11 @@ public final class ResourceBrowserView extends BorderPane {
     }
     public void deactivate() { active=false;generation++;selectionGeneration++; }
     private void updateSources() {
-        updating=true;source.getItems().setAll("All");source.getItems().addAll(kind==ResourceKind.ITEM?model.unifiedFilterValues(mode.getValue()):model.filterValues(kind,mode.getValue()));source.getSelectionModel().selectFirst();updating=false;
+        updating=true;source.getItems().setAll("All");
+        final boolean byMod=mode.getValue()==ResourceBrowserViewModel.FilterMode.SOURCE_MOD;
+        source.getItems().addAll(byMod?result.installedMods().ids():kind==ResourceKind.ITEM?model.unifiedNamespaces():model.namespaces(kind));
+        new ModFilterCells().install(source,result.installedMods(),()->byMod);
+        source.getSelectionModel().selectFirst();updating=false;
     }
     private void filter() {
         filter(false);
@@ -108,6 +112,7 @@ public final class ResourceBrowserView extends BorderPane {
     private Button tile(final RegistryEntry entry,final long request) {
         final var image=new ResourcePreview(entry,result,textures,48,()->active&&generation==request,preview->{});
         final var name=line(model.displayName(entry,language.getValue()));
+        image.localize(name,language.getValue(),"");
         final var content=new VBox(5,image,name);content.setAlignment(Pos.CENTER);
         final var button=new ResourceCardView(ResourceIdentity.of(entry),selectedId);button.setGraphic(content);
         final boolean compact=layout.getValue()==Layout.COMPACT_GRID;final int width=compact?96:148,height=compact?90:130;

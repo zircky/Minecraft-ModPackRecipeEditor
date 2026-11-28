@@ -17,10 +17,14 @@ public final class RecipeLayoutRenderer extends VBox {
     }
     public RecipeLayoutRenderer(final RecipeLayoutModel model,final DiscoveryResult discovery,final TextureResourceService textures,
             final double size,final String language,final Mode mode,final Actions actions) {
+        this(model,discovery,textures,size,language,mode,actions,new RecipeTypeDisplayNameResolver().machine(model.recipeType(),language,discovery.registry()));
+    }
+    RecipeLayoutRenderer(final RecipeLayoutModel model,final DiscoveryResult discovery,final TextureResourceService textures,
+            final double size,final String language,final Mode mode,final Actions actions,final String machineName) {
         if(size<40||size>80)throw new IllegalArgumentException("Recipe slot size must be 40..80");
         final boolean editable=mode!=Mode.VIEWER;if(editable)Objects.requireNonNull(actions);
         getStyleClass().add("recipe-layout");setSpacing(12);setAlignment(Pos.TOP_CENTER);
-        final var title=new Label(new RecipeTypeDisplayNameResolver().machine(model.recipeType(),language));title.getStyleClass().add("section-title");getChildren().add(title);
+        final var title=new Label(machineName);title.getStyleClass().add("section-title");getChildren().add(title);
         if(model.machine().isPresent()) {
             if(editable)throw new IllegalArgumentException("Machine layout is read only until an authoring adapter is verified");
             getChildren().add(new ProcessingRecipeLayoutView(model.machine().get(),discovery,textures,size,language));return;

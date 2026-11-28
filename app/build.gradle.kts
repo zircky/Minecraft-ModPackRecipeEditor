@@ -13,12 +13,21 @@ dependencies {
     implementation(project(":exporters"))
     implementation(project(":companion-protocol"))
     implementation("org.slf4j:slf4j-api:2.0.16")
-    runtimeOnly("ch.qos.logback:logback-classic:1.5.16")
+    implementation("ch.qos.logback:logback-classic:1.5.16")
 }
 
 application {
     mainClass.set("dev.recipeeditor.app.Launcher")
     applicationDefaultJvmArgs = listOf("-Xmx2g")
+}
+
+tasks.register<JavaExec>("runDev") {
+    group = "application"
+    description = "Runs Desktop with the live Developer Console."
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass.set(application.mainClass)
+    jvmArgs(application.applicationDefaultJvmArgs)
+    systemProperty("app.mode", "dev")
 }
 
 val buildInfoDirectory = layout.buildDirectory.dir("generated/build-info")

@@ -9,31 +9,40 @@ import net.minecraft.resources.RegistryOps;
 import net.minecraftforge.fml.ModList;
 import java.util.*;
 
-/** Public read APIs for two inspected GTCEu builds. No setAccessible, writes or network-selected class names.
+/** Public read APIs for GTCEu. No setAccessible, writes or network-selected class names.
  * Reflection isolates the optional mod from class linking and keeps the base JAR loadable without GTCEu.
  */
 public final class GregTechRuntimeRecipeAdapter implements RuntimeRecipeAdapter {
     private final Class<?> recipeClass,typeClass,categoryClass;
     private final Codec<Object> codec;
     private final Object registry;
-    private final boolean snapshot8;
+    private final boolean legacyCodec;
     private final String adapterId;
+    private final GregTechObservedContents observedContents;
     private final Map<String,java.lang.reflect.Field> roleFields=new LinkedHashMap<>();
     private final java.lang.reflect.Field chance,maxChance,tierChanceBoost,capabilityName;
     @SuppressWarnings("unchecked") public GregTechRuntimeRecipeAdapter()throws ReflectiveOperationException {
         final String version=ModList.get().getModContainerById("gtceu").orElseThrow().getModInfo().getVersion().toString();
-        snapshot8=version.equals("8.0.0-SNAPSHOT+e24b238");
-        if(!snapshot8&&!version.equals("7.1.4"))throw new IllegalArgumentException("No inspected GTCEu public codec profile for "+version);
-        adapterId=snapshot8?"gtceu-8.0-e24b238":"gtceu-7.1.4";
+        legacyCodec=version.equals("7.1.4");
+        adapterId=legacyCodec?"gtceu-7.1.4":"gtceu-runtime-codec";
         recipeClass=Class.forName("com.gregtechceu.gtceu.api.recipe.GTRecipe");typeClass=Class.forName("com.gregtechceu.gtceu.api.recipe.GTRecipeType");categoryClass=Class.forName("com.gregtechceu.gtceu.api.recipe.category.GTRecipeCategory");
-        codec=(Codec<Object>)Class.forName("com.gregtechceu.gtceu.api.recipe.GTRecipeSerializer").getField("CODEC").get(null);
-        if(snapshot8) {
+        codec=recipeCodec();
+        observedContents=legacyCodec?null:observedExtractor();
+        if(!legacyCodec) {
             chance=null;maxChance=null;tierChanceBoost=null;capabilityName=null;
         } else {
             for(final String role:List.of("inputs","outputs","tickInputs","tickOutputs"))roleFields.put(role,recipeClass.getField(role));
             final var contentClass=Class.forName("com.gregtechceu.gtceu.api.recipe.content.Content");chance=contentClass.getField("chance");maxChance=contentClass.getField("maxChance");tierChanceBoost=contentClass.getField("tierChanceBoost");capabilityName=Class.forName("com.gregtechceu.gtceu.api.capability.recipe.RecipeCapability").getField("name");
         }
         registry=Class.forName("com.gregtechceu.gtceu.api.registry.GTRegistries").getField("RECIPE_TYPES").get(null);
+    }
+    @SuppressWarnings("unchecked") private Codec<Object> recipeCodec(){
+        try { return (Codec<Object>)Class.forName("com.gregtechceu.gtceu.api.recipe.GTRecipeSerializer").getField("CODEC").get(null); }
+        catch(ReflectiveOperationException|RuntimeException|LinkageError unavailable) { return null; }
+    }
+    private GregTechObservedContents observedExtractor(){
+        try { return new GregTechObservedContents(recipeClass); }
+        catch(ReflectiveOperationException|RuntimeException|LinkageError unavailable) { return null; }
     }
     @Override public boolean supports(final Recipe<?> recipe){return recipeClass.isInstance(recipe);}
     public Collection<Recipe<?>> additionalRecipes()throws ReflectiveOperationException {
@@ -61,7 +70,7 @@ public final class GregTechRuntimeRecipeAdapter implements RuntimeRecipeAdapter 
     }
     private List<String> messages(final List<String> errors,final String explanation){final var result=new ArrayList<>(errors);result.add(explanation);return result;}
     @Override public RuntimeData.Recipe convert(final Recipe<?> recipe,final RegistryAccess registries) {
-        if(snapshot8)return inspectSnapshot8(recipe,registries);
+        if(!legacyCodec)return inspectCodec(recipe,registries);
         try {
             final var conversionDiagnostics=new ArrayList<String>();
             final var encoded=codec.encodeStart(JsonOps.INSTANCE,recipe).resultOrPartial(conversionDiagnostics::add);
@@ -74,16 +83,48 @@ public final class GregTechRuntimeRecipeAdapter implements RuntimeRecipeAdapter 
         }catch(ReflectiveOperationException|RuntimeException failure){return new GenericRecipeAdapter().metadata(recipe,"gtceu-7.1.4",RuntimeData.Support.PARTIALLY_SUPPORTED,new JsonObject(),List.of("GT conversion unavailable: "+failure.getClass().getSimpleName()));}
     }
 
-    private RuntimeData.Recipe inspectSnapshot8(final Recipe<?> recipe,final RegistryAccess registries) {
+    private RuntimeData.Recipe inspectCodec(final Recipe<?> recipe,final RegistryAccess registries) {
         final var notes=new ArrayList<String>();
-        final var encoded=codec.encodeStart(RegistryOps.create(JsonOps.INSTANCE,registries),recipe)
-                .resultOrPartial(notes::add);
+        final var ops=RegistryOps.create(JsonOps.INSTANCE,registries);
         final var properties=new JsonObject();
-        if(notes.isEmpty()&&encoded.isPresent()&&encoded.get().isJsonObject()) {
-            // Preserve the codec output as emitted, including chance logic, conditions and extra IO.
-            properties.add("codecPayload",encoded.get());
+        try {
+            final var encoded=codec==null?Optional.<JsonElement>empty():codec.encodeStart(ops,recipe).resultOrPartial(notes::add);
+            if(encoded.isPresent()&&encoded.get().isJsonObject()) {
+                properties.add("codecPayload",encoded.get());
+                if(!notes.isEmpty())properties.addProperty("partialCodecPayload",true);
+            }
+        } catch(RuntimeException|LinkageError failure) {
+            notes.add("Full GTCEu codec failed: "+failure.getClass().getSimpleName());
         }
-        notes.add("GTCEu 8 codec inspection only. No verified editor or export round trip for this build.");
+        if(observedContents!=null) {
+            var diagnostics=observedContents.measure(recipe,notes);
+            final JsonObject encoded=properties.getAsJsonObject("codecPayload");
+            final boolean codecComplete=encoded!=null&&!properties.has("partialCodecPayload")&&coversRoles(encoded,diagnostics);
+            if(codecComplete)diagnostics.addProperty("status","COMPLETE");
+            else {
+                final var observed=observedContents.capture(recipe,ops,notes);
+                properties.add("visualPayload",observed.payload());
+                diagnostics=observed.diagnostics();
+                diagnostics.addProperty("status",!observed.complete()&&observed.payload().size()<=1?"FAILED":"PARTIAL");
+            }
+            properties.add("gtExtraction",diagnostics);
+        } else notes.add("Direct GTCEu content fields are unavailable in this build");
+        notes.add("GTCEu codec inspection only. No verified editor or export round trip for this build.");
         return new GenericRecipeAdapter().metadata(recipe,adapterId,RuntimeData.Support.PARTIALLY_SUPPORTED,properties,notes);
+    }
+
+    private boolean coversRoles(final JsonObject encoded,final JsonObject observed) {
+        for(final String role:List.of("inputs","outputs","tickInputs","tickOutputs")) {
+            if(!"COMPLETE".equals(observed.get(role+"Status").getAsString()))return false;
+            for(final var entry:observed.getAsJsonObject(role).entrySet()) {
+                final int count=entry.getValue().getAsInt();
+                if(count==0)continue;
+                if(!encoded.has(role)||!encoded.get(role).isJsonObject())return false;
+                final var group=encoded.getAsJsonObject(role);
+                final var slots=group.has(entry.getKey())?group.get(entry.getKey()):group.get(entry.getKey().replaceFirst("^gtceu:",""));
+                if(slots==null||!slots.isJsonArray()||slots.getAsJsonArray().size()!=count)return false;
+            }
+        }
+        return true;
     }
 }

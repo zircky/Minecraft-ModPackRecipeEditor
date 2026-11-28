@@ -5,8 +5,10 @@ import java.util.*;
 
 /** Wire-only records. Never contain game objects or authentication credentials. */
 public final class RuntimeData {
+    public static final String PREVIEW_SCOPE = "Preview cache snapshot: ";
+    public static final String GTCEU_ONLY = "Scope: GTCEu recipes and registries only";
     private RuntimeData() {}
-    public enum Kind { ITEM, BLOCK, FLUID, RECIPE_TYPE, RECIPE_SERIALIZER }
+    public enum Kind { ITEM, BLOCK, FLUID, RECIPE_TYPE, RECIPE_SERIALIZER, GTCEU_MACHINE }
     public enum Support { SUPPORTED, PARTIALLY_SUPPORTED, UNSUPPORTED }
     public record Environment(String sessionId, String sourceInstance, String minecraftVersion, String loader,
             String loaderVersion, String companionVersion, long generation, String collectedAt) {
@@ -26,6 +28,11 @@ public final class RuntimeData {
     }
     public record Mod(String id, String version, String name) {
         public Mod {text(id);text(version);text(name);}
+    }
+    public record GregTechRow(Registry registry, Recipe recipe) {
+        public GregTechRow {
+            if ((registry == null) == (recipe == null)) throw new IllegalArgumentException("Expected one GTCEu row");
+        }
     }
     /** Optional materials-v1 dataset; forms are actual registered references, never generated ID patterns. */
     public record MaterialForm(String prefix, Kind kind, String resourceId) {
@@ -50,6 +57,16 @@ public final class RuntimeData {
             if(registries.size()>200000||tags.size()>100000||recipes.size()>200000||mods.size()>4096)throw new IllegalArgumentException("Snapshot count limit");
             unique(registries.stream().map(r->r.kind()+":"+r.id()).toList());unique(tags.stream().map(t->t.kind()+":"+t.id()).toList());unique(recipes.stream().map(Recipe::id).toList());unique(mods.stream().map(Mod::id).toList());
         }
+        public String previewScopeId() {
+            for (final String note : diagnostics) {
+                if (note.startsWith(PREVIEW_SCOPE)) {
+                    final String scope = note.substring(PREVIEW_SCOPE.length());
+                    if (scope.matches("[a-zA-Z0-9-]{1,64}")) return scope;
+                }
+            }
+            return snapshotId;
+        }
+        public boolean gregTechOnly() { return diagnostics.contains(GTCEU_ONLY); }
     }
     public static void location(final String value) { if(value==null||value.length()>1024||!value.matches("[a-z0-9_.-]+:[a-z0-9/._-]+"))throw new IllegalArgumentException("Invalid resource location"); }
     private static void text(final String value) {if(value==null||value.isBlank()||value.length()>8192)throw new IllegalArgumentException("Missing/oversized text field");}

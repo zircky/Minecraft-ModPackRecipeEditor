@@ -1,4 +1,5 @@
 package dev.recipeeditor.ui;
+import javafx.scene.Node;
 
 import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.recipeengine.*;
@@ -84,12 +85,24 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
         validateDraft();
     }
     boolean allowClose() { return !saving && (!(session.dirty() || !pendingAdvanced.isEmpty()) || confirmDiscard()); }
+    void leaveFor(final Runnable continuation) {
+        if(saving)return;
+        if(!session.dirty()&&pendingAdvanced.isEmpty()){continuation.run();return;}
+        final var save=new ButtonType("Save",ButtonBar.ButtonData.YES);
+        final var discard=new ButtonType("Discard",ButtonBar.ButtonData.NO);
+        final var alert=new UiTheme().apply(new Alert(Alert.AlertType.CONFIRMATION,"Save changes to this recipe before leaving?",save,discard,ButtonType.CANCEL));
+        alert.initOwner(getScene().getWindow());
+        alert.getDialogPane().lookupButton(save).setDisable(saveButton.isDisabled()||!pendingAdvanced.isEmpty());
+        final var selected=alert.showAndWait().orElse(ButtonType.CANCEL);
+        if(selected==discard)continuation.run();
+        else if(selected==save)save(continuation);
+    }
     void language(final String value) {
         language=Objects.requireNonNull(value);
         if(preview!=null)render(preview);
     }
     @Override public void close() { alive=false; debounce.stop();textures.close(); }
-    void action(final Button button) {
+    void action(final Node button) {
         final var header=(VBox)getTop();
         ((FlowPane)header.getChildren().getLast()).getChildren().add(button);
     }
@@ -127,7 +140,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
             final List<GregTechMachineCatalog.Machine> catalog) {
         try {
             final String original=forms.type(session.originalJson()), changed=forms.type(text);
-            if(original.equals(changed) && changed.startsWith("gtceu:") && (creating ||
+            if("7.1.4".equals(integration.mods().get("gtceu"))&& original.equals(changed) && changed.startsWith("gtceu:") && (creating ||
                     editor.authoringBases().findById(session.id()).stream().anyMatch(base->new RuntimeRecipeBase().matches(base.source())))) {
                 final var issues=new GregTechRecipeExporter().unsupported(new GregTechRecipeMapper().map(session.id(),text,false));
                 return new Migration(session.id(),issues);
@@ -155,15 +168,30 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
         }
         if(modEditor.supports(value.validation().recipe(),integration)) {
             final var selected=ResourceLocation.parse(value.type());
-            visual.getChildren().add(new GregTechMachineSelector(machines,selected,machine->{
+            final var targets=machines.stream().filter(machine->machine.id().equals(selected)||
+                    "7.1.4".equals(machine.observedVersion())&&!machine.limits().isEmpty()
+                    &&new GregTechRecipeExporter().supportsMachine(machine.id().toString())).toList();
+            final boolean canSwitch=!migrationSaved&&"7.1.4".equals(integration.mods().get("gtceu"))
+                    &&"2001.6.4-build.120".equals(integration.mods().get("kubejs"))
+                    &&targets.stream().anyMatch(machine->!machine.id().equals(selected));
+            if(canSwitch)visual.getChildren().add(new GregTechMachineSelector(targets,selected,machine->{
                 if(!pendingAdvanced.isEmpty()) { issues.setText("Apply or reset pending fields before changing the machine.");return; }
                 patch(text->{
                     final var root=(com.fasterxml.jackson.databind.node.ObjectNode)new GregTechRecipeMapper().object(text).deepCopy();
                     root.put("type",machine.id().toString());
                     return root.toString();
                 });
-            },!migrationSaved));
+            }));
+            else visual.getChildren().add(new Label("Changing machine requires a compatible target and captured slot limits."));
             final var target=machines.stream().filter(machine->machine.id().equals(selected)).findFirst();
+            final var draft=value.validation().recipe();
+            final var presentation=new GregTechPresentation(target.map(GregTechMachineCatalog.Machine::metadata).orElse(Map.of()),
+                    integration.mods().getOrDefault("gtceu","UNKNOWN"));
+            new GregTechRecipeVisualization().project(draft.id(),draft.type().displayId(),
+                    com.google.gson.JsonParser.parseString(draft.rawJson()).getAsJsonObject(),draft.source(),presentation)
+                    .flatMap(layoutResolver::resolve)
+                    .ifPresent(layout->visual.getChildren().add(new RecipeLayoutRenderer(layout,discovery,textures,slotSize,language,
+                            RecipeLayoutRenderer.Mode.VIEWER,null)));
             target.ifPresent(machine->visual.getChildren().add(slotLimits(machine,value.validation().recipe())));
             if(!forms.type(session.originalJson()).equals(value.type())) {
                 if(migrationId.getParent() instanceof Pane pane)pane.getChildren().remove(migrationId);
@@ -298,7 +326,8 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
             return new GregTechIntegration().capabilities(integration).enabled("Visual Editing");
         return recipe.type().location().flatMap(new dev.recipeeditor.integrations.ProjectRecipeAdapters().registry()::find).map(adapter->adapter.capabilities(recipe).supports(dev.recipeeditor.integrations.api.RecipeTypeCapabilities.Feature.CAN_EDIT)).orElse(true);
     }
-    private void save() {
+    private void save() {save(()->{});}
+    private void save(final Runnable afterSave) {
         if(migrationSaved || preview==null || !canAuthor(preview.validation().recipe()) || !preview.validation().valid() || !pendingAdvanced.isEmpty()) return;
         final String text=raw.getText(), target=migrationId.getText(); saving=true; saveButton.setDisable(true);
         final var catalog=machines;
@@ -312,7 +341,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
             else if(creating && editor.effective().findById(session.id()).isEmpty()) editor.create(valid.recipe());
             else editor.update(session.id(),valid.recipe());
             return moved;
-        },moved->{saving=false;migrationSaved=moved;session.markSaved(text);validateDraft();notifications.show(NotificationBanner.Kind.SUCCESS,"Recipe saved to project memory. Use Save Project to persist it to disk.");},error->{saving=false;issues.setText(error.getMessage());saveButton.setDisable(false);notifications.show(NotificationBanner.Kind.ERROR,"Recipe could not be saved. Review validation details.");});
+        },moved->{saving=false;migrationSaved=moved;session.markSaved(text);validateDraft();notifications.show(NotificationBanner.Kind.SUCCESS,"Recipe saved to project memory. Use Save Project to persist it to disk.");afterSave.run();},error->{saving=false;issues.setText(error.getMessage());saveButton.setDisable(false);notifications.show(NotificationBanner.Kind.ERROR,"Recipe could not be saved. Review validation details.");});
     }
 
     private VBox slotLimits(final GregTechMachineCatalog.Machine machine,final RecipeDefinition recipe) {

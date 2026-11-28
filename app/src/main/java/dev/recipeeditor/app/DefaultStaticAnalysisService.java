@@ -37,6 +37,7 @@ public final class DefaultStaticAnalysisService implements StaticAnalysisService
     }
     private DiscoveryResult analyze(final ModpackDefinition pack,final Consumer<ImportProgress> progress) {
         final long start=System.nanoTime(); final var diagnostics=new ArrayList<ImportDiagnostic>();
+        logger.info("Indexing started for {}",pack.selectedDirectory().getFileName());
         report(progress,"Indexing modpack...",0);
         final var selected = compatibility.find(pack.minecraftVersion().value());
         if (selected.isEmpty())
@@ -65,12 +66,13 @@ public final class DefaultStaticAnalysisService implements StaticAnalysisService
         index.conflicts().forEach((id,values)->diagnostics.add(new ImportDiagnostic(ScanStatus.WARNING,id.toString(),
                 "Conflicting recipe definitions: "+values.size()+"; all sources retained, active winner unknown")));
         final long elapsed=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start);
-        final var result=new DiscoveryResult(pack.selectedDirectory(),new RegistryIndex(resources,scan),index,diagnostics,elapsed);
+        final var result=new DiscoveryResult(pack.selectedDirectory(),new RegistryIndex(resources,scan),index,diagnostics,elapsed,new dev.recipeeditor.core.importing.InstalledMods(pack.mods()));
         report(progress,"Completed.",1);
         logger.info("Indexed {}: {} resources, {} recipes, {} conflicts in {} ms",pack.selectedDirectory(),resources.size(),recipes.size(),index.conflicts().size(),elapsed);
         return result;
     }
     private void report(final Consumer<ImportProgress> consumer,final String stage,final double fraction) {
+        logger.debug("{} ({}%)",stage,Math.round(fraction*100));
         SafeFiles.checkCancelled(); consumer.accept(new ImportProgress(stage,0,0,fraction));
     }
     @Override public void close() { active.forEach(DiscoveryOperation::cancel); worker.shutdownNow(); }

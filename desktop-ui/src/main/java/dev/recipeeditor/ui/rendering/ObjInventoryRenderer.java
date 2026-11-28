@@ -5,6 +5,8 @@ import dev.recipeeditor.registry.rendering.BlockGeometryModel.Vector;
 import java.awt.image.BufferedImage;
 import java.io.*;
 import java.util.Arrays;
+import java.util.Map;
+import java.util.HashMap;
 import javax.imageio.ImageIO;
 
 /** Orthographic depth-buffered rasterization of textured OBJ faces, including on JavaFX software backends. */
@@ -21,6 +23,39 @@ final class ObjInventoryRenderer {
         for(final var triangle:model.obj().triangles())
             draw(project(triangle.a(),model.gui(),size),project(triangle.b(),model.gui(),size),
                     project(triangle.c(),model.gui(),size),texture,pixels,depth,size);
+        return new StaticInventoryRenderer.Pixels(size,size,pixels);
+    }
+
+    StaticInventoryRenderer.Pixels renderGeometry(final InventoryItemModel model,final Map<dev.recipeeditor.registry.ResourceSource,byte[]> images,
+            final Map<String,byte[]> tinted,final int size)throws IOException{
+        final int[] pixels=new int[size*size];
+        final double[] depth=new double[pixels.length];
+        Arrays.fill(depth,Double.NEGATIVE_INFINITY);
+        final var builder=new BlockMeshBuilder();
+        final var decoded=new HashMap<byte[],BufferedImage>();
+        for(final var element:model.geometry().elements())for(final var entry:element.faces().entrySet()){
+            final var face=entry.getValue();
+            final var bytes=tinted.getOrDefault(face.texture()+"#"+face.tintIndex(),images.get(face.source()));
+            if(bytes==null)throw new IOException("JSON model face texture missing");
+            var image=decoded.get(bytes);
+            if(image==null){
+                image=ImageIO.read(new ByteArrayInputStream(bytes));
+                if(image==null)throw new IOException("Invalid JSON model face texture");
+                decoded.put(bytes,image);
+            }
+            final var points=builder.corners(entry.getKey(),element.from(),element.to());
+            final var uv=face.uv();
+            final double[][] coordinates={{uv.u0(),uv.v0()},{uv.u0(),uv.v1()},{uv.u1(),uv.v1()},{uv.u1(),uv.v0()}};
+            final var projected=new Point[4];
+            for(int i=0;i<4;i++){
+                final var point=builder.rotate(points.get(i),element.rotation());
+                final var coordinate=coordinates[(i+face.rotation()/90)%4];
+                projected[i]=project(new ObjItemMesh.Vertex(point.x()/16,point.y()/16,point.z()/16,
+                        coordinate[0]/16,coordinate[1]/16),model.gui(),size);
+            }
+            draw(projected[0],projected[1],projected[2],image,pixels,depth,size);
+            draw(projected[0],projected[2],projected[3],image,pixels,depth,size);
+        }
         return new StaticInventoryRenderer.Pixels(size,size,pixels);
     }
 

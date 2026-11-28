@@ -18,6 +18,7 @@ import javafx.scene.layout.*;
 import java.util.*;
 
 public final class RecipeBrowserView extends BorderPane implements AutoCloseable {
+  private final org.slf4j.Logger logger=org.slf4j.LoggerFactory.getLogger(RecipeBrowserView.class);
   private final java.util.function.BiConsumer<RecipeDefinition, dev.recipeeditor.exporters.ExportFormat> exportRecipe;
   private DiscoveryResult editorDiscovery;
   private List<dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog.Machine> machines=List.of();
@@ -34,7 +35,12 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   private final TextField search = new TextField();
   private final ComboBox<String> mod = new ComboBox<>(), type = new ComboBox<>();
   private final ComboBox<RecipeFilterMode> modMode = new ComboBox<>(FXCollections.observableArrayList(RecipeFilterMode.values()));
-  private final TableView<RecipeDefinition> table = new TableView<>();
+  private final TableView<RecipeGroupingService.Group> table = new TableView<>();
+  private final RecipeGroupingService grouping=new RecipeGroupingService();
+  private final javafx.collections.ObservableList<RecipeGroupingService.Group> groups=FXCollections.observableArrayList();
+  private final ComboBox<String> groupingMode=new ComboBox<>(FXCollections.observableArrayList("Grouped","Individual Recipes"));
+  private RecipeDefinition currentPage;
+  private int pageIndex;
   private final VBox viewer = new VBox(10);
   private final TextArea json = area(), source = area(), diagnostics = area();
   private final ComboBox<String> jsonVersion=new ComboBox<>();
@@ -43,7 +49,6 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   private final RecipeEditorService editor;
   private final EditorTasks tasks;
   private final javafx.collections.ObservableList<RecipeDefinition> rows = FXCollections.observableArrayList();
-  private final javafx.collections.transformation.FilteredList<RecipeDefinition> filtered = new javafx.collections.transformation.FilteredList<>(rows);
   private final ComboBox<String> modification = new ComboBox<>();
   private final Label tracking = new Label();
   private final java.util.function.Consumer<ResourceLocation> listener;
@@ -59,7 +64,6 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   private RuntimeRecipeCatalog.Catalog runtime;
   private RecipeEditorSidebar staticDraft;
   private boolean restoringSelection;
-  private ResourceLocation selectionAnchor;
   private long filterRevision;
   private RecipeDisplayNameResolver indexedNames;
   private String indexedLanguage;
@@ -74,6 +78,12 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   }
 
   public RecipeBrowserView(final DiscoveryResult result, final RecipeEditorService editor, final EditorTasks tasks, final java.util.function.BiConsumer<RecipeDefinition, dev.recipeeditor.exporters.ExportFormat> exportRecipe, final dev.recipeeditor.integrations.api.IntegrationContext integration) {
+    this(result,editor,tasks,exportRecipe,integration,java.util.prefs.Preferences.userNodeForPackage(RecipeBrowserView.class));
+  }
+
+  RecipeBrowserView(final DiscoveryResult result, final RecipeEditorService editor, final EditorTasks tasks,
+      final java.util.function.BiConsumer<RecipeDefinition, dev.recipeeditor.exporters.ExportFormat> exportRecipe,
+      final dev.recipeeditor.integrations.api.IntegrationContext integration,final java.util.prefs.Preferences preferences) {
     this.integration = integration;
     this.exportRecipe = exportRecipe;
     editorDiscovery = result;
@@ -93,6 +103,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     type.getItems().add("All types");
     result.recipes().recipes().stream().map(r -> r.type().displayId()).filter(id -> !id.isBlank()).distinct().sorted().forEach(type.getItems()::add);
     type.getSelectionModel().selectFirst();
+    localizeTypeChoice(type);
     final var reset = new Button("All recipes");
     reset.setOnAction(e -> all());
     modification.getItems().addAll("All changes", "UNCHANGED", "CREATED", "MODIFIED", "DELETED", "Conflicts");
@@ -101,41 +112,42 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     sourceFilter.setId("recipe-source-filter");
     sourceFilter.getItems().addAll("All", "Static", "Runtime", "Project", "Effective");
     sourceFilter.setValue("All");
+    groupingMode.setId("recipe-grouping-mode");
+    groupingMode.setValue(preferences.getBoolean("groupRecipeResults",true)?"Grouped":"Individual Recipes");
     final var filters=new FlowPane(search,modMode,mod,type,modification,language,reset);filters.getStyleClass().add("filter-row");
-    final var header = new VBox(new HBox(10, new Label("Source:"), sourceFilter), editActions, tracking, scope, filters);
+    final var header = new VBox(new HBox(10, new Label("Source:"), sourceFilter,new Label("View"),groupingMode), editActions, tracking, scope, filters);
     header.getStyleClass().add("view-header");
     setTop(header);
     table.setId("recipe-table");table.getColumns().add(resultColumn());
-    table.getColumns().add(column("Type", r -> display(r).type(), 125));
-    table.getColumns().add(column("Status", this::parseStatus, 90));
-    table.getColumns().add(column("Change", r -> editor.hasConflict(r.id()) ? "SOURCE CONFLICT" : editor.status(r.id()).name(), 105));
+    table.getColumns().add(column("Type", group -> display(group.first()).type(), 125));
+    final var count=new TableColumn<RecipeGroupingService.Group,Number>("Recipes");
+    count.setCellValueFactory(cell->new javafx.beans.property.ReadOnlyIntegerWrapper(cell.getValue().size()));
+    count.setPrefWidth(65);table.getColumns().add(count);
+    table.getColumns().add(column("Status", group->aggregate(group,this::parseStatus), 90));
+    table.getColumns().add(column("Change", group->aggregate(group,r->editor.hasConflict(r.id())?"SOURCE CONFLICT":editor.status(r.id()).name()), 105));
     table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
-    final var sorted = new javafx.collections.transformation.SortedList<>(filtered);
+    final var sorted = new javafx.collections.transformation.SortedList<>(groups);
     sorted.comparatorProperty().bind(table.comparatorProperty());
     table.setItems(sorted);
     table.setPlaceholder(new EmptyStateView("No matching recipes","Clear the search or adjust the filters. A static index may not contain recipes created by scripts.","Show all recipes",()->{search.clear();mod.getSelectionModel().selectFirst();type.getSelectionModel().selectFirst();modification.getSelectionModel().selectFirst();all();}));
     table.setRowFactory(view -> {
-      final var row = new TableRow<RecipeDefinition>();
+      final var row = new TableRow<RecipeGroupingService.Group>();
       row.setOnMouseClicked(e -> {
-        if (e.getClickCount() == 2 && !row.isEmpty()) edit(row.getItem());
+        if (e.getClickCount() == 2 && !row.isEmpty()) selected().ifPresent(this::edit);
       });
       return row;
     });
     table.setContextMenu(contextMenu());
     table.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> {
       if (restoringSelection) return;
-      if (staticDraft != null && b != null && a != b) {
-        if (!staticDraft.allowClose()) {
-          restoringSelection = true;
-          try { table.getSelectionModel().select(a); }
-          finally { restoringSelection = false; }
-          return;
-        }
-        closeStaticDraft();
+      if(staticDraft!=null&&a!=b) {
+        restoringSelection=true;
+        try {table.getSelectionModel().select(a);}finally{restoringSelection=false;}
+        if(b!=null)leaveFor(b.first());
+        return;
       }
-      if(b!=null)selectionAnchor=b.id();
       if(b!=null)detailTabs.getSelectionModel().selectFirst();
-      select(b);
+      showPage(b,0);
     });
     viewer.setPadding(new Insets(16));
     final var scroll = new ScrollPane(viewer);
@@ -155,6 +167,10 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     split.setDividerPositions(0.48);
     setCenter(split);
     search.textProperty().addListener((o, a, b) -> filter());
+    groupingMode.valueProperty().addListener((o,a,b)->{
+      preferences.putBoolean("groupRecipeResults","Grouped".equals(b));
+      filter();
+    });
     mod.valueProperty().addListener((o, a, b) -> filter());
     type.valueProperty().addListener((o, a, b) -> filter());
     modMode.valueProperty().addListener((o, a, b) -> {
@@ -174,7 +190,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     });
     language.valueProperty().addListener((o,a,b)->{
       if(staticDraft!=null)staticDraft.language(b);
-      displayCache.clear();table.refresh();filter();select(table.getSelectionModel().getSelectedItem());
+      localizeTypeChoice(type);
+      displayCache.clear();table.refresh();filter();select(currentPage);
     });
     all();
   }
@@ -189,6 +206,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         .collect(java.util.stream.Collectors.toUnmodifiableMap(machine->machine.id().toString(),machine->machine.label())));
     displayCache.clear();
     this.machines = List.copyOf(machines);
+    localizeTypeChoice(type);
     runtimeIds = catalog.evidence().keySet();
     showSource();
   }
@@ -226,8 +244,14 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     closeStaticDraft();
     staticDraft = next;
     final var close = new Button("Cancel / Back to recipe");
-    close.setOnAction(event -> { if(next.allowClose()) closeStaticDraft(); });
+    close.setOnAction(event -> next.leaveFor(()->{
+      closeStaticDraft();
+      final var group=table.getSelectionModel().getSelectedItem();
+      final int retained=group==null?-1:findPage(group,currentPage);
+      showPage(group,retained>=0?retained:pageIndex);
+    }));
     next.action(close);
+    if(!creating)pagination(table.getSelectionModel().getSelectedItem()).ifPresent(next::action);
     split.getItems().set(1, next);
   }
 
@@ -293,6 +317,9 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final var evidence=runtime==null?Map.<ResourceLocation,dev.recipeeditor.companionclient.RecipeMergeService.Entry>of():runtime.evidence();
     final var names=displayNames;
     final var candidates=List.copyOf(rows);
+    final boolean grouped="Grouped".equals(groupingMode.getValue());
+    final boolean hideDeleted=grouped&&state.change().isEmpty()
+        &&Set.of("All","Runtime","Effective").contains(sourceFilter.getValue());
     final Runnable evaluate=()->{
       final boolean indexed=!Platform.isFxApplicationThread();
       if(indexed && (indexedNames!=names||!Objects.equals(indexedLanguage,state.language()))) {
@@ -300,34 +327,129 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       }
       final var scopeIds = item == null ? Set.<ResourceLocation>of() : (uses ? editor.effective().findRecipesUsing(kind, item) : editor.effective().findRecipesProducing(kind, item))
           .stream().map(RecipeDefinition::id).collect(java.util.stream.Collectors.toSet());
-      final var accepted=Collections.newSetFromMap(new IdentityHashMap<RecipeDefinition,Boolean>());
+      final var accepted=new ArrayList<RecipeDefinition>();
       for(final var recipe:candidates) {
         if(Thread.currentThread().isInterrupted())return;
         final var observation=evidence.get(recipe.id());
+        if(hideDeleted&&editor.status(recipe.id())==RecipeModificationStatus.DELETED)continue;
         if((item==null||scopeIds.contains(recipe.id())) && (state.type().isEmpty()||recipe.type().displayId().equals(state.type()))
             && (state.mod().isEmpty()||matchesModFilter(recipe,state,observation))
             && (state.change().isEmpty() || (state.change().equals("Conflicts") ? editor.hasConflict(recipe.id()) : editor.status(recipe.id()).name().equals(state.change())))
             && (state.query().isEmpty()||searchTerms(recipe,names,state.language(),observation,indexed).contains(state.query()))) accepted.add(recipe);
       }
+      final long started=System.nanoTime();
+      final var projected=grouping.group(accepted,grouped);
+      logger.debug("Catalogue: {} filtered recipes, {} rows, grouping took {} ms",accepted.size(),projected.size(),
+          java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
       final Runnable apply=()->{
         if(closed||filterRevision!=revision)return;
         final var previous=table.getSelectionModel().getSelectedItem();
+        final var anchor=currentPage;
+        final int previousIndex=pageIndex;
         restoringSelection=true;
         try {
-          filtered.setPredicate(accepted::contains);
-          if(previous!=null && accepted.contains(previous)) table.getSelectionModel().select(previous);
-          else {
-            final var retained=table.getItems().stream().filter(row->row.id().equals(selectionAnchor)).findFirst();
-            if(retained.isPresent())table.getSelectionModel().select(retained.get());
-            else if(!table.getItems().isEmpty() && staticDraft==null) table.getSelectionModel().selectFirst();
-          }
+          updateGroups(projected);
+          final var match=findGroup(anchor).or(()->previous==null||previous.key().isEmpty()?Optional.empty():
+              projected.stream().filter(group->group.key().equals(previous.key())).findFirst());
+          if(match.isPresent())table.getSelectionModel().select(match.orElseThrow());
+          else table.getSelectionModel().selectFirst();
         } finally { restoringSelection=false; }
-        select(table.getSelectionModel().getSelectedItem());
-        updateButtons();
+        if(staticDraft==null){
+          final var retained=table.getSelectionModel().getSelectedItem();
+          final int index=retained==null?-1:findPage(retained,anchor);
+          showPage(retained,index>=0?index:previous!=null&&retained!=null&&previous.key().isPresent()&&previous.key().equals(retained.key())?previousIndex:0);
+        }
       };
       if(Platform.isFxApplicationThread())apply.run();else Platform.runLater(apply);
     };
     if(candidates.size()>2000) pendingFilter=filterWorker.submit(evaluate); else evaluate.run();
+  }
+
+  private void updateGroups(final List<RecipeGroupingService.Group> projected) {
+    int first=0;
+    final int common=Math.min(groups.size(),projected.size());
+    while(first<common&&groups.get(first)==projected.get(first))first++;
+    int oldEnd=groups.size(),newEnd=projected.size();
+    while(oldEnd>first&&newEnd>first&&groups.get(oldEnd-1)==projected.get(newEnd-1)){oldEnd--;newEnd--;}
+    if(oldEnd-first==newEnd-first) {
+      for(int index=first;index<oldEnd;index++)
+        if(groups.get(index)!=projected.get(index))groups.set(index,projected.get(index));
+    }else{
+      groups.remove(first,oldEnd);
+      groups.addAll(first,projected.subList(first,newEnd));
+    }
+  }
+
+  private Optional<RecipeGroupingService.Group> findGroup(final RecipeDefinition recipe) {
+    if(recipe==null)return Optional.empty();
+    RecipeGroupingService.Group byId=null;
+    boolean ambiguous=false;
+    for(final var group:groups)for(final var candidate:group.recipes()) {
+      if(!candidate.id().equals(recipe.id()))continue;
+      if(candidate.source().equals(recipe.source()))return Optional.of(group);
+      if(byId!=null)ambiguous=true;
+      byId=group;
+    }
+    return ambiguous?Optional.empty():Optional.ofNullable(byId);
+  }
+
+  private int findPage(final RecipeGroupingService.Group group,final RecipeDefinition recipe) {
+    if(recipe==null)return -1;
+    int byId=-1;
+    boolean ambiguous=false;
+    for(int index=0;index<group.size();index++){
+      final var candidate=group.recipes().get(index);
+      if(!candidate.id().equals(recipe.id()))continue;
+      if(candidate.source().equals(recipe.source()))return index;
+      if(byId>=0)ambiguous=true;
+      byId=index;
+    }
+    return ambiguous?-1:byId;
+  }
+
+  private void showPage(final RecipeGroupingService.Group group,final int index) {
+    pageIndex=group==null?0:Math.clamp(index,0,group.size()-1);
+    currentPage=group==null?null:group.recipes().get(pageIndex);
+    select(currentPage);
+    updateButtons();
+  }
+
+  private void leaveFor(final RecipeDefinition recipe) {
+    final Runnable show=()->{
+      closeStaticDraft();
+      final var selected=table.getSelectionModel().getSelectedItem();
+      final var group=selected!=null&&findPage(selected,recipe)>=0?selected:findGroup(recipe).orElse(selected);
+      restoringSelection=true;
+      try{table.getSelectionModel().select(group);}finally{restoringSelection=false;}
+      showPage(group,group==null?0:findPage(group,recipe));
+    };
+    if(staticDraft==null)show.run();else staticDraft.leaveFor(show);
+  }
+
+  private Optional<HBox> pagination(final RecipeGroupingService.Group group) {
+    if(group==null||group.size()<2)return Optional.empty();
+    final var previous=new Button("◀");
+    final var next=new Button("▶");
+    previous.setId("recipe-previous-page");next.setId("recipe-next-page");
+    previous.setAccessibleText("Previous recipe");next.setAccessibleText("Next recipe");
+    previous.setDisable(pageIndex==0);next.setDisable(pageIndex==group.size()-1);
+    final int index=pageIndex;
+    previous.setOnAction(event->{if(index>0)leaveFor(group.recipes().get(index-1));});
+    next.setOnAction(event->{if(index+1<group.size())leaveFor(group.recipes().get(index+1));});
+    final var status=new Label("Page "+(pageIndex+1)+" of "+group.size());status.setId("recipe-page-status");
+    final var row=new HBox(8,previous,status,next);row.setAlignment(javafx.geometry.Pos.CENTER);
+    if(group.size()>10){
+      final var jump=new TextField();jump.setPromptText("Page #");jump.setPrefColumnCount(5);
+      jump.setAccessibleText("Go to recipe page");
+      jump.setOnAction(event->{
+        try{
+          final int number=Integer.parseInt(jump.getText().strip());
+          if(number>=1&&number<=group.size())leaveFor(group.recipes().get(number-1));
+        }catch(NumberFormatException ignored){jump.selectAll();}
+      });
+      row.getChildren().add(jump);
+    }
+    return Optional.of(row);
   }
 
   private String value(final ComboBox<String> box) { return box.getSelectionModel().getSelectedIndex()<=0?"":box.getValue(); }
@@ -336,12 +458,11 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final String selected=mod.getValue();
     mod.getItems().clear();
     mod.getItems().add("All");
-    if (modMode.getValue() == RecipeFilterMode.RECIPE_NAMESPACE)
+    final boolean byMod=modMode.getValue()!=RecipeFilterMode.RECIPE_NAMESPACE;
+    if (!byMod)
       rows.stream().map(r -> r.id().namespace()).distinct().sorted().forEach(mod.getItems()::add);
-    else {
-      mod.getItems().add("UNKNOWN");
-      java.util.stream.Stream.concat(editor.originals().recipes().stream(), rows.stream()).flatMap(r -> r.source().sourceModIds().stream()).distinct().sorted().forEach(mod.getItems()::add);
-    }
+    else mod.getItems().addAll(editorDiscovery.installedMods().ids());
+    new ModFilterCells().install(mod,editorDiscovery.installedMods(),()->byMod);
     if(mod.getItems().contains(selected))mod.setValue(selected);else mod.getSelectionModel().selectFirst();
   }
 
@@ -349,7 +470,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
           final dev.recipeeditor.companionclient.RecipeMergeService.Entry observed) {
     if(state.modMode()==RecipeFilterMode.RECIPE_NAMESPACE)return recipe.id().namespace().equals(state.mod());
     final var ids=sourceMods(recipe,observed);
-    return ids.contains(state.mod()) || (state.mod().equals("UNKNOWN")&&ids.isEmpty());
+    return ids.contains(state.mod())||state.mod().equals("minecraft")&&recipe.source().type()==SourceType.VANILLA_ASSET;
   }
 
   private Set<String> sourceMods(final RecipeDefinition recipe,final dev.recipeeditor.companionclient.RecipeMergeService.Entry observed) {
@@ -428,12 +549,12 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   }
 
   private void updateButtons() {
-    final var recipe=table.getSelectionModel().getSelectedItem();
+    final var recipe=currentPage;
     final boolean edit=recipe!=null&&canEdit(recipe);
     final String reason=recipe==null?"Select a recipe":"No verified editable base, or this change is blocked, deleted or linked";
     availability(editButton,edit,reason);
     availability(duplicateButton,recipe!=null&&canDuplicate(recipe),"Select a recipe with a verified copy adapter");
-    availability(deleteButton,edit&&canDelete(recipe),edit?"No verified removal strategy for this instance":reason);
+    availability(deleteButton,recipe!=null&&canDelete(recipe),recipe==null?"Select a recipe":"No verified removal strategy for this instance");
     availability(resetButton,recipe!=null&&editor.canReset(recipe.id()),"No independent change to reset");
   }
 
@@ -444,7 +565,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   }
 
   private Optional<RecipeDefinition> selected() {
-    return Optional.ofNullable(table.getSelectionModel().getSelectedItem());
+    return Optional.ofNullable(currentPage);
   }
 
   private void perform(final Runnable work) {
@@ -457,6 +578,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   }
 
   private void error(final Throwable error) {
+    logger.warn("Recipe operation failed",error);
     if (!closed) new UiTheme().apply(new Alert(Alert.AlertType.ERROR, error.getMessage(), ButtonType.OK)).showAndWait();
   }
 
@@ -484,8 +606,10 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
 
   private void create() {
     final var types = new ComboBox<String>();
+    localizeTypeChoice(types);
     types.getItems().addAll(new RecipeFormService().types());
-    if(new dev.recipeeditor.integrations.gregtech.GregTechIntegration().capabilities(integration).enabled("Visual Editing")
+    if("7.1.4".equals(integration.mods().get("gtceu"))
+        && new dev.recipeeditor.integrations.gregtech.GregTechIntegration().capabilities(integration).enabled("Visual Editing")
         && "2001.6.4-build.120".equals(integration.mods().get("kubejs"))) {
       final var exporter=new dev.recipeeditor.integrations.gregtech.GregTechRecipeExporter();
       machines.stream().filter(machine->!machine.limits().isEmpty()&&exporter.supportsMachine(machine.id().toString()))
@@ -517,6 +641,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   }
 
   private boolean readOnlyModRecipe(final RecipeDefinition recipe) {
+    if(recipe.status()==RecipeParseStatus.UNSUPPORTED&&!recipe.type().displayId().startsWith("gtceu:"))return true;
     if(recipe.type().displayId().startsWith("gtceu:") &&
         !new dev.recipeeditor.integrations.gregtech.GregTechIntegration().capabilities(integration).enabled("Visual Editing"))return true;
     return recipe.type().location().flatMap(moddedAdapters::find).map(adapter->!adapter.capabilities(recipe).supports(dev.recipeeditor.integrations.api.RecipeTypeCapabilities.Feature.CAN_EDIT)).orElse(false);
@@ -533,9 +658,9 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   }
 
   private boolean canDelete(final RecipeDefinition recipe) {
-    if(!canEdit(recipe))return false;
+    if(!editor.canChange(recipe.id()))return false;
     final boolean runtimeBase=editor.authoringBases().findById(recipe.id()).stream().anyMatch(base->base.source().type()==SourceType.RUNTIME);
-    if(!runtimeBase)return true;
+    if(!runtimeBase)return !readOnlyModRecipe(recipe);
     final String kubejs=integration.mods().getOrDefault("kubejs","");
     return recipe.type().displayId().startsWith("gtceu:")?kubejs.equals("2001.6.4-build.120"):
         Set.of("2001.6.4-build.120","2001.6.5-build.26").contains(kubejs);
@@ -651,6 +776,21 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
 
   private RecipeDisplayNameResolver.Display display(final RecipeDefinition recipe){return displayCache.computeIfAbsent(recipe,r->displayNames.resolve(r,language.getValue()));}
 
+  private void localizeTypeChoice(final ComboBox<String> choice) {
+    choice.setCellFactory(list->typeCell());
+    choice.setButtonCell(typeCell());
+  }
+
+  private ListCell<String> typeCell() {
+    return new ListCell<>() {
+      @Override protected void updateItem(final String id,final boolean empty) {
+        super.updateItem(id,empty);
+        setText(empty||id==null?null:id.contains(":")?displayNames.typeName(id,language.getValue()):id);
+        setTooltip(!empty&&id!=null&&id.contains(":")?new Tooltip(id):null);
+      }
+    };
+  }
+
   private String parseStatus(final RecipeDefinition recipe) {
     final var observed=observation(recipe);
     return observed!=null && (recipe.source().type()==SourceType.RUNTIME||sourceFilter.getValue().equals("Runtime"))
@@ -682,21 +822,26 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     return terms;
   }
 
-  private TableColumn<RecipeDefinition,RecipeDefinition> resultColumn() {
-    final var column=new TableColumn<RecipeDefinition,RecipeDefinition>("Result");column.setPrefWidth(280);
+  private TableColumn<RecipeGroupingService.Group,RecipeGroupingService.Group> resultColumn() {
+    final var column=new TableColumn<RecipeGroupingService.Group,RecipeGroupingService.Group>("Result");column.setPrefWidth(280);
     column.setCellValueFactory(cell->new javafx.beans.property.ReadOnlyObjectWrapper<>(cell.getValue()));
-    column.setComparator(Comparator.comparing(recipe->display(recipe).name(),String.CASE_INSENSITIVE_ORDER));
+    column.setComparator(Comparator.comparing(group->display(group.first()).name(),String.CASE_INSENSITIVE_ORDER));
     column.setCellFactory(view->new TableCell<>() {
-      @Override protected void updateItem(final RecipeDefinition recipe,final boolean empty) {
-        super.updateItem(recipe,empty);setText(null);setGraphic(null);setTooltip(null);
-        if(empty||recipe==null)return;
+      @Override protected void updateItem(final RecipeGroupingService.Group group,final boolean empty) {
+        super.updateItem(group,empty);setText(null);setGraphic(null);setTooltip(null);
+        if(empty||group==null)return;
+        final var recipe=group.first();
         final var value=display(recipe);final var title=new Label(value.name()+(value.additionalOutputs()>0?" +"+value.additionalOutputs():""));title.getStyleClass().add("recipe-list-name");
         final var id=new Label(recipe.id().toString());id.getStyleClass().add("muted");id.setMaxWidth(240);id.setTextOverrun(OverrunStyle.ELLIPSIS);
-        final var names=new VBox(4,title,id);final var row=new HBox(10,names);row.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+        final var names=group.size()>1?new VBox(title):new VBox(4,title,id);
+        final var row=new HBox(10,names);row.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
         value.previewOutput().ifPresent(output->editorDiscovery.registry().find(output.id()).stream()
-            .filter(entry->entry.kind()==output.kind()).findFirst().ifPresent(entry->row.getChildren().addFirst(
-                new ResourcePreview(entry,editorDiscovery,textures,36,()->getItem()==recipe,preview->{},output.nbt()))));
-        setGraphic(row);setTooltip(new Tooltip(value.name()+"\nRecipe ID: "+recipe.id()+"\nSerializer: "+recipe.type().displayId()+"\nMachine: "+value.machine()+(value.additionalOutputs()>0?"\nRepresentative output; additional outputs: "+value.additionalOutputs():"")));
+            .filter(entry->entry.kind()==output.kind()).findFirst().ifPresent(entry->{
+                final var image=new ResourcePreview(entry,editorDiscovery,textures,36,()->getItem()==group,preview->{},output.nbt());
+                image.localize(title,language.getValue(),value.additionalOutputs()>0?" +"+value.additionalOutputs():"");
+                row.getChildren().addFirst(image);
+            }));
+        setGraphic(row);setTooltip(new Tooltip(value.name()+(group.size()>1?"\n"+group.size()+" recipes":"\nRecipe ID: "+recipe.id())+"\nType: "+recipe.type().displayId()+"\nMachine: "+value.machine()+(value.additionalOutputs()>0?"\nAdditional outputs: "+value.additionalOutputs():"")));
       }
     });return column;
   }
@@ -711,8 +856,32 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     };
   }
 
-  private TableColumn<RecipeDefinition, String> column(final String title, final java.util.function.Function<RecipeDefinition, String> value, final int width) {
-    final var column = new TableColumn<RecipeDefinition, String>(title);
+  private String aggregate(final RecipeGroupingService.Group group,final java.util.function.Function<RecipeDefinition,String> status) {
+    final String first=status.apply(group.first());
+    return group.recipes().stream().anyMatch(recipe->!first.equals(status.apply(recipe)))?"MIXED":first;
+  }
+
+  private Optional<String> outputChance(final RecipeDefinition recipe) {
+    if(recipe.outputs().size()!=1)return Optional.empty();
+    final var output=recipe.outputs().getFirst();
+    final String raw=output instanceof RecipeOutput.Fixed fixed?fixed.rawDetails():
+        output instanceof RecipeOutput.Capability capability?capability.rawDetails():"";
+    final int defaultScale=runtime!=null&&recipe.type().displayId().startsWith("gtceu:")
+        ?GregTechPresentation.chanceScale(runtime.gtVersion()):0;
+    try {
+      final var parsed=com.google.gson.JsonParser.parseString(raw);
+      if(!parsed.isJsonObject())return Optional.empty();
+      final var details=parsed.getAsJsonObject();
+      if(!details.has("chance"))return Optional.empty();
+      final var max=details.has("maxChance")?details.get("maxChance").getAsBigDecimal():java.math.BigDecimal.valueOf(defaultScale);
+      final var chance=details.has("chance")?details.get("chance").getAsBigDecimal():max;
+      if(max.signum()<=0)return Optional.empty();
+      return Optional.of(new ChanceFormat().percent(chance.divide(max,java.math.MathContext.DECIMAL128))).filter(value->!value.isEmpty());
+    }catch(RuntimeException invalid){return Optional.empty();}
+  }
+
+  private TableColumn<RecipeGroupingService.Group, String> column(final String title, final java.util.function.Function<RecipeGroupingService.Group, String> value, final int width) {
+    final var column = new TableColumn<RecipeGroupingService.Group, String>(title);
     column.setCellValueFactory(cell -> new ReadOnlyStringWrapper(value.apply(cell.getValue())));
     column.setPrefWidth(width);
     return column;
@@ -750,27 +919,38 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     }
     final var presentation=display(recipe);
     final var observed=observation(recipe);
-    viewer.getChildren().addAll(label(presentation.name()),label("Type: "+presentation.type()+" · "+presentation.machine()),label("Recipe ID: "+recipe.id()),label("Recipe status: "+editor.status(recipe.id())+(editor.hasConflict(recipe.id())?" · SOURCE CONFLICT":"")));
+    final boolean gregTech=recipe.type().displayId().startsWith("gtceu:") || observed!=null&&new GregTechRecipeVisualization().supports(observed.runtime());
+    final var machine=machines.stream().filter(row->row.id().toString().equals(recipe.type().displayId())).findFirst();
+    final var viewed=visualDefinition(recipe,gregTech,machine);
+    final var machineName=label(gregTech?"Machine: "+presentation.machine():"Type: "+presentation.type()+" · "+presentation.machine());
+    machineName.setTooltip(new Tooltip(recipe.type().displayId()));
+    final String quantity=gregTech?presentation.previewOutput().map(out->out.kind()==dev.recipeeditor.registry.ResourceKind.FLUID
+        ?" · "+out.amount()+" mB":" · ×"+out.amount()).orElse(""):"";
+    viewer.getChildren().addAll(label(presentation.name()+quantity),machineName,label("Recipe ID: "+recipe.id()),label("Recipe status: "+parseStatus(recipe)+" · "+editor.status(recipe.id())+(editor.hasConflict(recipe.id())?" · SOURCE CONFLICT":"")));
+    final boolean chanceInSlots=viewed.layout().machine().stream().flatMap(layout->layout.groups().stream())
+        .filter(group->group.direction()==RecipeMachineLayout.Direction.OUTPUT)
+        .flatMap(group->group.slots().stream()).anyMatch(slot->!slot.chanceOverlay().isBlank());
+    if(!chanceInSlots)outputChance(recipe).filter(chance->!chance.equals("100%"))
+        .ifPresent(chance->viewer.getChildren().add(label("Base output chance "+chance)));
+    pagination(table.getSelectionModel().getSelectedItem()).ifPresent(viewer.getChildren()::add);
     presentation.previewOutput().ifPresent(output->editorDiscovery.registry().find(output.id()).stream()
         .filter(entry->entry.kind()==output.kind()).findFirst().ifPresent(entry->viewer.getChildren().addFirst(
-            new ResourcePreview(entry,editorDiscovery,textures,48,()->table.getSelectionModel().getSelectedItem()==recipe,preview->{},output.nbt()))));
-    if (recipe.status() == RecipeParseStatus.UNSUPPORTED || recipe.status() == RecipeParseStatus.INVALID)
+            new ResourcePreview(entry,editorDiscovery,textures,48,()->currentPage==recipe,preview->{},output.nbt()))));
+    if (recipe.status() == RecipeParseStatus.INVALID)
       viewer.getChildren().add(label("Semantic view unavailable. See Raw JSON and Diagnostics."));
     else {
-      final var layout=new RecipeLayoutResolver().resolve(recipe);
+      final var layout=new RecipeLayoutResolver().resolve(viewed);
       if(layout.isPresent()) {
         final var drawing=new VBox();
         final var scale=new Spinner<Integer>(40,80,64,8);scale.setPrefWidth(100);scale.setAccessibleText("Recipe slot size in pixels");
-        final Runnable render=()->{final var view=new RecipeLayoutRenderer(layout.get(),editorDiscovery,textures,scale.getValue(),language.getValue(),RecipeLayoutRenderer.Mode.VIEWER,null);view.resourceNavigation(resourceNavigation);drawing.getChildren().setAll(view);};
+        final Runnable render=()->{final var view=new RecipeLayoutRenderer(layout.get(),editorDiscovery,textures,scale.getValue(),language.getValue(),RecipeLayoutRenderer.Mode.VIEWER,null,presentation.machine());view.resourceNavigation(resourceNavigation);drawing.getChildren().setAll(view);};
         scale.valueProperty().addListener((o,a,b)->render.run());render.run();
         viewer.getChildren().addAll(drawing,new HBox(8,new Label("Slot size"),scale));
       } else {
-        viewer.getChildren().add(label("No verified visual layout. Inspect Raw JSON for inputs and outputs."));
-        recipe.properties().forEach(property->viewer.getChildren().add(label(property.name()+": "+property.rawValue())));
+        viewer.getChildren().add(label(gregTech?"Recipe ingredients are unavailable. See Diagnostics.":"No verified visual layout. Inspect Raw JSON for inputs and outputs."));
+        if(!gregTech)recipe.properties().forEach(property->viewer.getChildren().add(label(property.name()+": "+property.rawValue())));
       }
     }
-    final var machine=machines.stream().filter(row->row.id().toString().equals(recipe.type().displayId())).findFirst();
-    machine.ifPresent(row->viewer.getChildren().add(new GregTechMachineSelector(machines,row.id(),ignored->{},false)));
     final var editAction=new Button("Edit recipe");availability(editAction,canEdit(recipe),"No verified editable base");
     editAction.setOnAction(event->edit(recipe));
     final var copyAction=new Button("Duplicate");availability(copyAction,canDuplicate(recipe),"No verified copy adapter");
@@ -783,6 +963,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       jsonPayloads.put("Current project JSON",recipe.rawJson());
     if(observed!=null) {
       jsonPayloads.put("Normalized runtime JSON",observed.runtime().properties().toString());
+      final var codec=observed.runtime().properties().get("codecPayload");
+      if(codec!=null)jsonPayloads.put("GTCEu runtime codec payload",codec.toString());
       for(int i=0;i<observed.staticDefinitions().size();i++)
         jsonPayloads.put("Original static JSON · candidate "+(i+1),observed.staticDefinitions().get(i).rawJson());
     } else if(!recipe.source().internalPath().startsWith("changes/"))jsonPayloads.put("Original JSON",recipe.rawJson());
@@ -791,18 +973,45 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     jsonVersion.getItems().setAll(jsonPayloads.keySet());
     jsonVersion.getSelectionModel().selectFirst();
     final var provenance = currentChange == null ? editor.originals().provenance(recipe.id()) : new dev.recipeeditor.exporters.ExportSourceMapping().resolve(currentChange, editor.authoringBases(), projectFile, editor.hasConflict(recipe.id()));
-    source.setText((observed==null?provenance.describe():"Minecraft: "+runtime.minecraftVersion()+"\n"+observed.provenance().describe()
+    source.setText((observed==null?"Recipe ID: "+recipe.id()+"\n"+provenance.describe():"Minecraft: "+runtime.minecraftVersion()+"\nSnapshot: "+runtime.snapshotId()
+        +"\nRecipe ID: "+recipe.id()+"\nRecipe type: "+observed.runtime().type()+"\nSerializer: "+observed.runtime().serializer()
+        +(gregTech?"\nGTCEu: "+runtime.gtVersion():"")+"\n"+observed.provenance().describe()
         +(currentChange==null?"":"\nProject overlay\n"+provenance.describe())));
     final var messages=new ArrayList<String>();
     messages.add("Parsing: "+parseStatus(recipe));
     messages.add("Edit: "+canEdit(recipe)+" · Duplicate: "+canDuplicate(recipe)+" · Delete: "+canDelete(recipe));
     messages.add("Generated export is validated for the chosen format in the Export Wizard.");
-    recipe.diagnostics().forEach(diagnostic->messages.add(diagnostic.message()));
+    if(gregTech&&!canEdit(recipe))messages.addAll(new dev.recipeeditor.integrations.gregtech.GregTechIntegration()
+        .capabilities(integration).diagnostics());
+    viewed.layout().machine().flatMap(RecipeMachineLayout::geometry)
+        .ifPresent(geometry->messages.add("Layout: "+geometry.source()));
+    viewed.diagnostics().forEach(diagnostic->messages.add(diagnostic.message()));
     if(observed!=null) {
       messages.addAll(observed.diagnostics());
       messages.addAll(observed.runtime().diagnostics());
+      final var extraction=observed.runtime().properties().get("gtExtraction");
+      if(extraction!=null)messages.add("GTCEu extraction: "+extraction);
     }
+    if(gregTech&&observed!=null&&recipe.inputs().isEmpty()&&recipe.outputs().isEmpty())
+      messages.add("The snapshot has no decoded GTCEu ingredient data. Use Runtime → Refresh GregTech Data with an updated Companion.");
+    machine.ifPresent(row->messages.add("GTCEu registry: "+(row.confirmed()?"Captured registry":"Legacy snapshot evidence")
+        +" · Source: "+row.sourceMod()+" · Machines: "+row.registeredMachines().size()+" · Recipes: "+row.recipeCount()
+        +"\nLimits: "+(row.limits().isEmpty()?"Unavailable":new TreeMap<>(row.limits()))
+        +" · KubeJS schema: "+row.metadata().getOrDefault("gt.schemaStatus","UNKNOWN")));
     diagnostics.setText(String.join("\n",messages));
+  }
+
+  private RecipeDefinition visualDefinition(final RecipeDefinition recipe,final boolean gregTech,
+      final Optional<dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog.Machine> machine) {
+    if(!gregTech||recipe.layout().machine().isPresent()||recipe.status()==RecipeParseStatus.INVALID)return recipe;
+    try {
+      final var raw=com.google.gson.JsonParser.parseString(recipe.rawJson());
+      if(!raw.isJsonObject())return recipe;
+      return new GregTechRecipeVisualization().project(recipe.id(),recipe.type().displayId(),raw.getAsJsonObject(),recipe.source(),
+          new GregTechPresentation(machine.map(dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog.Machine::metadata).orElse(Map.of()),
+              runtime==null?integration.mods().getOrDefault("gtceu","UNKNOWN"):runtime.gtVersion()))
+          .orElse(recipe);
+    }catch(com.google.gson.JsonParseException invalid){return recipe;}
   }
 
   private String pretty(final String raw) {
