@@ -19,6 +19,7 @@ import javafx.beans.property.*;
 
 /** Application-scoped inventory pipeline shared by every item surface; all I/O and parsing is off FX. */
 public final class InventoryPreviewProvider implements AutoCloseable {
+    private final org.slf4j.Logger logger=org.slf4j.LoggerFactory.getLogger(InventoryPreviewProvider.class);
     private static final class Shared {private static final InventoryPreviewProvider INSTANCE=new InventoryPreviewProvider();}
     public static InventoryPreviewProvider shared(){return Shared.INSTANCE;}
     private record PendingKey(RegistryIndex registry,Path root,ResourceKind kind,ResourceLocation id,int size,String variant,String nbt,long epoch){}
@@ -206,6 +207,22 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     public record CollectionProgress(int registered,int cached,int missing,int failed,int corrupted,int stale,int processed) {}
     public CollectionProgress collect(final CollectionMode mode,final java.util.function.BooleanSupplier paused,
             final java.util.function.BooleanSupplier cancelled,final java.util.function.Consumer<CollectionProgress> progress)throws Exception{
+        final long started=System.nanoTime();
+        logger.info("Batch preview collection started: {}",mode);
+        try {
+            final var result=collectBatch(mode,paused,cancelled,progress);
+            logger.info("Batch preview collection {}: {} of {} processed, {} cached, {} missing, {} failed, {} corrupted in {} ms",
+                    cancelled.getAsBoolean()?"cancelled":"finished",result.processed(),result.registered(),result.cached(),
+                    result.missing(),result.failed(),result.corrupted(),TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
+            return result;
+        } catch(Exception failure) {
+            logger.warn("Batch preview collection failed",failure);
+            throw failure;
+        }
+    }
+
+    private CollectionProgress collectBatch(final CollectionMode mode,final java.util.function.BooleanSupplier paused,
+            final java.util.function.BooleanSupplier cancelled,final java.util.function.Consumer<CollectionProgress> progress)throws Exception{
         final var scope=snapshot;
         final var active=observed;
         final boolean validate=mode==CollectionMode.VALIDATE;
@@ -234,6 +251,9 @@ public final class InventoryPreviewProvider implements AutoCloseable {
                     : state==PersistentItemPreviews.Status.FAILED||state==PersistentItemPreviews.Status.CORRUPTED)))queue.add(item);
         }
         progress.accept(progress(items.size(),counts,items.size()-queue.size()));
+        logger.debug("Preview cache scan complete: {} candidates, {} queued, {} cached",items.size(),queue.size(),counts[0]);
+        long nextUpdate=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+        int processed=items.size()-queue.size();
         for(int offset=0;offset<queue.size();offset+=4){
             while(paused.getAsBoolean()&&!cancelled.getAsBoolean())Thread.sleep(150);
             if(cancelled.getAsBoolean())break;
@@ -256,11 +276,16 @@ public final class InventoryPreviewProvider implements AutoCloseable {
                 final var after=disk.read(scope.key(),diskKey(item),item.size(),token).status();
                 counts[before.ordinal()]--;counts[after.ordinal()]++;
             }
-            progress.accept(progress(items.size(),counts,items.size()-queue.size()+offset+batch.size()));
+            processed+=batch.size();
+            progress.accept(progress(items.size(),counts,processed));
+            if(System.nanoTime()>=nextUpdate){
+                logger.debug("Preview collection processed {} of {} candidates",processed,items.size());
+                nextUpdate=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+            }
             Thread.sleep(150);
         }
         notifyViews();
-        return progress(items.size(),counts,cancelled.getAsBoolean()?0:items.size());
+        return progress(items.size(),counts,processed);
     }
     private CollectionProgress progress(final int size,final int[] counts,final int processed){
         return new CollectionProgress(size,counts[0],counts[1],counts[4],counts[3],counts[2],processed);

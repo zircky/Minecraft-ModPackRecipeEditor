@@ -37,6 +37,7 @@ public final class DefaultStaticAnalysisService implements StaticAnalysisService
     }
     private DiscoveryResult analyze(final ModpackDefinition pack,final Consumer<ImportProgress> progress) {
         final long start=System.nanoTime(); final var diagnostics=new ArrayList<ImportDiagnostic>();
+        logger.info("Indexing started for {}",pack.selectedDirectory().getFileName());
         report(progress,"Indexing modpack...",0);
         final var selected = compatibility.find(pack.minecraftVersion().value());
         if (selected.isEmpty())
@@ -71,6 +72,7 @@ public final class DefaultStaticAnalysisService implements StaticAnalysisService
         return result;
     }
     private void report(final Consumer<ImportProgress> consumer,final String stage,final double fraction) {
+        logger.debug("{} ({}%)",stage,Math.round(fraction*100));
         SafeFiles.checkCancelled(); consumer.accept(new ImportProgress(stage,0,0,fraction));
     }
     @Override public void close() { active.forEach(DiscoveryOperation::cancel); worker.shutdownNow(); }

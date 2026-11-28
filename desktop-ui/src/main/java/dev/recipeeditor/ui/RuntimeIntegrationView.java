@@ -19,6 +19,7 @@ import javafx.scene.layout.*;
 import javafx.stage.FileChooser;
 
 public final class RuntimeIntegrationView extends BorderPane implements AutoCloseable {
+    private final org.slf4j.Logger logger=org.slf4j.LoggerFactory.getLogger(RuntimeIntegrationView.class);
     private java.util.function.BooleanSupplier openRecipes=()->false;
     private final InventoryPreviewProvider previews;
     private volatile boolean collectionPaused,collectionCancelled;
@@ -191,6 +192,8 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         final var selected=pack;
         if(selected==null)return;
         busy(true);
+        final long started=System.nanoTime();
+        logger.info("Opening cached runtime snapshot");
         CompletableFuture.supplyAsync(()->{
             final var key=fingerprint(selected);
             try {
@@ -202,6 +205,8 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
             if(closed||pack!=selected)return;
             busy(false);
             if(failure!=null){error(failure);return;}
+            logger.info("Cached runtime snapshot loaded: {} recipes in {} ms",loaded.snapshot().recipes().size(),
+                    java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
             accept(loaded.snapshot(),loaded.path(),true);
         }));
     }
@@ -354,7 +359,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     private void buttons(){refreshGregTech.setDisable(busy||collecting||pack==null||!connection.gregTechRefreshAvailable());
         collectors.forEach(button->button.setDisable(collecting||busy||
             !(button.getText().equals("Validate Preview Cache")?previews.canValidate():previews.canCollect())||button.getText().equals("Refresh Localized Names")&&!connection.itemLocalizationAvailable()));previewAvailability.setText("Item preview: "+connection.previewUnavailableReason()+"\n"+connection.capabilitySummary());view.setDisable(busy||snapshot==null);final var s=connection.status();connect.setDisable(busy||s==CompanionConnectionStatus.CONNECTING||s==CompanionConnectionStatus.SYNCHRONIZING);disconnect.setDisable(s==CompanionConnectionStatus.DISCONNECTED);sync.setDisable(busy||collecting||s!=CompanionConnectionStatus.CONNECTED);cancel.setDisable(s!=CompanionConnectionStatus.SYNCHRONIZING);load.setDisable(busy);offline.setDisable(busy||pack==null);session.setDisable(busy);}
-    private void error(final Throwable failure){Throwable cause=failure;while(cause.getCause()!=null)cause=cause.getCause();diagnostics.appendText("\n"+cause.getClass().getSimpleName()+": "+cause.getMessage());status.setText(connection.status()+" — synchronization failed/cancelled; previous complete snapshot retained");}
+    private void error(final Throwable failure){logger.warn("Runtime operation failed; previous complete snapshot retained",failure);Throwable cause=failure;while(cause.getCause()!=null)cause=cause.getCause();diagnostics.appendText("\n"+cause.getClass().getSimpleName()+": "+cause.getMessage());status.setText(connection.status()+" — synchronization failed/cancelled; previous complete snapshot retained");}
     private TableColumn<RuntimeData.Registry,String> column(final String name,final java.util.function.Function<RuntimeData.Registry,String> text,final int width){final var c=new TableColumn<RuntimeData.Registry,String>(name);c.setCellValueFactory(v->new ReadOnlyStringWrapper(text.apply(v.getValue())));c.setPrefWidth(width);return c;}
     @Override public void close(){closed=true;collectionCancelled=true;connection.removeListener(previewListener);if(previewRequest!=null)previewRequest.cancel(false);connection.disconnect();storage.shutdown();}
 }

@@ -29,9 +29,11 @@ public final class DefaultModpackImportService implements ModpackImportService {
         Objects.requireNonNull(directory); Objects.requireNonNull(progress);
         final var result = new CompletableFuture<ModpackImportResult>();
         final var task = new FutureTask<Void>(() -> {
-            try { result.complete(importDirectory(directory,progress)); }
-            catch (CancellationException error) { result.cancel(false); }
-            catch (Exception error) { logger.warn("Import failed: {}",directory,error); result.completeExceptionally(error); }
+            try (var operation = org.slf4j.MDC.putCloseable("operationId", UUID.randomUUID().toString())) {
+                try { result.complete(importDirectory(directory,progress)); }
+                catch (CancellationException error) { result.cancel(false); }
+                catch (Exception error) { logger.warn("Import failed: {}",directory,error); result.completeExceptionally(error); }
+            }
             return null;
         });
         final var operation = new ImportOperation() {
@@ -45,6 +47,8 @@ public final class DefaultModpackImportService implements ModpackImportService {
         return operation;
     }
     private ModpackImportResult importDirectory(final Path directory, final Consumer<ImportProgress> progress) throws IOException {
+        final long started=System.nanoTime();
+        logger.info("Import started for {}",directory.getFileName());
         report(progress,"Detecting modpack...",0,0,0);
         final var detected = new ModpackDetector().detect(directory);
         if (!detected.recognized()) throw new IOException(detected.diagnostics().getLast().message());
@@ -55,11 +59,14 @@ public final class DefaultModpackImportService implements ModpackImportService {
         final var minecraft = new MinecraftVersionDetector().detect(evidence,diagnostics);
         report(progress,"Detecting mod loader...",0,0,0.1);
         final var loader = new ModLoaderDetector().detect(evidence,diagnostics);
+        logger.debug("Detected Minecraft {} and loader {}",minecraft.value(),loader.type());
         report(progress,"Scanning JAR files...",0,0,0.15);
         final var jars = listJars(detected);
+        logger.debug("{} mod archives found",jars.size());
         final var results = new ArrayList<ModScanResult>();
         final var budget = new ModScanner.ReadBudget(limits.maxTotalMetadataBytes());
         for (int i = 0; i < jars.size(); i++) {
+            if(i>0&&i%100==0)logger.debug("Scanned {} of {} archives",i,jars.size());
             report(progress,"Parsing mod metadata...",i,jars.size(),0.2 + 0.65 * i / Math.max(1,jars.size()));
             if (budget.exhausted()) {
                 diagnostics.add(new ImportDiagnostic(ScanStatus.ERROR,"Import","Total metadata budget exhausted; remaining JARs were not scanned"));
@@ -72,7 +79,7 @@ public final class DefaultModpackImportService implements ModpackImportService {
         final var pack = new ModpackDefinition(detected.selectedDirectory(),detected.gameDirectory(),detected.structure(),minecraft,loader,results);
         diagnostics.addAll(new DependencyValidator().validate(pack.mods(),loader));
         report(progress,"Finishing import...",results.size(),jars.size(),1);
-        logger.info("Imported {}: Minecraft {}, loader {}, {} JARs, {} mod definitions", directory,minecraft.value(),loader.type(),results.size(),pack.mods().size());
+        logger.info("Imported {}: Minecraft {}, loader {}, {} JARs, {} mod definitions in {} ms", directory.getFileName(),minecraft.value(),loader.type(),results.size(),pack.mods().size(),TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
         return new ModpackImportResult(pack,diagnostics);
     }
     private List<Path> listJars(final DetectionResult detected) throws IOException {

@@ -56,7 +56,13 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
     public String companionVersion(){return companionVersion;}
     public void addListener(final Consumer<CompanionConnectionStatus> listener){listeners.add(listener);}
     public void removeListener(final Consumer<CompanionConnectionStatus> listener){listeners.remove(listener);}
-    private void state(final CompanionConnectionStatus value){status=value;listeners.forEach(listener->listener.accept(value));}
+    private final org.slf4j.Logger logger=org.slf4j.LoggerFactory.getLogger(CompanionConnectionService.class);
+    private void state(final CompanionConnectionStatus value){
+        final var previous=status;
+        status=value;
+        if(previous!=value)logger.info("Desktop Companion connection {} → {}",previous,value);
+        listeners.forEach(listener->listener.accept(value));
+    }
     public CompletableFuture<Void> connect(final Path sessionFile){return connect(sessionFile,null);}
     private final java.util.concurrent.atomic.AtomicLong connectionRevision=new java.util.concurrent.atomic.AtomicLong();
     public CompletableFuture<Void> connect(final Path sessionFile,final Path expectedInstance){
@@ -102,6 +108,7 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
         rendererState="UNKNOWN";snapshotReady=false;lastPreviewError="";previewContext="";clientLanguage="";
         companionVersion=ProtocolCodec.required(response,"companionVersion");
         updateCapabilities(response);
+        logger.info("Companion handshake complete: version {}, protocol {}, capabilities {}",companionVersion,connectionProtocol,capabilityIds);
         connected();
     }
     public boolean itemPreviewsAvailable(){return status==CompanionConnectionStatus.CONNECTED&&previewsSupported;}
@@ -185,8 +192,10 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
     }
     public CompletableFuture<Snapshot> synchronize(final Consumer<String> progress) {
         return CompletableFuture.supplyAsync(()->{
+            final long started=System.nanoTime();
             try {
                 if(status!=CompanionConnectionStatus.CONNECTED)throw new IOException("Connect before synchronization");cancelled=false;state(CompanionConnectionStatus.SYNCHRONIZING);
+                logger.info("Runtime snapshot collection started");
                 final long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(300);
                 final var registries=dataset(MessageType.GET_REGISTRIES,MessageType.REGISTRY_DATA,Registry.class,progress,deadline,256L*1024*1024);
                 final var tags=dataset(MessageType.GET_TAGS,MessageType.TAG_DATA,Tag.class,progress,deadline,256L*1024*1024-registries.completion().get("bytes").getAsLong());
@@ -203,6 +212,9 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
                 final var diagnostics=new ArrayList<String>();base.getAsJsonArray("diagnostics").forEach(d->diagnostics.add(d.getAsString()));
                 if(!materialsSupported)diagnostics.add("Companion does not support materials-v1; material catalog requires an updated Companion");
                 final var result=new Snapshot(materialsSupported?2:1,ProtocolCodec.required(base,"snapshotId"),true,environment,registries.records(),tags.records(),recipes.records(),mods.records(),diagnostics,materials==null?List.of():materials.records());
+                logger.info("Runtime snapshot collected: {} registry records, {} tags, {} recipes, {} mods, {} materials in {} ms",
+                        result.registries().size(),result.tags().size(),result.recipes().size(),result.mods().size(),result.materials().size(),
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
                 connected();return result;
             }catch(Exception failure){fail(failure);throw new AssertionError("unreachable");}
             finally{if(status==CompanionConnectionStatus.SYNCHRONIZING){closeSocket();state(cancelled?CompanionConnectionStatus.DISCONNECTED:CompanionConnectionStatus.ERROR);}}
@@ -215,9 +227,11 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
     public CompletableFuture<Snapshot> refreshGregTech(final Snapshot base,final Consumer<String> progress) {
         return CompletableFuture.supplyAsync(()->{
             if(!gregTechRefreshAvailable())throw new CompletionException(new IOException("Connect an updated Companion for GTCEu refresh"));
+            final long started=System.nanoTime();
             try {
                 cancelled=false;
                 state(CompanionConnectionStatus.SYNCHRONIZING);
+                logger.info("GTCEu runtime refresh started");
                 final var data=dataset(MessageType.GET_GTCEU,MessageType.GTCEU_DATA,GregTechRow.class,progress,
                         System.nanoTime()+TimeUnit.SECONDS.toNanos(300),256L*1024*1024);
                 final var meta=data.completion();
@@ -238,6 +252,8 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
                     meta.getAsJsonArray("mods").forEach(row->mods.add(ProtocolCodec.GSON.fromJson(row,Mod.class)));
                     merged=refresh.standalone(id,environment,data.records(),diagnostics,mods);
                 } else merged=refresh.merge(base,id,environment,data.records(),diagnostics);
+                logger.info("GTCEu runtime refresh completed: {} evidence records, {} diagnostics in {} ms",data.records().size(),
+                        diagnostics.size(),TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
                 connected();
                 return merged;
             } catch(Exception failure) { fail(failure);throw new AssertionError("unreachable"); }
@@ -246,6 +262,7 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
 
     private <T> RecordTransfer.Received<T> dataset(final MessageType request,final MessageType response,final Class<T> type,final Consumer<String> progress,final long deadline,final long byteBudget)throws IOException {
         if(cancelled)throw new InterruptedIOException("Synchronization cancelled");progress.accept("Receiving "+request.name());final String id=UUID.randomUUID().toString();
+        logger.debug("Runtime request {} awaiting {}",request,response);
         final var payload=new JsonObject();
         if(request==MessageType.GET_REGISTRIES&&gregTechRefreshSupported)payload.addProperty("includeGregTechMachines",true);
         codec.write(socket.getOutputStream(),new ProtocolMessage(request,id,payload));
@@ -269,7 +286,7 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
         }
     }
     private synchronized void connected(){if(cancelled||socket==null||socket.isClosed())throw new CancellationException("Connection cancelled");state(CompanionConnectionStatus.CONNECTED);}
-    private void fail(final Exception failure){closeSocket();state(cancelled?CompanionConnectionStatus.DISCONNECTED:CompanionConnectionStatus.ERROR);throw new CompletionException(cancelled?new CancellationException("Synchronization cancelled"):failure);}
+    private void fail(final Exception failure){if(!cancelled)logger.warn("Desktop Companion request failed ({})",failure.getClass().getSimpleName());closeSocket();state(cancelled?CompanionConnectionStatus.DISCONNECTED:CompanionConnectionStatus.ERROR);throw new CompletionException(cancelled?new CancellationException("Synchronization cancelled"):failure);}
     public synchronized void disconnect(){connectionRevision.incrementAndGet();cancelled=true;closeSocket();previewInstance=null;previewFutures.forEach(f->f.completeExceptionally(new CancellationException("Preview connection closed")));previewFutures.clear();state(CompanionConnectionStatus.DISCONNECTED);}
     public void cancelSynchronization(){disconnect();}
     private void closeSocket(){final var current=socket;socket=null;if(current!=null)try{current.close();}catch(IOException ignored){}}

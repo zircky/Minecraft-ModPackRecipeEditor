@@ -6,6 +6,7 @@ import java.util.concurrent.*;
 import java.util.function.Consumer;
 
 public final class RecipeExportService implements AutoCloseable {
+    private final org.slf4j.Logger logger=org.slf4j.LoggerFactory.getLogger(RecipeExportService.class);
     private final ExecutorService worker=Executors.newSingleThreadExecutor(Thread.ofVirtual().name("recipe-export-",0).factory());
     private final ExportPlanner planner;private final ExportFileWriter writer;private final ExportMetadataStore metadata;
     public RecipeExportService(final ExportPlanner planner){this(planner,new ExportFileWriter(),new ExportMetadataStore());}
@@ -16,6 +17,9 @@ public final class RecipeExportService implements AutoCloseable {
     public ExportOperation export(final ExportPlan preview,final Consumer<ExportProgress> progress) {
         final var control=new ExportControl();
         final var future=CompletableFuture.supplyAsync(()-> {
+            final long started=System.nanoTime();
+            logger.info("Export started: {} changes, {} files, strategies {}",preview.recipes().size(),preview.files().size(),
+                    preview.recipes().stream().map(PlannedRecipe::format).collect(java.util.stream.Collectors.toSet()));
             final var diagnostics=new ArrayList<ExportDiagnostic>();
             try {
                 control.check();progress.accept(new ExportProgress("Revalidating preview and sources",0.05,false));
@@ -24,9 +28,15 @@ public final class RecipeExportService implements AutoCloseable {
                 final var context=preview.request().context();final var hashes=new TreeMap<String,String>();preview.files().forEach((path,text)->hashes.put(path,ExportText.hash(text)));
                 final var manifest=new ExportManifest(context.profile().id(),context.profile().targetDirectory().toRealPath(),preview.recipes().stream().map(PlannedRecipe::format).collect(java.util.stream.Collectors.toSet()),context.modpack().minecraftVersion().value(),java.time.Instant.now(),hashes,preview.recipes().stream().map(r->r.change().id().toString()).toList(),"GENERATED_RUNTIME_UNVERIFIED");
                 writer.write(preview,control,progress,()->metadata.commit(context.projectFile(),context.profile(),manifest));
+                logger.info("Export finished: {} files in {} ms",hashes.size(),TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
                 diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.INFO,ExportDiagnostic.Code.EXPORT_SUCCESS,"Generated files and saved export manifest; loading in Minecraft has not been tested",List.of(),context.profile().preferredFormat(),"Validate in an isolated Minecraft instance"));
                 return new ExportResult(ExportResult.Status.SUCCESS,diagnostics,List.of(manifest));
-            }catch(Exception failure){final boolean cancelled=failure instanceof CancellationException;diagnostics.add(new ExportDiagnostic(cancelled?ExportDiagnostic.Level.INFO:ExportDiagnostic.Level.ERROR,cancelled?ExportDiagnostic.Code.EXPORT_CANCELLED:ExportDiagnostic.Code.EXPORT_WRITE_FAILED,failure.getMessage(),List.of(),preview.request().context().profile().preferredFormat(),"Review diagnostics; recovery data is retained if rollback could not finish"));return new ExportResult(cancelled?ExportResult.Status.CANCELLED:failure instanceof ExportFileWriter.RecoveryRequiredException?ExportResult.Status.RECOVERY_REQUIRED:ExportResult.Status.FAILED,diagnostics,List.of());}
+            }catch(Exception failure){
+                final boolean cancelled=failure instanceof CancellationException;
+                if(cancelled)logger.info("Export cancelled");else logger.warn("Export failed",failure);
+                diagnostics.add(new ExportDiagnostic(cancelled?ExportDiagnostic.Level.INFO:ExportDiagnostic.Level.ERROR,cancelled?ExportDiagnostic.Code.EXPORT_CANCELLED:ExportDiagnostic.Code.EXPORT_WRITE_FAILED,failure.getMessage(),List.of(),preview.request().context().profile().preferredFormat(),"Review diagnostics; recovery data is retained if rollback could not finish"));
+                return new ExportResult(cancelled?ExportResult.Status.CANCELLED:failure instanceof ExportFileWriter.RecoveryRequiredException?ExportResult.Status.RECOVERY_REQUIRED:ExportResult.Status.FAILED,diagnostics,List.of());
+            }
         },worker);
         return new ExportOperation(){public CompletableFuture<ExportResult> result(){return future;}public boolean cancel(){return control.cancel();}public boolean applying(){return control.applying();}};
     }
