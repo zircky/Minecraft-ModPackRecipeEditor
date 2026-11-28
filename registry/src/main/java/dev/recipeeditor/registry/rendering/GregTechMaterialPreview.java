@@ -20,7 +20,9 @@ public final class GregTechMaterialPreview {
         final var materials=index.materials().stream().filter(m->m.forms().stream().anyMatch(f->f.kind()==ResourceKind.ITEM&&f.resourceId().equals(item))).toList();
         if(materials.size()!=1)throw error("No unique runtime Material form: "+item);
         final var material=materials.getFirst();final var metadata=material.metadata();
-        if(!"gtceu-materials-8-e24b238".equals(metadata.get("adapter"))||!"gtceu-e24b238-layer-argb-v1".equals(metadata.get("preview.rules")))throw error("Fresh GT8 material color/template snapshot required");
+        final String adapter=metadata.getOrDefault("adapter","unknown");
+        if(!"gtceu-materials-8-e24b238".equals(adapter)||!"gtceu-e24b238-layer-argb-v1".equals(metadata.get("preview.rules")))
+            throw error("Material evidence "+adapter+" has no verified static geometry/tint contract. Capture the registered stack with Minecraft Client.");
         final var forms=read(metadata.get("preview.forms"));final var form=forms.path(item.toString());
         final String type=form.path("iconType").asText();if(!type.matches("[a-z0-9_]+"))throw error("Missing verified MaterialIconType");
         final boolean ore=form.has("oreBaseModel");final var sets=read(metadata.get("preview.iconSets"));
