@@ -3,19 +3,36 @@ package dev.recipeeditor.ui;
 import dev.recipeeditor.companionprotocol.ItemPreviewRequest;
 import dev.recipeeditor.recipeengine.RecipeDefinition;
 import dev.recipeeditor.recipeengine.RecipeOutput;
+import dev.recipeeditor.recipeengine.IngredientDefinition;
 import java.util.*;
 
 final class RecipePreviewVariants {
-    List<ItemPreviewRequest> collect(final List<RecipeDefinition> recipes){
+    List<ItemPreviewRequest> collect(final List<RecipeDefinition> recipes){return collect(recipes,List.of());}
+    List<ItemPreviewRequest> collect(final List<RecipeDefinition> recipes,final List<RecipeDefinition> observed){
         final var result=new LinkedHashSet<ItemPreviewRequest>();
+        collect(recipes,result);
+        collect(observed,result);
+        return List.copyOf(result);
+    }
+    private void collect(final List<RecipeDefinition> recipes,final Set<ItemPreviewRequest> result){
         for(final var recipe:recipes){
+            recipe.inputs().forEach(input->ingredient(input,result,0));
+            recipe.layout().slots().values().forEach(input->ingredient(input,result,0));
             for(final var output:recipe.outputs()){
                 if(output instanceof RecipeOutput.Fixed fixed)add(fixed.rawDetails(),result);
                 if(output instanceof RecipeOutput.Capability capability&&capability.capability().equals("item"))add(capability.rawDetails(),result);
             }
             recipe.layout().machine().ifPresent(layout->layout.groups().forEach(group->group.slots().forEach(slot->add(slot.rawJson(),result))));
         }
-        return List.copyOf(result);
+    }
+    private void ingredient(final IngredientDefinition input,final Set<ItemPreviewRequest> result,final int depth){
+        if(depth>16)return;
+        switch(input){
+            case IngredientDefinition.Alternatives alternatives -> alternatives.choices().forEach(child->ingredient(child,result,depth+1));
+            case IngredientDefinition.Sized sized -> {add(sized.rawJson(),result);ingredient(sized.ingredient(),result,depth+1);}
+            case IngredientDefinition.Custom custom -> add(custom.rawJson(),result);
+            default -> { }
+        }
     }
     private void add(final String raw,final Set<ItemPreviewRequest> result){
         if(!raw.contains("\"nbt"))return;

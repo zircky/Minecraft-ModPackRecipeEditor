@@ -354,6 +354,7 @@ public final class MainWindow {
         return prepared;
       }, prepared -> {
         if (closed || request != generation) return;
+        final boolean openingSavedProject=pendingProject!=null;
         if (recipes != null) recipes.close();
         discovered = result;
         editor = prepared;
@@ -376,6 +377,7 @@ public final class MainWindow {
         runtime.addDiagnostic(new ResourceBrowserViewModel(result.registry()).modAudit(result.installedMods()));
         status.setText("Completed: " + result.registry().entries().size() + " resources, " + result.recipes().recipes().size() + " recipes · " + editor.conflicts().size() + " blocked changes");
         notifications.show(editor.conflicts().isEmpty()?NotificationBanner.Kind.SUCCESS:NotificationBanner.Kind.WARNING,status.getText());
+        if(openingSavedProject)runtime.openCachedIfAvailable();
       }, failure -> finishError(false, "Restore project", failure));
     }));
   }
@@ -614,12 +616,12 @@ public final class MainWindow {
           snapshot.environment().sourceInstance()+" @ "+snapshot.environment().collectedAt());
       return new RuntimeMerge(registry, recipes, catalog,
               new dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog().load(snapshot),
-              fingerprint,new RecipePreviewVariants().collect(current.effective().recipes()));
+              fingerprint,new RecipePreviewVariants().collect(current.effective().recipes(),catalog.visible().recipes()));
     }, merged -> {
       setBusy(false);
       if (closed || request != generation || editor != current) return;
-      dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared().bindSnapshot(merged.registry().preferred(),snapshot,merged.fingerprint());
-      dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared().recipeVariants(merged.variantPreviews());
+      dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared().bindSnapshot(merged.registry().preferred(),snapshot,merged.fingerprint(),merged.variantPreviews());
+      runtime.previewCatalogBound();
       final var unified = new DiscoveryResult(source.selectedRoot(), merged.registry().preferred(), new RecipeIndex(source.recipes().recipes(), merged.registry().runtimeTags()), source.diagnostics(), source.elapsedMillis(),source.installedMods());
       if (resources != null) resources.deactivate();
       if (materials != null) materials.deactivate();
