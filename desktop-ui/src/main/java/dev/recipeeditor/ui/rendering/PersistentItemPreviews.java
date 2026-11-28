@@ -96,7 +96,8 @@ final class PersistentItemPreviews {
     static Status failureStatus(final String diagnostic) {
         return switch(diagnostic) {
             case "CLIENT_PREVIEW_QUEUE_FULL","PNG_ENCODER_BUSY","RESOURCE_PACK_CHANGED","RESOURCE_RELOAD_IN_PROGRESS",
-                    "CLIENT_MODULE_PENDING","RESOURCE_INITIALIZATION_PENDING","CLIENT_DISCONNECTED" -> Status.TEMPORARILY_UNAVAILABLE;
+                    "CLIENT_MODULE_PENDING","RESOURCE_INITIALIZATION_PENDING","CLIENT_DISCONNECTED",
+                    "NATIVE_MEMORY_EXHAUSTED","VERTEX_BUFFER_UNAVAILABLE" -> Status.TEMPORARILY_UNAVAILABLE;
             case "EMPTY_DEFAULT_STACK","MISSING_BAKED_ITEM_MODEL" -> Status.UNSUPPORTED;
             default -> Status.FAILED;
         };

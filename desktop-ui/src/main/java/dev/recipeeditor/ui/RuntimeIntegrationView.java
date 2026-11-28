@@ -22,6 +22,12 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     private final org.slf4j.Logger logger=org.slf4j.LoggerFactory.getLogger(RuntimeIntegrationView.class);
     private java.util.function.BooleanSupplier openRecipes=()->false;
     private final InventoryPreviewProvider previews;
+    private final ExecutorService previewCollection=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(1),Thread.ofVirtual().name("preview-collection",0).factory());
+    private enum CollectionState { IDLE, PREPARING, COLLECTING, PAUSED, WAITING_FOR_CLIENT, RECONNECTING, COMPLETED, COMPLETED_WITH_ERRORS, CANCELLED, FAILED }
+    private CollectionState collectionState=CollectionState.IDLE;
+    private InventoryPreviewProvider.CollectionMode interruptedMode;
+    private boolean reconnecting,automaticRecoveryUsed;
     private volatile boolean collectionPaused,collectionCancelled;
     private boolean collecting;
     private boolean previewCatalogBound,validateNewCatalog,repairRequested;
@@ -30,6 +36,8 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     private final CheckBox autoRepair=new CheckBox("Repair missing previews after connecting");
     private final Label coverageStatus=new Label("Open a compatible Runtime Snapshot to measure preview coverage.");
     private final ProgressBar coverageProgress=new ProgressBar(0);
+    private final Label collectionStatus=new Label("Preview Collection · IDLE");
+    private final Button pause=new Button("Pause"),resume=new Button("Resume"),stop=new Button("Cancel");
     private final TextArea coverageBreakdown=new TextArea();
     private final java.util.List<Button> collectors=new ArrayList<>();
 
@@ -90,21 +98,22 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         coverageProgress.setMaxWidth(Double.MAX_VALUE);
         coverageBreakdown.setEditable(false);
         autoRepair.selectedProperty().addListener((observable,previous,selected)->{if(selected){lastRepairContext="";startPreviewWork();}});
-        final var pause=new Button("Pause");
-        final var resume=new Button("Resume");
-        final var stop=new Button("Cancel");
+        collectionStatus.setWrapText(true);
         final var actions=new FlowPane(8,8);
         final var names=List.of("Collect All Missing Previews","Retry Failed Previews","Refresh Incompatible Previews","Validate Preview Cache","Refresh Localized Names");
         for(final var mode:InventoryPreviewProvider.CollectionMode.values()){
             final var button=new Button(names.get(mode.ordinal()));
             collectors.add(button);actions.getChildren().add(button);
-            button.setOnAction(event->startCollection(mode));
+            button.setOnAction(event->{if(mode!=InventoryPreviewProvider.CollectionMode.VALIDATE)automaticRecoveryUsed=false;startCollection(mode);});
         }
-        pause.setOnAction(event->collectionPaused=true);
-        resume.setOnAction(event->collectionPaused=false);
-        stop.setOnAction(event->{collectionCancelled=true;collectionPaused=false;repairRequested=false;autoRepair.setSelected(false);});
+        pause.setOnAction(event->{collectionPaused=true;setCollectionState(CollectionState.PAUSED,"Paused by user");buttons();});
+        resume.setOnAction(event->resumePreviewCollection());
+        stop.setOnAction(event->{
+            collectionCancelled=true;collectionPaused=false;repairRequested=false;interruptedMode=null;autoRepair.setSelected(false);
+            setCollectionState(CollectionState.CANCELLED,"Saved previews retained");buttons();
+        });
         actions.getChildren().addAll(pause,resume,stop);
-        final var content=new VBox(12,actions,autoRepair,coverageProgress,coverageStatus,coverageBreakdown);
+        final var content=new VBox(12,actions,autoRepair,collectionStatus,coverageProgress,coverageStatus,coverageBreakdown);
         VBox.setVgrow(coverageBreakdown,Priority.ALWAYS);
         final var tab=new Tab("Preview Cache",content);tab.setClosable(false);
         return tab;
@@ -116,6 +125,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         validateNewCatalog=true;
         collectionCancelled=true;
         lastRepairContext="";
+        if(interruptedMode!=null)setCollectionState(CollectionState.PAUSED,"Saved previews retained · Connect a compatible client and use Resume");
         startPreviewWork();
     }
 
@@ -123,9 +133,10 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         if(closed||!previewCatalogBound)return;
         final var live=previews.collectionContext();
         if(live.isEmpty())lastRepairContext="";
-        if(busy||collecting)return;
+        if(busy||collecting||reconnecting||interruptedMode!=null)return;
         if((repairRequested||autoRepair.isSelected())&&live.isPresent()&&!live.get().equals(lastRepairContext)){
             validateNewCatalog=false;
+            automaticRecoveryUsed=false;
             startCollection(InventoryPreviewProvider.CollectionMode.MISSING);
         }else if(validateNewCatalog){
             validateNewCatalog=false;
@@ -134,30 +145,103 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     }
 
     private void startCollection(final InventoryPreviewProvider.CollectionMode mode){
-        if(collecting||!previewCatalogBound)return;
+        if(closed||collecting||reconnecting||busy||!previewCatalogBound)return;
+        if(mode!=InventoryPreviewProvider.CollectionMode.VALIDATE){
+            final var blocker=previews.collectionBlocker();
+            if(blocker.isPresent()){
+                interruptedMode=mode;
+                setCollectionState(CollectionState.WAITING_FOR_CLIENT,blocker.get());
+                buttons();return;
+            }
+            interruptedMode=null;
+        }
         if(mode==InventoryPreviewProvider.CollectionMode.MISSING)previews.collectionContext().ifPresent(context->lastRepairContext=context);
         collecting=true;
         collectionPaused=false;
         collectionCancelled=false;
         coverageProgress.setProgress(-1);
-        coverageStatus.setText("Validating persisted previews…");
+        setCollectionState(CollectionState.PREPARING,"Checking saved previews");
         final long request=previewCatalogRevision;
+        final String sessionAtStart=connection.previewSessionId();
         buttons();
         CompletableFuture.supplyAsync(()->{
             try{return previews.collect(mode,()->collectionPaused,()->collectionCancelled,report->Platform.runLater(()->{
-                if(!closed&&request==previewCatalogRevision)showCoverage(report,false);
+                if(!closed&&request==previewCatalogRevision){
+                    if(!collectionPaused&&!collectionCancelled)setCollectionState(CollectionState.COLLECTING,"");
+                    showCoverage(report,false);
+                }
             }));}catch(Exception failure){throw new CompletionException(failure);}
-        }).whenComplete((report,failure)->Platform.runLater(()->{
+        },previewCollection).whenComplete((report,failure)->Platform.runLater(()->{
             collecting=false;
             if(closed)return;
             if(request==previewCatalogRevision){
-                if(failure==null)showCoverage(report,true);
-                else{coverageProgress.setProgress(0);coverageStatus.setText("Collection stopped. Saved previews retained. "+failure.getCause().getMessage());}
-                if(collectionCancelled)coverageStatus.setText(coverageStatus.getText()+" · Cancelled");
+                if(collectionCancelled)setCollectionState(CollectionState.CANCELLED,"Saved previews retained");
+                else if(failure==null){
+                    showCoverage(report,true);
+                    setCollectionState(interruptedMode!=null?CollectionState.PAUSED:
+                            report.failed()+report.temporary()+report.corrupted()+report.unsupported()>0?CollectionState.COMPLETED_WITH_ERRORS:CollectionState.COMPLETED,
+                            interruptedMode==null?"":"Connect a compatible client and use Resume");
+                }else{
+                    final var cause=failure instanceof CompletionException&&failure.getCause()!=null?failure.getCause():failure;
+                    if(cause instanceof PreviewBatchException previewFailure&&previewFailure.canResume()){
+                        interruptedMode=mode;repairRequested=false;
+                        setCollectionState(CollectionState.PAUSED,previewFailure.getMessage()+" · Saved previews retained");
+                        if(!automaticRecoveryUsed&&connection.status()==CompanionConnectionStatus.ERROR
+                                &&(previewFailure.kind()==PreviewBatchException.Kind.CONNECTION_LOST||previewFailure.kind()==PreviewBatchException.Kind.TIMEOUT))
+                            recoverConnection(mode,request,sessionAtStart,previewFailure.getMessage());
+                    }else setCollectionState(CollectionState.FAILED,cause.getMessage());
+                }
             }
             buttons();
             startPreviewWork();
         }));
+    }
+
+    private void recoverConnection(final InventoryPreviewProvider.CollectionMode mode,final long revision,
+            final String expectedSession,final String reason){
+        reconnecting=true;automaticRecoveryUsed=true;
+        setCollectionState(CollectionState.RECONNECTING,reason);
+        CompletableFuture.supplyAsync(()->{
+            for(final long delay:List.of(250L,500L,1000L)){
+                if(collectionCancelled)return false;
+                try{
+                    Thread.sleep(delay);
+                    if(collectionCancelled)return false;
+                    if(connection.reconnectPreviewSession(expectedSession).get(15,TimeUnit.SECONDS))return true;
+                }catch(InterruptedException interrupted){Thread.currentThread().interrupt();return false;}
+                catch(ExecutionException | TimeoutException unavailable){
+                    logger.debug("Preview reconnect stopped: {}",unavailable.getClass().getSimpleName());
+                    return false;
+                }
+            }
+            return false;
+        },previewCollection).whenComplete((restored,failure)->Platform.runLater(()->{
+            reconnecting=false;
+            if(closed)return;
+            if(revision==previewCatalogRevision&&!collectionCancelled){
+                if(Boolean.TRUE.equals(restored)&&previews.canCollect()){
+                    logger.info("Authenticated Companion session {} restored; resuming previews from disk",expectedSession);
+                    startCollection(mode);
+                }else setCollectionState(CollectionState.PAUSED,reason+" · Connect a compatible client and use Resume");
+            }
+            buttons();startPreviewWork();
+        }));
+    }
+
+    private void setCollectionState(final CollectionState state,final String reason){
+        collectionState=state;
+        collectionStatus.setText("Preview Collection · "+state+(reason==null||reason.isBlank()?"":" · "+reason));
+    }
+
+    private void resumePreviewCollection(){
+        if(collecting&&collectionPaused){
+            collectionPaused=false;
+            setCollectionState(CollectionState.COLLECTING,"");buttons();
+        }else if(interruptedMode!=null){
+            logger.info("Resuming preview collection from its disk checkpoint: {}",interruptedMode);
+            automaticRecoveryUsed=false;
+            startCollection(interruptedMode);
+        }
     }
 
     private void showCoverage(final InventoryPreviewProvider.CollectionProgress report,final boolean finished){
@@ -218,7 +302,8 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
             if(openCachedSnapshot&&snapshot==null&&!busy)openCached(true);
             return;
         }
-        collectionCancelled=true;previewCatalogBound=false;validateNewCatalog=false;repairRequested=false;previewCatalogRevision++;
+        collectionCancelled=true;previewCatalogBound=false;validateNewCatalog=false;repairRequested=false;interruptedMode=null;previewCatalogRevision++;
+        setCollectionState(CollectionState.IDLE,"");
         coverageBreakdown.clear();coverageProgress.setProgress(0);
         coverageStatus.setText("Open a compatible Runtime Snapshot to measure preview coverage.");
         previews.clearSnapshot();connection.disconnect();
@@ -447,9 +532,12 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     }
     private void busy(final boolean value){busy=value;buttons();if(!value)startPreviewWork();}
     private void buttons(){refreshGregTech.setDisable(busy||collecting||pack==null||!connection.gregTechRefreshAvailable());
-        collectors.forEach(button->button.setDisable(collecting||busy||
-            !(button.getText().equals("Validate Preview Cache")?previews.canValidate():previews.canCollect())||button.getText().equals("Refresh Localized Names")&&!connection.itemLocalizationAvailable()));previewAvailability.setText("Item preview: "+connection.previewUnavailableReason()+"\n"+connection.capabilitySummary());view.setDisable(busy||snapshot==null);final var s=connection.status();connect.setDisable(busy||s==CompanionConnectionStatus.CONNECTING||s==CompanionConnectionStatus.SYNCHRONIZING);disconnect.setDisable(s==CompanionConnectionStatus.DISCONNECTED);sync.setDisable(busy||collecting||s!=CompanionConnectionStatus.CONNECTED);cancel.setDisable(s!=CompanionConnectionStatus.SYNCHRONIZING);load.setDisable(busy);offline.setDisable(busy||pack==null);session.setDisable(busy);}
+        pause.setDisable(!collecting||collectionState==CollectionState.PAUSED||collectionCancelled);
+        resume.setDisable(busy||reconnecting||!(collecting&&collectionPaused||!collecting&&interruptedMode!=null&&previews.canCollect()));
+        stop.setDisable(collectionCancelled||!collecting&&!reconnecting&&interruptedMode==null);
+        collectors.forEach(button->button.setDisable(collecting||reconnecting||busy||
+            !(button.getText().equals("Validate Preview Cache")?previews.canValidate():previews.canCollect())||button.getText().equals("Refresh Localized Names")&&!connection.itemLocalizationAvailable()));previewAvailability.setText("Item preview: "+previews.collectionBlocker().orElseGet(connection::previewUnavailableReason)+"\n"+connection.capabilitySummary());view.setDisable(busy||snapshot==null);final var s=connection.status();connect.setDisable(busy||s==CompanionConnectionStatus.CONNECTING||s==CompanionConnectionStatus.SYNCHRONIZING);disconnect.setDisable(s==CompanionConnectionStatus.DISCONNECTED);sync.setDisable(busy||collecting||s!=CompanionConnectionStatus.CONNECTED);cancel.setDisable(s!=CompanionConnectionStatus.SYNCHRONIZING);load.setDisable(busy);offline.setDisable(busy||pack==null);session.setDisable(busy);}
     private void error(final Throwable failure){logger.warn("Runtime operation failed; previous complete snapshot retained",failure);Throwable cause=failure;while(cause.getCause()!=null)cause=cause.getCause();diagnostics.appendText("\n"+cause.getClass().getSimpleName()+": "+cause.getMessage());status.setText(connection.status()+" — synchronization failed/cancelled; previous complete snapshot retained");}
     private TableColumn<RuntimeData.Registry,String> column(final String name,final java.util.function.Function<RuntimeData.Registry,String> text,final int width){final var c=new TableColumn<RuntimeData.Registry,String>(name);c.setCellValueFactory(v->new ReadOnlyStringWrapper(text.apply(v.getValue())));c.setPrefWidth(width);return c;}
-    @Override public void close(){closed=true;collectionCancelled=true;connection.removeListener(previewListener);if(previewRequest!=null)previewRequest.cancel(false);connection.disconnect();storage.shutdown();}
+    @Override public void close(){closed=true;collectionCancelled=true;connection.removeListener(previewListener);if(previewRequest!=null)previewRequest.cancel(false);connection.disconnect();previewCollection.shutdownNow();storage.shutdown();}
 }
