@@ -204,7 +204,8 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
         for(final String amount:List.of("count","amount","millibuckets"))if(raw.path(amount).isIntegralNumber()&&raw.path(amount).asLong()>0){
             json.put("amount",raw.path(amount).asLong());break;
         }
-        if(value.has("nbt"))json.set("nbt",value.get("nbt"));
+        for(final String variant:List.of("nbt","components","dataComponents"))
+            if(value.has(variant))json.set(variant,value.get(variant));
         return Optional.of(new Slot(kind,role,json.toString()));
     }
 

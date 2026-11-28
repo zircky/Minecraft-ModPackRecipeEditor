@@ -22,7 +22,7 @@ final class RecipeGroupingServiceTest {
         assertEquals(1,grouping.group(List.of(b),true).getFirst().size());
     }
 
-    @Test void distinguishesSecondaryOutputsComponentsChancesAndDynamicResults() {
+    @Test void distinguishesSecondaryOutputsComponentsAndDynamicResults() {
         final var cobre=item("copper",1,"");
         final var gold=item("gold",1,"");
         final var iron=item("iron",1,"");
@@ -34,7 +34,44 @@ final class RecipeGroupingServiceTest {
         final var chance=recipe("test:f","test:mixer",item("copper",1,"{\"chance\":50,\"maxChance\":100}"),gold);
         final var dynamic=recipe("test:g","test:mixer",new RecipeOutput.Dynamic("changes with input"));
         final var moreDynamic=recipe("test:h","test:mixer",new RecipeOutput.Dynamic("changes with input"));
-        assertEquals(7,grouping.group(List.of(a,reordered,b,nbt,component,chance,dynamic,moreDynamic),true).size());
+        assertEquals(grouping.key(a),grouping.key(chance));
+        assertEquals(6,grouping.group(List.of(a,reordered,b,nbt,component,chance,dynamic,moreDynamic),true).size());
+    }
+
+    @Test void ignoresChanceBoostAndAmountAcrossFlatAndWrappedOutputs() {
+        final var a=recipe("test:a","test:autoclave",item("chip",1,
+                "{\"item\":\"test:chip\",\"chance\":2500}"));
+        final var b=recipe("test:b","test:autoclave",item("chip",4,
+                "{\"content\":{\"type\":\"gtceu:sized\",\"count\":4,\"ingredient\":{\"item\":\"test:chip\"}},\"chance\":8500,\"tierChanceBoost\":100}"));
+        final var guaranteed=recipe("test:c","test:autoclave",item("chip",8,"{\"item\":\"test:chip\",\"count\":8}"));
+        final var c=new RecipeDefinition(guaranteed.id(),guaranteed.type(),List.of(new IngredientDefinition.Item(ResourceLocation.parse("test:ore"))),
+                guaranteed.outputs(),guaranteed.layout(),List.of(new RecipeProperty("EU/t","512"),new RecipeProperty("Duration","500")),
+                guaranteed.source(),"{\"duration\":500}",guaranteed.status(),List.of());
+        final var groups=grouping.group(List.of(c,b,a),true);
+        assertEquals(1,groups.size());
+        assertEquals(List.of(a,b,c),groups.getFirst().recipes());
+        assertTrue(((RecipeOutput.Fixed)groups.getFirst().recipes().get(1).outputs().getFirst()).rawDetails().contains("8500"));
+        assertEquals(grouping.key(a),grouping.key(b));
+        assertEquals(grouping.key(a),grouping.key(c));
+    }
+
+    @Test void groupsMultipleOutputsAndFluidAmountsWhileKeepingNestedVariantFields() {
+        final var a=recipe("test:a","test:mixer",fluid(144),item("dust",1,"{\"chance\":1000}"));
+        final var b=recipe("test:b","test:mixer",fluid(576),item("dust",2,"{\"chance\":5000}"));
+        final var nbt=recipe("test:c","test:mixer",fluid(288),item("dust",1,"{\"nbt\":{\"chance\":1000}}"));
+        final var otherNbt=recipe("test:d","test:mixer",fluid(288),item("dust",1,"{\"nbt\":{\"chance\":5000}}"));
+        assertEquals(grouping.key(a),grouping.key(b));
+        assertNotEquals(grouping.key(nbt),grouping.key(otherNbt));
+        assertEquals(3,grouping.group(List.of(a,b,nbt,otherNbt),true).size());
+        final var old=grouping.group(List.of(a,nbt),true);
+        final var after=grouping.group(List.of(b,nbt),true);
+        assertSame(old.get(1),after.get(1));
+    }
+
+    private RecipeOutput fluid(final int amount) {
+        final var id=ResourceLocation.parse("test:molten_steel");
+        return new RecipeOutput.Capability("fluid",new IngredientDefinition.Fluid(id,false,amount,""),
+                "{\"content\":{\"amount\":"+amount+",\"value\":[{\"fluid\":\""+id+"\"}]}}");
     }
 
     private RecipeDefinition recipe(final String id,final String type,final RecipeOutput... results) {
