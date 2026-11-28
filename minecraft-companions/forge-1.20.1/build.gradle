@@ -3,6 +3,16 @@ group = 'dev.recipeeditor'
 def releaseProperties = new Properties()
 file('../../gradle.properties').withInputStream { releaseProperties.load(it) }
 version = releaseProperties.getProperty('companionVersion')
+def gitRevision = providers.provider {
+    try {
+        return providers.exec {
+            commandLine 'git', 'rev-parse', 'HEAD'
+            ignoreExitValue = true
+        }.standardOutput.asText.get().trim()
+    } catch (Exception unavailable) {
+        return ''
+    }
+}
 base { archivesName = 'mre_companion-forge-1.20.1' }
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 minecraft {
@@ -39,11 +49,12 @@ tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.
 test { useJUnitPlatform() }
 processResources {
     inputs.property 'companionVersion', project.version.toString()
+    inputs.property 'companionGitRevision', gitRevision
     filesMatching('META-INF/mods.toml') { expand(companionVersion: project.version.toString()) }
     doLast {
         def identity = new File(destinationDir, 'dev/recipeeditor/companionprotocol/companion.properties')
         identity.parentFile.mkdirs()
-        identity.text = "version=${project.version}\n"
+        identity.text = "version=${project.version}\ngitRevision=${gitRevision.get()}\n"
     }
 }
 jar { finalizedBy 'reobfJar' }

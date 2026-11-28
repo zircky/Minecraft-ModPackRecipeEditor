@@ -174,7 +174,7 @@ Desktop работает на JDK 21, Forge Companion — на JDK 17. Нужн�
 .\gradlew.bat buildCompanion
 ```
 
-Результат: `minecraft-companions/forge-1.20.1/build/libs/mre_companion-forge-1.20.1-0.1.0.jar`.
+Результат для текущей версии: `minecraft-companions/forge-1.20.1/build/libs/mre_companion-forge-1.20.1-0.1.1.jar`. Задача `stageCompanion` проверяет клиентские классы и помещает этот JAR в `build/distributions/companion` рядом с отдельной поставкой Desktop.
 Задача выбирает установленный Java 17 toolchain и запускает отдельный Wrapper Gradle 8.8 / ForgeGradle 6.0.54.
 Первый запуск требует доступа также к Maven Forge и Minecraft libraries. Desktop использует собственный Gradle 9.2.
 Прямая сборка: перейдите в `minecraft-companions/forge-1.20.1`, установите JAVA_HOME на JDK 17 и выполните `./gradlew.bat clean build`.

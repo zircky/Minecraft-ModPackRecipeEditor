@@ -19,7 +19,8 @@ public final class ForgeSnapshotProvider implements SnapshotProvider {
         final boolean client=FMLEnvironment.dist.isClient();
         return Map.of("physicalDistribution",client?"CLIENT":"DEDICATED_SERVER","sessionType",
                 server==null?(client?"CLIENT_WITHOUT_LOCAL_WORLD":"SERVER_STARTING"):(client?"INTEGRATED_SERVER":"DEDICATED_SERVER"),
-                "minecraftVersion","1.20.1","loaderVersion",FMLLoader.versionInfo().forgeVersion(),"companionBuild",build);
+                "minecraftVersion","1.20.1","loaderVersion",FMLLoader.versionInfo().forgeVersion(),"companionBuild",build,
+                "gitRevision",dev.recipeeditor.companionprotocol.CompanionIdentity.gitRevision());
     }
     private CollectionJob active;
     public void start(final MinecraftServer server){this.server=server;generation++;}

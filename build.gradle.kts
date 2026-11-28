@@ -1,3 +1,5 @@
+import java.util.zip.ZipFile
+
 plugins {
     base
 }
@@ -142,20 +144,37 @@ listOf("packageWindows", "createInstaller", "createMsiInstaller", "releaseManife
 tasks.register("releaseWindows") {
     group = "distribution"
     description = "Builds verified unsigned alpha artifacts and supported Companion; does not publish."
-    dependsOn("build", "buildCompanion", ":app:releaseManifest")
+    dependsOn("build", ":app:releaseManifest")
 }
 
 // Independent ForgeGradle 6 / Gradle 8.8 build; never evaluated by the desktop Gradle 9 build.
+val companionVersion = providers.gradleProperty("companionVersion").get()
+val companionArtifact = layout.projectDirectory.file("minecraft-companions/forge-1.20.1/build/libs/mre_companion-forge-1.20.1-$companionVersion.jar")
 tasks.register<Exec>("buildCompanion") {
     group = "build"
     description = "Builds the installable Minecraft 1.20.1 Forge Companion with Java 17."
     workingDir(layout.projectDirectory.dir("minecraft-companions/forge-1.20.1"))
     commandLine("cmd", "/d", "/c", "gradlew.bat", "clean", "build")
+    if (gradle.startParameter.isOffline) args("--offline")
     doFirst {
         val toolchains = project(":companion-protocol").extensions.getByType<org.gradle.jvm.toolchain.JavaToolchainService>()
         val launcher = toolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(17)) }.get()
         environment("JAVA_HOME", launcher.metadata.installationPath.asFile.absolutePath)
     }
+    doLast {
+        ZipFile(companionArtifact.asFile).use { jar ->
+            check(jar.getEntry("dev/recipeeditor/forge/ClientInventoryCapture.class") != null) { "Forge Companion is missing the client renderer" }
+            check(jar.getEntry("dev/recipeeditor/forge/RuntimeItemPreviews.class") != null) { "Forge Companion is missing the preview bridge" }
+        }
+    }
+}
+
+val stageCompanion by tasks.registering(Sync::class) {
+    group = "distribution"
+    description = "Stages the current Forge Companion beside the desktop distribution."
+    dependsOn("buildCompanion")
+    from(companionArtifact)
+    into(layout.buildDirectory.dir("distributions/companion"))
 }
 
 
