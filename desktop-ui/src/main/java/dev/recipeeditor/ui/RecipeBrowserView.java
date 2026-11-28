@@ -339,12 +339,11 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final String selected=mod.getValue();
     mod.getItems().clear();
     mod.getItems().add("All");
-    if (modMode.getValue() == RecipeFilterMode.RECIPE_NAMESPACE)
+    final boolean byMod=modMode.getValue()!=RecipeFilterMode.RECIPE_NAMESPACE;
+    if (!byMod)
       rows.stream().map(r -> r.id().namespace()).distinct().sorted().forEach(mod.getItems()::add);
-    else {
-      mod.getItems().add("UNKNOWN");
-      java.util.stream.Stream.concat(editor.originals().recipes().stream(), rows.stream()).flatMap(r -> r.source().sourceModIds().stream()).distinct().sorted().forEach(mod.getItems()::add);
-    }
+    else mod.getItems().addAll(editorDiscovery.installedMods().ids());
+    new ModFilterCells().install(mod,editorDiscovery.installedMods(),()->byMod);
     if(mod.getItems().contains(selected))mod.setValue(selected);else mod.getSelectionModel().selectFirst();
   }
 
@@ -352,7 +351,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
           final dev.recipeeditor.companionclient.RecipeMergeService.Entry observed) {
     if(state.modMode()==RecipeFilterMode.RECIPE_NAMESPACE)return recipe.id().namespace().equals(state.mod());
     final var ids=sourceMods(recipe,observed);
-    return ids.contains(state.mod()) || (state.mod().equals("UNKNOWN")&&ids.isEmpty());
+    return ids.contains(state.mod())||state.mod().equals("minecraft")&&recipe.source().type()==SourceType.VANILLA_ASSET;
   }
 
   private Set<String> sourceMods(final RecipeDefinition recipe,final dev.recipeeditor.companionclient.RecipeMergeService.Entry observed) {

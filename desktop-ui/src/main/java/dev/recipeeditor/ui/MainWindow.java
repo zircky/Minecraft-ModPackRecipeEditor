@@ -335,6 +335,7 @@ public final class MainWindow {
         materials = new MaterialsBrowserView(result, textures, this::forForm);
         staticRecipes = new StaticRecipeCatalogView(result.recipes());
         runtime.selectModpack(imported.modpack());
+        runtime.addDiagnostic(new ResourceBrowserViewModel(result.registry()).modAudit(result.installedMods()));
         setBusy(false);
         select(NavigationSection.RECIPES);
         status.setText("Minecraft " + version + " · " + result.recipes().recipes().size()
@@ -372,6 +373,7 @@ public final class MainWindow {
         select(NavigationSection.ITEMS);
         updateProjectState();
         runtime.selectModpack(imported.modpack());
+        runtime.addDiagnostic(new ResourceBrowserViewModel(result.registry()).modAudit(result.installedMods()));
         status.setText("Completed: " + result.registry().entries().size() + " resources, " + result.recipes().recipes().size() + " recipes · " + editor.conflicts().size() + " blocked changes");
         notifications.show(editor.conflicts().isEmpty()?NotificationBanner.Kind.SUCCESS:NotificationBanner.Kind.WARNING,status.getText());
       }, failure -> finishError(false, "Restore project", failure));
@@ -618,12 +620,13 @@ public final class MainWindow {
       if (closed || request != generation || editor != current) return;
       dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared().bindSnapshot(merged.registry().preferred(),snapshot,merged.fingerprint());
       dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared().recipeVariants(merged.variantPreviews());
-      final var unified = new DiscoveryResult(source.selectedRoot(), merged.registry().preferred(), new RecipeIndex(source.recipes().recipes(), merged.registry().runtimeTags()), source.diagnostics(), source.elapsedMillis());
+      final var unified = new DiscoveryResult(source.selectedRoot(), merged.registry().preferred(), new RecipeIndex(source.recipes().recipes(), merged.registry().runtimeTags()), source.diagnostics(), source.elapsedMillis(),source.installedMods());
       if (resources != null) resources.deactivate();
       if (materials != null) materials.deactivate();
       resources = createResources(unified);
       materials = new MaterialsBrowserView(unified, textures, this::forForm);
       recipes.runtime(merged.catalog(),unified,merged.machines());
+      runtime.addDiagnostic(new ResourceBrowserViewModel(unified.registry()).modAudit(unified.installedMods()));
       runtime.enableRecipeCreation(snapshot, serializer -> {
         if (!busy && editor == current && recipes != null) {
           select(NavigationSection.RECIPES);

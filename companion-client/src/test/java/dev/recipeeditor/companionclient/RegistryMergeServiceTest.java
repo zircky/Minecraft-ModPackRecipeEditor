@@ -20,6 +20,7 @@ final class RegistryMergeServiceTest {
         final var snapshot=new RuntimeData.Snapshot(1,"runtime",true,base.environment(),List.of(base.registries().getFirst(),fluid),List.of(),List.of(),List.of(),List.of());
         final var merged=new RegistryMergeService().merge(new RegistryIndex(List.of(localized)),snapshot,root.resolve("snapshot")).preferred();
         assertEquals(localized.localizedNames(),merged.find(localized.id()).getFirst().localizedNames());
+        assertEquals(List.of(localized.id()),new RegistrySearchService(merged).search(ResourceKind.ITEM,"","owner").stream().map(RegistryEntry::id).toList());
         final var actualFluid=merged.find(ResourceLocation.parse("gtceu:propane")).getFirst();assertEquals(ResourceVisual.Status.RUNTIME_TEXTURE_REQUIRED,actualFluid.visual().status());assertTrue(actualFluid.sources().getFirst().modIds().isEmpty());
     }
     @Test void materialRuntimeNamesRequireAnExplicitUnambiguousClientLanguage() {

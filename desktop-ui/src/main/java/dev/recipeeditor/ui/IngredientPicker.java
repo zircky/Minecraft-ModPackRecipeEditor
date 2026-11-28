@@ -23,7 +23,8 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
     IngredientPicker(final Window owner,final DiscoveryResult result,final ResourceKind kind,final boolean allowTag,final boolean allowAmount,final String initialJson,final String language) {
         initOwner(owner); new UiTheme().apply(getDialogPane()); setTitle(kind==ResourceKind.FLUID?"Pick fluid reference":"Pick ingredient"); setResizable(true);
         final var search=new TextField(); search.setPromptText("Search name / ID");
-        final var mods=new ComboBox<String>(); mods.getItems().add("All mods"); result.registry().entries(kind).stream().flatMap(e->e.sources().stream()).flatMap(s->s.modIds().stream()).distinct().sorted().forEach(mods.getItems()::add); mods.getSelectionModel().selectFirst();
+        final var mods=new ComboBox<String>();mods.setAccessibleText("Installed mod filter");mods.getItems().add("All mods");
+        mods.getItems().addAll(result.installedMods().ids());new ModFilterCells().install(mods,result.installedMods(),()->true);mods.getSelectionModel().selectFirst();
         final var textures=new TextureResourceService();
         final var resourceNames=new ResourceBrowserViewModel(result.registry());
         addEventHandler(javafx.scene.control.DialogEvent.DIALOG_HIDDEN,event->textures.close());

@@ -32,6 +32,7 @@ public final class MaterialsBrowserView extends BorderPane {
   private final VBox details = new VBox(10);
   private final TextField search = new TextField();
   private final ComboBox<String> language = new ComboBox<>();
+  private final ComboBox<String> formSource = new ComboBox<>();
   private boolean active = true;
   private long generation;
 
@@ -49,7 +50,11 @@ public final class MaterialsBrowserView extends BorderPane {
     final var status = new Label(filtered.isEmpty() ? "Runtime Companion required: synchronize a materials-v1 snapshot. Check Runtime diagnostics for GT version support."
         : filtered.size() + " runtime materials. Forms link only to actual registrations; availability reflects this snapshot.");
     status.setWrapText(true);
-    final var filters=new javafx.scene.layout.FlowPane(search,language);filters.getStyleClass().add("filter-row");
+    formSource.setAccessibleText("Material form source mod");
+    formSource.getItems().add("All form sources");formSource.getItems().addAll(result.installedMods().ids());
+    new ModFilterCells().install(formSource,result.installedMods(),()->true);
+    formSource.getSelectionModel().selectFirst();
+    final var filters=new javafx.scene.layout.FlowPane(search,formSource,language);filters.getStyleClass().add("filter-row");
     final var header=new VBox(status,filters);header.getStyleClass().add("view-header");setTop(header);
     details.setPadding(new Insets(12));
     final var scroll = new ScrollPane(details);
@@ -59,12 +64,16 @@ public final class MaterialsBrowserView extends BorderPane {
     setCenter(split);
     search.textProperty().addListener((o, a, b) -> filter());
     language.valueProperty().addListener((o, a, b) -> filter());
+    formSource.valueProperty().addListener((o,a,b)->filter());
     filter();
   }
 
   private void filter() {
     final String query = search.getText().strip().toLowerCase(Locale.ROOT);
-    filtered.setPredicate(material -> material.id().toString().contains(query) || model.displayName(material, language.getValue()).toLowerCase(Locale.ROOT).contains(query));
+    final var searchService=new dev.recipeeditor.registry.RegistrySearchService(result.registry());
+    filtered.setPredicate(material -> (material.id().toString().contains(query) || model.displayName(material, language.getValue()).toLowerCase(Locale.ROOT).contains(query))
+        &&(formSource.getSelectionModel().getSelectedIndex()<=0||material.forms().stream().map(model::form)
+            .flatMap(java.util.Optional::stream).anyMatch(entry->searchService.fromMod(entry,formSource.getValue()))));
     generation++;
     select(null);
     pages.setPageCount((filtered.size() + 59) / 60);

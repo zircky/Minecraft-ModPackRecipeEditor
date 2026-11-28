@@ -67,7 +67,11 @@ public final class ResourceBrowserView extends BorderPane {
     }
     public void deactivate() { active=false;generation++;selectionGeneration++; }
     private void updateSources() {
-        updating=true;source.getItems().setAll("All");source.getItems().addAll(kind==ResourceKind.ITEM?model.unifiedFilterValues(mode.getValue()):model.filterValues(kind,mode.getValue()));source.getSelectionModel().selectFirst();updating=false;
+        updating=true;source.getItems().setAll("All");
+        final boolean byMod=mode.getValue()==ResourceBrowserViewModel.FilterMode.SOURCE_MOD;
+        source.getItems().addAll(byMod?result.installedMods().ids():kind==ResourceKind.ITEM?model.unifiedNamespaces():model.namespaces(kind));
+        new ModFilterCells().install(source,result.installedMods(),()->byMod);
+        source.getSelectionModel().selectFirst();updating=false;
     }
     private void filter() {
         filter(false);
