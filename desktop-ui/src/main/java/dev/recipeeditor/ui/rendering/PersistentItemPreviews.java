@@ -6,6 +6,7 @@ import java.nio.file.*;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.HexFormat;
 import javax.imageio.ImageIO;
 import javax.imageio.stream.MemoryCacheImageInputStream;
@@ -72,6 +73,24 @@ final class PersistentItemPreviews {
     synchronized void migrate(final String scope, final String key, final int size, final Entry legacy) throws IOException {
         if(read(scope,key,size,null).status()!=Status.READY)
             write(scope,key,"legacy",size,legacy.png(),"Migrated compatible native PNG",legacy.localizedName());
+    }
+
+    synchronized void writeVerified(final String scope, final String key, final ItemPreviewResponse response) throws IOException {
+        final int size=response.request().size();
+        final byte[] png=response.png();
+        write(scope,key,response.context(),size,png,response.diagnostic(),response.localizedName());
+        final var persisted=read(scope,key,size,null);
+        if(persisted.status()!=Status.READY||!Arrays.equals(png,persisted.png()))
+            throw new IOException("CACHE_READ_BACK_FAILED: "+persisted.diagnostic());
+    }
+
+    synchronized Entry recordFailure(final String scope, final String key, final String context, final int size,
+            final String diagnostic) throws IOException {
+        final var existing=read(scope,key,size,null);
+        if(existing.status()==Status.READY)return existing;
+        final var status=failureStatus(diagnostic);
+        if(status!=Status.TEMPORARILY_UNAVAILABLE)write(scope,key,context,size,new byte[0],diagnostic);
+        return new Entry(status,null,diagnostic);
     }
 
     static Status failureStatus(final String diagnostic) {

@@ -242,13 +242,9 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     private void save(final SnapshotScope scope,final ItemPreviewResponse response)throws IOException{
         final var request=response.request();
         final String key=diskKey(request);
-        final byte[] png=response.png();
-        disk.write(scope.key(),key,response.context(),request.size(),png,response.diagnostic(),response.localizedName());
-        final var persisted=disk.read(scope.key(),key,request.size(),null);
-        if(persisted.status()!=PersistentItemPreviews.Status.READY||!Arrays.equals(png,persisted.png()))
-            throw new IOException("CACHE_READ_BACK_FAILED: "+persisted.diagnostic());
-        logger.debug("Native preview persisted: {} variant {} at {} px, key {}, {} bytes",
-                request.resourceId(),request.variant(),request.size(),key,png.length);
+        disk.writeVerified(scope.key(),key,response);
+        logger.debug("Native preview persisted: {} variant {} at {} px, key {}",
+                request.resourceId(),request.variant(),request.size(),key);
     }
     public enum CollectionMode { MISSING, FAILED, INCOMPATIBLE, VALIDATE, NAMES }
     public record CollectionProgress(int registered,int defaults,int variants,int cached,int missing,int failed,int corrupted,
@@ -340,13 +336,9 @@ public final class InventoryPreviewProvider implements AutoCloseable {
                         save(scope,row);
                         after=new PersistentItemPreviews.Entry(PersistentItemPreviews.Status.READY,null,"",row.localizedName());
                     }else if(before.status()!=PersistentItemPreviews.Status.READY){
-                        final var failed=PersistentItemPreviews.failureStatus(row.diagnostic());
-                        if(failed!=PersistentItemPreviews.Status.TEMPORARILY_UNAVAILABLE
-                                &&readAvailable(scope,item).entry().status()!=PersistentItemPreviews.Status.READY){
-                            disk.write(scope.key(),diskKey(item),token,item.size(),new byte[0],row.diagnostic());
-                        }
-                        after=new PersistentItemPreviews.Entry(failed,null,row.diagnostic());
-                        logger.debug("Preview {} for {}: {}",failed,item.resourceId(),row.diagnostic());
+                        after=disk.recordFailure(scope.key(),diskKey(item),token,item.size(),row.diagnostic());
+                        logger.debug("Preview request failed for {} variant {} (cache {}): {}",
+                                item.resourceId(),item.variant(),after.status(),row.diagnostic());
                     }
                 }catch(IOException | IllegalArgumentException failure){
                     logger.debug("Preview cache write failed for {}",item.resourceId(),failure);

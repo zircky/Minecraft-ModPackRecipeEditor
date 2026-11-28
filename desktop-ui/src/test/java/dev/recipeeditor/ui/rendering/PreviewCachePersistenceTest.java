@@ -98,6 +98,9 @@ final class PreviewCachePersistenceTest {
         assertEquals(PersistentItemPreviews.Status.CORRUPTED,store.read("pack-a","variant",64,null).status());
         store.write("pack-a","variant","resources-a",64,png(64),"");
         assertEquals(PersistentItemPreviews.Status.READY,store.read("pack-a","variant",64,null).status());
+        assertEquals(PersistentItemPreviews.Status.READY,
+                store.recordFailure("pack-a","variant","new-session",64,"ITEM_RENDER_FAILED").status());
+        assertEquals(PersistentItemPreviews.Status.READY,store.read("pack-a","variant",64,null).status());
     }
 
     @Test void legacyImagesSurviveMigrationAndAnotherSnapshotWithTheSameFingerprint() throws Exception {
