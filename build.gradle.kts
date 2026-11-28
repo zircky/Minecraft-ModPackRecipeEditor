@@ -5,6 +5,11 @@ plugins {
 }
 
 val desktopVersion = providers.gradleProperty("appVersion").get()
+
+tasks.register("runDev") {
+    group = "application"
+    dependsOn(":app:runDev")
+}
 val semver = Regex("(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?")
 require(semver.matches(desktopVersion)) { "appVersion must be Semantic Versioning MAJOR.MINOR.PATCH[-prerelease][+build]" }
 require(providers.gradleProperty("protocolVersion").get() == "1" && providers.gradleProperty("projectFormatVersion").get() == "1") {

@@ -15,6 +15,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public final class RecipeEditorApplication extends Application {
+    private final dev.recipeeditor.app.dev.ApplicationMode mode=dev.recipeeditor.app.dev.ApplicationMode.parse(System.getProperty("app.mode"));
+    private final java.util.Optional<dev.recipeeditor.app.dev.DeveloperDiagnostics> developer=dev.recipeeditor.app.dev.DeveloperDiagnostics.activate(mode);
     private final DefaultModpackImportService importService = new DefaultModpackImportService();
     private final DefaultStaticAnalysisService analysisService = new DefaultStaticAnalysisService();
     private final TextureResourceService textures = new TextureResourceService();
@@ -38,6 +40,8 @@ public final class RecipeEditorApplication extends Application {
         logger.info("Started {} {}", info.name(), info.version());
         logger.info("Build protocol={}, companion={}, projectFormat={}, releaseStatus={}", metadata.protocolVersion(),
                 metadata.companionVersion(), metadata.projectFormatVersion(), metadata.releaseStatus());
+        logger.info("Application mode {}, Java {}",mode,Runtime.version());
+        developer.ifPresent(diagnostics->diagnostics.attach(stage));
     }
 
     @Override
@@ -50,5 +54,6 @@ public final class RecipeEditorApplication extends Application {
         textures.close();
         persistence.close();
         logger.info("Application stopped");
+        developer.ifPresent(dev.recipeeditor.app.dev.DeveloperDiagnostics::close);
     }
 }
