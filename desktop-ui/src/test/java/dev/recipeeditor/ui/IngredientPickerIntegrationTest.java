@@ -10,6 +10,26 @@ import javafx.scene.control.TextField;
 import org.junit.jupiter.api.*;
 import static org.junit.jupiter.api.Assertions.*;
 @Tag("integration") final class IngredientPickerIntegrationTest {
+    @Test void gregTechPickerConfiguresChanceAndKeepsInputOnlyModesOutOfResults() throws Exception {
+        FxLayoutTestSupport.run(()->{
+            javafx.application.Platform.setImplicitExit(false);
+            final var initial=new dev.recipeeditor.integrations.gregtech.GregTechSlotChance(false,2500,10000,0);
+            final var picker=new IngredientPicker(null,FxLayoutTestSupport.discovery(),ResourceKind.ITEM,false,true,
+                    "{\"item\":\"test:crystal\",\"count\":2}","en_us",initial);
+            try {
+                picker.show();
+                final var pane=picker.getDialogPane();
+                final var mode=(javafx.scene.control.ComboBox<?>)pane.lookup("#gt-slot-chance-mode");
+                assertEquals(2,mode.getItems().size());
+                final var amount=(TextField)pane.lookup("#gt-slot-chance");
+                assertEquals("25",amount.getText());
+                amount.setText("50");
+                ((javafx.scene.control.Button)pane.lookupButton(ButtonType.OK)).fire();
+                assertEquals(5000,picker.getResult().chance().chance());
+                assertEquals(2,picker.getResult().amount());
+            } finally {picker.hide();}
+        });
+    }
     @Test void selectsExactFormationPlaneAndLeavesAnEmptySlotUnselected() throws Exception {
         FxLayoutTestSupport.run(()->{
             javafx.application.Platform.setImplicitExit(false);
