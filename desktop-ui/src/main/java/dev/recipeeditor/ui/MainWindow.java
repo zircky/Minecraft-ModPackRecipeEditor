@@ -45,6 +45,7 @@ public final class MainWindow {
   private final BorderPane workspace = new BorderPane();
   private final NotificationBanner notifications = new NotificationBanner();
   private final Label breadcrumb = new Label(), status = new Label("Ready"), project = new Label("No project");
+  private final Label recipeStatus = new Label(), runtimeStatus = new Label("Offline");
   private final Button importButton = new Button("Import Modpack"), indexButton = new Button("Index resources"), diagnosticsButton = new Button("Diagnostics");
   private final Map<NavigationSection, ToggleButton> navigation = new EnumMap<>(NavigationSection.class);
   private final ProjectPersistence persistence;
@@ -78,6 +79,14 @@ public final class MainWindow {
 
   public MainWindow(final ApplicationInfo info, final ModpackImportService importer, final StaticAnalysisService analyzer, final TextureResourceService textures, final ProjectPersistence persistence, final java.util.function.BiFunction<DiscoveryResult, RecipeFormatAdapter, RecipeEditorService> editorFactory, final RecipeExportService exports, final java.util.function.Consumer<Path> openDirectory, final CompanionConnectionService connection, final RuntimeSnapshotService snapshots) {
     this.runtime = new RuntimeIntegrationView(connection, snapshots, this::applyRuntime);
+    final java.util.function.Consumer<dev.recipeeditor.companionclient.CompanionConnectionStatus> connectionStatus =
+        value -> Platform.runLater(() -> runtimeStatus.setText(switch(value) {
+          case CONNECTED -> "Connected";
+          case SYNCHRONIZING -> "Syncing";
+          case CONNECTING -> "Connecting";
+          case DISCONNECTED, ERROR -> "Offline";
+        }));
+    connection.addListener(connectionStatus);
     this.runtime.openRecipes(()->{
       if(busy || recipes==null || !recipes.showRuntime())return false;
       select(NavigationSection.RECIPES);
@@ -142,25 +151,31 @@ public final class MainWindow {
     stage.show();
   }
 
-  private HBox applicationHeader(final List<Button> actions) {
+  private HBox applicationHeader(final Button capabilities, final List<Button> actions) {
     final var title = new Label(info.name());
     title.getStyleClass().add("brand");
-    final var actionBar = new ToolBar();
-    actionBar.getStyleClass().add("header-actions");
-    actionBar.getItems().addAll(actions);
-    actionBar.setMaxWidth(Double.MAX_VALUE);
-    HBox.setHgrow(actionBar, Priority.ALWAYS);
+    final var spacer = new Region();
+    HBox.setHgrow(spacer, Priority.ALWAYS);
+    final var more = new MenuButton("⋯");
+    more.setAccessibleText("More application actions");
+    more.setTooltip(new Tooltip("More application actions"));
+    actions.forEach(action -> {
+      final var item=new MenuItem(action.getText());
+      item.disableProperty().bind(action.disableProperty());
+      item.setOnAction(event -> action.fire());
+      more.getItems().add(item);
+    });
     final var version = new Label(info.version());
     for (final var control : List.of(title, breadcrumb, openProjectButton, saveProjectButton, version)) {
       control.setMinWidth(Region.USE_PREF_SIZE);
     }
     final var header = new HBox(title, new Separator(Orientation.VERTICAL), breadcrumb,
-        actionBar, openProjectButton, saveProjectButton, version);
+        diagnosticsButton, capabilities, spacer, openProjectButton, saveProjectButton, exportButton, more, version);
     header.getStyleClass().add("application-header");
     return header;
   }
 
-  private VBox toolbar(final List<Button> headerActions) {
+  private HBox toolbar(final List<Button> headerActions) {
     importButton.setOnAction(e -> choose());
     indexButton.setOnAction(e -> refreshIndex());
     indexButton.setDisable(true);
@@ -175,7 +190,10 @@ public final class MainWindow {
     saveProjectButton.setDisable(true);
     exportButton.setOnAction(e -> openExport(null, ExportFormat.AUTO));
     exportButton.setDisable(true);
-    final var integrationInfo = new Button("GregTech capabilities");
+    compactAction(openProjectButton,"Open","Open Project");
+    compactAction(saveProjectButton,"Save","Save Project");
+    compactAction(exportButton,"Export","Export Changes");
+    final var integrationInfo = new Button("GT Capabilities");
     integrationInfo.setOnAction(event -> {
       final var snapshot = runtime.gregTechSnapshot();
       if (snapshot.isPresent()) {
@@ -196,10 +214,15 @@ public final class MainWindow {
       alert.setHeaderText("GregTech capabilities for imported environment");
       alert.showAndWait();
     });
-    final var secondary = new ToolBar(importButton, indexButton, diagnosticsButton, exportButton, integrationInfo);
-    final var toolbar = new VBox(applicationHeader(headerActions), secondary);
-    toolbar.getStyleClass().add("shell-toolbar");
-    return toolbar;
+    final var overflow=new ArrayList<Button>(List.of(importButton,indexButton));
+    overflow.addAll(headerActions);
+    return applicationHeader(integrationInfo,overflow);
+  }
+
+  private void compactAction(final Button button,final String text,final String description) {
+    button.setText(text);
+    button.setAccessibleText(description);
+    button.setTooltip(new Tooltip(description));
   }
 
   private VBox navigation() {
@@ -226,7 +249,14 @@ public final class MainWindow {
   private HBox statusbar() {
     final var spacer = new Region();
     HBox.setHgrow(spacer, Priority.ALWAYS);
-    final var box = new HBox(16, status, spacer, project, new Label("v" + info.version()));
+    final var box = new HBox(10, recipeStatus, runtimeStatus, spacer, status, project);
+    recipeStatus.setId("recipe-status-summary");
+    recipeStatus.setMinWidth(0);
+    status.setMinWidth(0);
+    project.setMinWidth(0);
+    final var fallback=new Tooltip();
+    fallback.textProperty().bind(status.textProperty());
+    status.setTooltip(fallback);
     box.getStyleClass().add("status-bar");
     return box;
   }
@@ -410,6 +440,11 @@ public final class MainWindow {
         resources = createResources(result);
         materials = new MaterialsBrowserView(result, textures, this::forForm);
         recipes = new RecipeBrowserView(result, editor, editorTasks, this::openExport, dev.recipeeditor.integrations.api.IntegrationContext.from(imported.modpack()));
+        recipeStatus.textProperty().unbind();
+        recipeStatus.textProperty().bind(recipes.statusSummaryProperty());
+        final var recipeTip=new Tooltip();
+        recipeTip.textProperty().bind(recipes.statusDetailsProperty());
+        recipeStatus.setTooltip(recipeTip);
         recipes.resourceNavigation((kind,id)->{select(kind==ResourceKind.FLUID?NavigationSection.FLUIDS:NavigationSection.ITEMS);resources.showResource(kind,id);});
         editor.addListener(id -> Platform.runLater(() -> {
           if (!closed) updateProjectState();

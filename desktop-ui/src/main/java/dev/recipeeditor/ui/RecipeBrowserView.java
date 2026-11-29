@@ -47,11 +47,13 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   private final TextArea json = area(), source = area(), diagnostics = area();
   private final ComboBox<String> jsonVersion=new ComboBox<>();
   private final Map<String,String> jsonPayloads=new LinkedHashMap<>();
-  private final Label scope = new Label();
+  private final javafx.beans.property.StringProperty scope = new javafx.beans.property.SimpleStringProperty("");
   private final RecipeEditorService editor;
   private final EditorTasks tasks;
   private final ComboBox<String> modification = new ComboBox<>();
-  private final Label tracking = new Label();
+  private final javafx.beans.property.ReadOnlyStringWrapper statusSummary = new javafx.beans.property.ReadOnlyStringWrapper("");
+  private final javafx.beans.property.ReadOnlyStringWrapper statusDetails = new javafx.beans.property.ReadOnlyStringWrapper("");
+  private int filteredRecipes;
   private final java.util.function.Consumer<ResourceLocation> listener;
   private final java.util.List<Button> historyButtons = new ArrayList<>();
   private final Button editButton=new Button("Edit"), duplicateButton=new Button("Duplicate"), deleteButton=new Button("Delete"),
@@ -100,7 +102,9 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   private java.nio.file.Path projectFile;
 
   public void projectFile(final java.nio.file.Path file) {
+    if(Objects.equals(projectFile,file))return;
     projectFile = file;
+    updateTracking();
   }
 
   public RecipeBrowserView(final DiscoveryResult result, final RecipeEditorService editor, final EditorTasks tasks, final java.util.function.BiConsumer<RecipeDefinition, dev.recipeeditor.exporters.ExportFormat> exportRecipe, final dev.recipeeditor.integrations.api.IntegrationContext integration) {
@@ -116,7 +120,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     displayNames=new RecipeDisplayNameResolver(result.registry(),typeNames);
     this.editor = editor;
     this.tasks = tasks;
-    getStyleClass().add("workspace-view");
+    getStyleClass().addAll("workspace-view","compact-recipe-workspace");
     backgroundCatalog=result.recipes().recipes().size()>128;
     listener = id -> Platform.runLater(() -> refresh(id));
     editor.addListener(listener);
@@ -133,16 +137,39 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     reset.setOnAction(e -> all());
     modification.getItems().addAll("All changes", "UNCHANGED", "CREATED", "MODIFIED", "DELETED", "Conflicts");
     modification.getSelectionModel().selectFirst();
-    final var editActions = actions();
+    final var more=new MenuButton("⋯");
+    more.setAccessibleText("More recipe actions");
+    more.setTooltip(new Tooltip("More recipe actions"));
+    final var editActions = actions(more);
     sourceFilter.setId("recipe-source-filter");
     sourceFilter.getItems().addAll("All", "Static", "Runtime", "Project", "Effective");
     sourceFilter.setValue("All");
     groupingMode.setId("recipe-grouping-mode");
     groupingMode.setValue(preferences.getBoolean("groupRecipeResults",true)?"Grouped":"Individual Recipes");
-    final var filters=new FlowPane(search,modMode,mod,type,modification,language,reset);filters.getStyleClass().add("filter-row");
-    final var header = new VBox(new HBox(10, new Label("Source:"), sourceFilter,new Label("View"),groupingMode), editActions, tracking, scope, filters);
-    header.getStyleClass().add("view-header");
-    setTop(header);
+    search.setPrefWidth(155);
+    search.setPromptText("Search recipes");
+    sourceFilter.setPrefWidth(83);
+    sourceFilter.setAccessibleText("Recipe source");
+    mod.setPrefWidth(112);
+    mod.setAccessibleText("Source mod or namespace");
+    type.setPrefWidth(122);
+    type.setAccessibleText("Recipe type or machine");
+    groupingMode.setPrefWidth(113);
+    groupingMode.setAccessibleText("Recipe view");
+    final var filters=new MenuButton("Filters",null,
+        new CustomMenuItem(new VBox(8,new Label("Filter by"),modMode,new Label("Change status"),modification,
+            new Label("Language"),language,reset),false));
+    filters.setAccessibleText("Additional recipe filters");
+    final var header = new ToolBar(search,sourceFilter,mod,type,groupingMode);
+    header.getItems().addAll(editActions);
+    header.getStyleClass().add("recipe-context-toolbar");
+    header.setMaxWidth(Double.MAX_VALUE);
+    HBox.setHgrow(header,Priority.ALWAYS);
+    final var context=new HBox(4,header,filters,more);
+    context.getStyleClass().add("recipe-context");
+    setTop(context);
+    statusDetails.bind(javafx.beans.binding.Bindings.concat(statusSummary,"\n",scope,
+        "\nExport uses saved project changes."));
     table.setId("recipe-table");table.getColumns().add(resultColumn());
     table.getColumns().add(column("Type", group -> display(group.first()).type(), 125));
     final var count=new TableColumn<RecipeGroupingService.Group,Number>("Recipes");
@@ -260,8 +287,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
 
   void runtimePreparing(final boolean active) {
     runtimePreparing=active;
-    if(active)scope.setText("Preparing runtime recipes… Showing the current catalog");
-    else scope.setText(scopeItem==null?"All recipe definitions; imported conflicting sources are retained":
+    if(active)scope.set("Preparing runtime recipes… Showing the current catalog");
+    else scope.set(scopeItem==null?"All recipe definitions; imported conflicting sources are retained":
         (scopeUses?"Effective uses (possible tag membership): ":"Effective declared outputs: ")+scopeItem);
     updateButtons();
   }
@@ -362,7 +389,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
 
   public void all() {
     scopeItem = null;
-    scope.setText("All recipe definitions; imported conflicting sources are retained");
+    scope.set("All recipe definitions; imported conflicting sources are retained");
     filter();
     updateTracking();
   }
@@ -379,7 +406,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     search.clear();
     mod.getSelectionModel().selectFirst();
     type.getSelectionModel().selectFirst();
-    scope.setText((uses ? "Effective uses (possible tag membership): " : "Effective declared outputs: ") + item);
+    scope.set((uses ? "Effective uses (possible tag membership): " : "Effective declared outputs: ") + item);
     filter();
   }
 
@@ -587,6 +614,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       else table.getSelectionModel().selectFirst();
     } finally { restoringSelection=false; }
     preparingRecipes.setVisible(false);
+    filteredRecipes=result.selection().size();
+    updateTracking();
     final boolean presentationChanged=!Objects.equals(appliedLanguage,query.filter().language())||!Objects.equals(appliedSource,query.source());
     appliedLanguage=query.filter().language();appliedSource=query.source();
     if(presentationChanged)table.refresh();
@@ -728,7 +757,12 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
 
   public void updateTracking() {
     final var values = editor.snapshot().changes().values();
-    tracking.setText(values.stream().filter(c -> c.type() == RecipeChangeType.UPDATE).count() + " Modified | " + values.stream().filter(c -> c.type() == RecipeChangeType.CREATE).count() + " Created | " + values.stream().filter(c -> c.type() == RecipeChangeType.DELETE).count() + " Deleted | " + editor.conflicts().size() + " source conflicts | " + (editor.dirty() ? "Project changes not saved to disk" : "Project matches saved snapshot") + " | Export uses saved project changes");
+    final var counts=new EnumMap<RecipeChangeType,Integer>(RecipeChangeType.class);
+    values.forEach(change->counts.merge(change.type(),1,Integer::sum));
+    statusSummary.set(String.format(Locale.getDefault(),"%,d / %,d recipes · %d modified · %d created · %d deleted · %d conflicts · %s%s",
+        filteredRecipes,editor.effective().recipes().size(),counts.getOrDefault(RecipeChangeType.UPDATE,0),
+        counts.getOrDefault(RecipeChangeType.CREATE,0),counts.getOrDefault(RecipeChangeType.DELETE,0),editor.conflicts().size(),
+        editor.dirty()||projectFile==null?"Project unsaved":"Project saved",runtime==null?"":" · Offline ready"));
     if (historyButtons.size() == 2) {
       availability(historyButtons.get(0),editor.canUndo(),"No project change to undo");
       availability(historyButtons.get(1),editor.canRedo(),"No project change to redo");
@@ -736,7 +770,10 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     updateButtons();
   }
 
-  private ToolBar actions() {
+  javafx.beans.property.ReadOnlyStringProperty statusSummaryProperty(){return statusSummary.getReadOnlyProperty();}
+  javafx.beans.property.ReadOnlyStringProperty statusDetailsProperty(){return statusDetails.getReadOnlyProperty();}
+
+  private List<javafx.scene.Node> actions(final MenuButton more) {
     final var create = new Button("+ Create");
     create.setOnAction(e -> create());
     editButton.setOnAction(e -> selected().ifPresent(this::edit));
@@ -744,9 +781,9 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     deleteButton.setOnAction(e -> selected().ifPresent(this::delete));
     resetButton.setOnAction(e -> selected().ifPresent(this::reset));
     table.getSelectionModel().selectedItemProperty().addListener((o,a,b)->updateButtons());
-    final var undo = new Button("Undo");
+    final var undo = historyButton("↶","Undo");
     undo.setOnAction(e -> perform(() -> editor.undo()));
-    final var redo = new Button("Redo");
+    final var redo = historyButton("↷","Redo");
     redo.setOnAction(e -> perform(() -> editor.redo()));
     historyButtons.addAll(List.of(undo, redo));
     addEventFilter(KeyEvent.KEY_PRESSED, event -> {
@@ -771,7 +808,21 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       choice.setHeaderText("Review a saved change whose original source changed/disappeared");
       choice.showAndWait().ifPresent(this::reviewConflict);
     });
-    return new ToolBar(create, editButton, duplicateButton, deleteButton, resetButton, new Separator(), undo, redo, conflicts);
+    more.getItems().setAll(actionItem(editButton),actionItem(resetButton),actionItem(conflicts));
+    return List.of(create,duplicateButton,deleteButton,undo,redo);
+  }
+
+  private Button historyButton(final String icon,final String name) {
+    final var button=new Button(icon);
+    button.setAccessibleText(name);
+    return button;
+  }
+
+  private MenuItem actionItem(final Button source) {
+    final var action=new MenuItem(source.getText());
+    action.disableProperty().bind(source.disableProperty());
+    action.setOnAction(event->source.fire());
+    return action;
   }
 
   private void updateButtons() {
@@ -786,7 +837,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
 
   private void availability(final Button button,final boolean enabled,final String reason) {
     button.setDisable(!enabled);
-    button.setTooltip(enabled?null:new Tooltip(reason));
+    final String description=button.getAccessibleText();
+    button.setTooltip(enabled?(description==null?null:new Tooltip(description)):new Tooltip(reason));
     button.setAccessibleHelp(enabled?null:reason);
   }
 

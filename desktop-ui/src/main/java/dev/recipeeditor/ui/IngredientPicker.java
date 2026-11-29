@@ -37,9 +37,7 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
         final var textures=new TextureResourceService();
         final var resourceNames=new ResourceBrowserViewModel(result.registry());
         addEventHandler(javafx.scene.control.DialogEvent.DIALOG_HIDDEN,event->textures.close());
-        final var entries=new ArrayList<RegistryEntry>();
-        final var list=new PaginationView();list.setPrefHeight(420);
-        final var id=new TextField(); id.setPromptText("namespace:path");
+        final var id=new TextField(); id.setPromptText("namespace:path");id.setId("ingredient-id");
         final var knownTags=new ComboBox<String>(); knownTags.setPromptText("Known tags"); knownTags.setDisable(!allowTag);
         result.recipes().tagIndex().definitions().stream().filter(value->value.kind()==kind).map(value->value.id().toString()).distinct().sorted().forEach(knownTags.getItems()::add);
         final String exactMode=kind==ResourceKind.FLUID?"Exact Fluid":"Exact Item";
@@ -48,7 +46,6 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
         final var variants=new FlowPane(6,6);variants.setPrefWrapLength(500);
         final var suggestions=new ComboBox<String>();suggestions.setPromptText("Tags containing this item");suggestions.setDisable(!allowTag);
         final var amount=new Spinner<Integer>(1,1000000,1); amount.setEditable(true); amount.setDisable(!allowAmount);
-        final var warning=new Label("Registry confidence is shown for each resource. Missing IDs may still exist in game. Tags remain references, not a single item."); warning.setWrapText(true);
         final var selection=new IngredientSelectionModel(initialJson);
         final var choices=new ListView<String>(FXCollections.observableArrayList(selection.choices()));choices.setPrefHeight(85);
         final boolean[] changed={false};final boolean[] loading={false};
@@ -57,52 +54,79 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
         final var addChoice=new Button("Add current ID as an alternative"); addChoice.setDisable(!allowTag);
         final var error=new Label(); error.getStyleClass().add("validation-error");
         final var chanceControls=chance==null?null:new ChanceControls(chance);
-        final String amountLabel=allowAmount?(kind==ResourceKind.FLUID?"Amount (mB)":"Amount")
-                :"Vanilla input: one item per slot; repeat slots to require more";
-        final var box=new VBox(10,search,mods,list,new Label("Ingredient mode"),mode,new Label("Resource Location"),id,new Label(amountLabel),amount,knownTags,suggestions,variants,choices,new HBox(8,applyChoice,addChoice,removeChoice),warning,error); box.setPadding(new Insets(16)); box.setPrefWidth(560); final var contentScroll=new ScrollPane(box);contentScroll.setFitToWidth(true);contentScroll.setPrefViewportHeight(690);getDialogPane().setContent(contentScroll);
-        if(chanceControls!=null) {
-            box.getChildren().add(2,chanceControls);
-            box.getChildren().remove(error);
-            chanceControls.getChildren().add(error);
-            list.setPrefHeight(300);
-        }
+        final String amountLabel=kind==ResourceKind.FLUID?"Amount (mB)":"Amount";
+        final var heading=new HBox(6,search);
+        HBox.setHgrow(search,Priority.ALWAYS);
+        final var clear=new Button("×");
+        clear.setAccessibleText("Clear search");
+        clear.setTooltip(new Tooltip("Clear search"));
+        clear.setOnAction(event->{search.clear();search.requestFocus();});
+        mods.setPrefWidth(138);
+        final var preferences=java.util.prefs.Preferences.userNodeForPackage(IngredientPicker.class);
+        final var displayMode=new ComboBox<String>(FXCollections.observableArrayList("Icons","Names"));
+        displayMode.setValue(preferences.getBoolean("ingredientGridNames",false)?"Names":"Icons");
+        displayMode.setAccessibleText("Resource display mode");
+        heading.getChildren().addAll(clear,mods,displayMode);
+        final var details=new HBox(8);
+        details.getStyleClass().add("ingredient-selection-details");
+        final var fields=new VBox(6);
+        if(chanceControls!=null)fields.getChildren().add(chanceControls);
+        final var identity=new VBox(4,new Label("Resource location"),id);
+        HBox.setHgrow(identity,Priority.ALWAYS);
+        final var spec=new HBox(8,new VBox(4,new Label("Ingredient mode"),mode),identity);
+        if(allowAmount){amount.setPrefWidth(106);spec.getChildren().add(new VBox(4,new Label(amountLabel),amount));}
+        fields.getChildren().add(spec);
+        if(allowTag)fields.getChildren().addAll(knownTags,suggestions,variants,choices,new HBox(8,applyChoice,addChoice,removeChoice));
+        final var fieldScroll=new ScrollPane(fields);
+        fieldScroll.setFitToWidth(true);
+        fieldScroll.setPrefViewportHeight(chanceControls==null?120:182);
+        final var catalog=new IngredientGrid(entry->resourceTile(entry,result,textures,resourceNames,language,
+                id,tag,choices,displayMode.getValue().equals("Names")),entry->{id.setText(entry.id().toString());mode.setValue(exactMode);});
+        catalog.named(displayMode.getValue().equals("Names"));
+        displayMode.valueProperty().addListener((o,a,b)->{
+            preferences.putBoolean("ingredientGridNames","Names".equals(b));
+            catalog.named("Names".equals(b));
+        });
+        final var box=new VBox(7,heading,catalog,details,fieldScroll,error);
+        box.setPadding(new Insets(10));
+        VBox.setVgrow(catalog,Priority.ALWAYS);
+        getDialogPane().setPrefSize(650,chanceControls==null?590:655);
+        getDialogPane().getStyleClass().add("ingredient-picker");
+        error.setWrapText(true);
+        error.visibleProperty().bind(error.textProperty().isNotEmpty());
+        error.managedProperty().bind(error.visibleProperty());
+        getDialogPane().setContent(box);
         getDialogPane().getButtonTypes().addAll(ButtonType.OK,ButtonType.CANCEL);
-        final javafx.util.Callback<Integer,javafx.scene.Node> page=number->{
-            final var grid=new TilePane(8,8);grid.setPrefColumns(3);
-            final var variant=pickerContent(Objects.toString(choices.getSelectionModel().getSelectedItem(),""));
-            for(int index=number*30;index<Math.min(entries.size(),number*30+30);index++) {
-                final var entry=entries.get(index);final var button=new Button();button.setPrefSize(150,115);
-                button.setUserData(entry.id());
-                button.getStyleClass().add("ingredient-picker-entry");
-                final var selected=id.textProperty().isEqualTo(entry.id().toString()).and(tag.selectedProperty().not());
-                final var selectedClass=javafx.css.PseudoClass.getPseudoClass("selected");
-                selected.addListener((property,before,after)->button.pseudoClassStateChanged(selectedClass,after));
-                button.getProperties().put("picker-selection",selected);
-                button.pseudoClassStateChanged(selectedClass,selected.get());
-                final var name=new Label(resourceNames.displayName(entry,language));name.setMaxWidth(125);name.setTextOverrun(OverrunStyle.ELLIPSIS);
-                final var image=new ResourcePreview(entry,result,textures,40,()->button.getScene()!=null,preview->{},
-                        entry.id().equals(variant.id())&&!tag.isSelected()?variant.nbt():"");
-                image.localize(name,language,"");
-                button.setGraphic(new VBox(5,image,name,new Label(entry.confidence()==DiscoveryConfidence.CONFIRMED_BY_RUNTIME?"Runtime confirmed":"Static candidate")));
-                button.setTooltip(new Tooltip(resourceNames.tooltip(entry,language)));button.setOnAction(event->{id.setText(entry.id().toString());mode.setValue(exactMode);});grid.getChildren().add(button);
-            }
-            final var scroll=new ScrollPane(grid);scroll.setFitToWidth(true);return scroll;
-        };
         final var resourceSearch=new RegistrySearchService(result.registry());
+        final var all=result.registry().entries(kind).stream().filter(entry->!isAir(entry.id())).toList();
+        final var searchDelay=new javafx.animation.PauseTransition(javafx.util.Duration.millis(100));
+        final var searchWorker=java.util.concurrent.Executors.newSingleThreadExecutor(Thread.ofVirtual().factory());
+        final var pending=new java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Future<?>>();
+        final var searchRevision=new java.util.concurrent.atomic.AtomicLong();
         final Runnable filter=()->{
-            entries.clear();
             final String mod=mods.getSelectionModel().getSelectedIndex()<=0?"":mods.getValue();
-            final var matches=search.getText().isBlank()&&mod.isEmpty()
-                    ?result.registry().entries(kind):resourceSearch.search(kind,search.getText(),mod);
-            matches.stream().filter(entry->!isAir(entry.id())).forEach(entries::add);
-            int selectedPage=0;
-            if(!tag.isSelected()&&!id.getText().isBlank()) {
-                for(int index=0;index<entries.size();index++) {
-                    if(entries.get(index).id().toString().equals(id.getText())) {selectedPage=index/30;break;}
-                }
+            final String query=search.getText();
+            final long revision=searchRevision.incrementAndGet();
+            final var previous=pending.getAndSet(null);
+            if(previous!=null)previous.cancel(true);
+            if(query.isBlank()&&mod.isEmpty()){
+                catalog.entries(all,tag.isSelected()?"":id.getText());catalog.setDisable(false);return;
             }
-            list.showPages(Math.max(1,(entries.size()+29)/30),selectedPage,page);
+            final java.util.function.Supplier<List<RegistryEntry>> matches=()->resourceSearch.search(kind,query,mod)
+                    .stream().filter(entry->!isAir(entry.id())).toList();
+            if(all.size()<1000){
+                catalog.entries(matches.get(),tag.isSelected()?"":id.getText());
+            } else pending.set(searchWorker.submit(()->{
+                final var filtered=matches.get();
+                javafx.application.Platform.runLater(()->{
+                    if(revision==searchRevision.get()){
+                        catalog.entries(filtered,tag.isSelected()?"":id.getText());catalog.setDisable(false);
+                    }
+                });
+            }));
         };
+        searchDelay.setOnFinished(event->filter.run());
+        addEventHandler(DialogEvent.DIALOG_HIDDEN,event->{searchDelay.stop();searchRevision.incrementAndGet();searchWorker.shutdownNow();});
         knownTags.setOnAction(e->{ if(knownTags.getValue()!=null) { id.setText(knownTags.getValue()); mode.setValue("Tag"); } });
         final Runnable refreshChoices=()->choices.getItems().setAll(selection.choices());
         final java.util.function.Supplier<String> current=()->{
@@ -112,13 +136,28 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
         };
         final Runnable preview=()->{
             variants.getChildren().clear();suggestions.getItems().clear();
+            details.getChildren().clear();
             try {
                 final var location=ResourceLocation.parse(id.getText());
                 if(tag.isSelected()) {
+                    details.getChildren().add(new Label("#"+location));
                     final var members=result.recipes().tagIndex().members(kind,location).stream().sorted().toList();
                     variants.getChildren().add(new Label("Indexed tag members: "+members.size()+" (static load order may be unresolved)"));
                     members.stream().limit(8).forEach(member->variants.getChildren().add(new RecipeSlotView(RecipeSlotContent.parse(new RecipeFormService().ingredient(member,false)),result,textures,40)));
-                } else result.recipes().tagIndex().containing(kind,location).stream().sorted().map(Object::toString).forEach(suggestions.getItems()::add);
+                } else {
+                    if(allowTag)result.recipes().tagIndex().containing(kind,location).stream().sorted()
+                            .map(Object::toString).forEach(suggestions.getItems()::add);
+                    final var variant=pickerContent(Objects.toString(choices.getSelectionModel().getSelectedItem(),""));
+                    result.registry().find(location).stream().filter(entry->entry.kind()==kind).findFirst().ifPresent(entry->{
+                        final String nbt=entry.id().equals(variant.id())?variant.nbt():"";
+                        final var picture=new ResourcePreview(entry,result,textures,36,()->details.getScene()!=null,value->{},nbt);
+                        final var name=new Label(resourceNames.displayName(entry,language));
+                        picture.localize(name,language,"");
+                        final var description=new Label(entry.id()+" · "+resourceNames.source(entry));
+                        description.setTooltip(new Tooltip(resourceNames.tooltip(entry,language)+(nbt.isBlank()?"":"\n"+nbt)));
+                        details.getChildren().addAll(picture,new VBox(3,name,description));
+                    });
+                }
             } catch(IllegalArgumentException invalid) {variants.getChildren().add(new Label("Select a valid item or tag ID"));}
         };
         id.textProperty().addListener((o,a,b)->{if(!loading[0])changed[0]=true;preview.run();});
@@ -134,10 +173,29 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
         removeChoice.setOnAction(event->{final int index=choices.getSelectionModel().getSelectedIndex();if(index>=0){selection.remove(index);refreshChoices.run();choices.getSelectionModel().selectFirst();if(choices.getItems().isEmpty())id.clear();changed[0]=false;}});
         if(!choices.getItems().isEmpty())choices.getSelectionModel().selectFirst();
         if(!tag.isSelected()&&!id.getText().isBlank())search.setText(ResourceLocation.parse(id.getText()).path());
-        search.textProperty().addListener((o,a,b)->filter.run());
-        mods.valueProperty().addListener((o,a,b)->filter.run());
+        final Runnable refreshSearch=()->{
+            if(all.size()<1000)filter.run();
+            else {searchRevision.incrementAndGet();catalog.setDisable(true);searchDelay.playFromStart();}
+        };
+        search.textProperty().addListener((o,a,b)->refreshSearch.run());
+        mods.valueProperty().addListener((o,a,b)->refreshSearch.run());
         filter.run();
         final var ok=getDialogPane().lookupButton(ButtonType.OK);
+        ok.getStyleClass().add("ingredient-picker-confirm");
+        addEventHandler(DialogEvent.DIALOG_SHOWN,event->javafx.application.Platform.runLater(()->{
+            search.requestFocus();
+            search.selectAll();
+        }));
+        getDialogPane().addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED,event->{
+            if(event.getCode()==javafx.scene.input.KeyCode.F&&event.isControlDown()) {
+                search.requestFocus();search.selectAll();event.consume();
+            } else if(event.getCode()==javafx.scene.input.KeyCode.ENTER
+                    &&(event.getTarget()==search||event.getTarget()==catalog)) {
+                if(catalog.selectedInResults(id.getText())&&!ok.isDisabled()
+                        &&!catalog.isDisabled())((Button)ok).fire();
+                event.consume();
+            }
+        });
         ok.disableProperty().bind(javafx.beans.binding.Bindings.createBooleanBinding(()->{
             try {
                 final var location=ResourceLocation.parse(id.getText());
@@ -153,6 +211,50 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
             if(!allowTag)ResourceLocation.parse(id.getText());
         }catch(RuntimeException invalid){error.setText(invalid.getMessage());event.consume();}});
         setResultConverter(button->{if(button!=ButtonType.OK)return null;final var content=pickerContent(selection.json());return new Selection(content.id(),content.kind()==RecipeSlotContent.Kind.TAG,amount.getValue(),selection.json(),chanceControls==null?null:chanceControls.edited());});
+    }
+
+    private Button resourceTile(final RegistryEntry entry,final DiscoveryResult result,final TextureResourceService textures,
+            final ResourceBrowserViewModel names,final String language,final TextField id,final CheckBox tag,
+            final ListView<String> choices,final boolean named) {
+        final var tile=new Button();
+        tile.setFocusTraversable(false);
+        tile.setUserData(entry.id());
+        tile.getStyleClass().add("ingredient-picker-entry");
+        final int width=named?66:46,height=named?63:46;
+        tile.setMinSize(width,height);
+        tile.setPrefSize(width,height);
+        tile.setMaxSize(width,height);
+        final String title=names.displayName(entry,language);
+        tile.setAccessibleText(title);
+        tile.setTooltip(new Tooltip(names.tooltip(entry,language)));
+        final var selected=javafx.css.PseudoClass.getPseudoClass("selected");
+        final javafx.beans.InvalidationListener selection=observable->tile.pseudoClassStateChanged(selected,
+                !tag.isSelected()&&entry.id().toString().equals(id.getText()));
+        final var weak=new javafx.beans.WeakInvalidationListener(selection);
+        id.textProperty().addListener(weak);
+        tag.selectedProperty().addListener(weak);
+        tile.getProperties().put("picker-selection",selection);
+        selection.invalidated(id.textProperty());
+        final var variant=pickerContent(Objects.toString(choices.getSelectionModel().getSelectedItem(),""));
+        final var preview=new ResourcePreview(entry,result,textures,36,()->tile.getScene()!=null,value->{},
+                entry.id().equals(variant.id())&&!tag.isSelected()?variant.nbt():"");
+        if(named) {
+            final var name=new Label(title);
+            name.setMaxWidth(width-6);
+            final var content=new VBox(2,preview,name);
+            content.setAlignment(javafx.geometry.Pos.CENTER);
+            preview.localize(name,language,"");
+            tile.setGraphic(content);
+        } else tile.setGraphic(preview);
+        tile.setOnMouseClicked(event->{
+            if(event.getButton()==javafx.scene.input.MouseButton.PRIMARY&&event.getClickCount()==2) {
+                tile.fire();
+                final var confirm=(Button)getDialogPane().lookupButton(ButtonType.OK);
+                if(!confirm.isDisabled())confirm.fire();
+                event.consume();
+            }
+        });
+        return tile;
     }
 
     private static final class ChanceControls extends VBox {

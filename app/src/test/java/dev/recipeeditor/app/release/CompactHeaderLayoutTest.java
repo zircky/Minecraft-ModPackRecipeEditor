@@ -71,38 +71,34 @@ final class CompactHeaderLayoutTest {
                     exports, ignored -> {}, companion, new RuntimeSnapshotService());
             window.show(stage, actions);
             final var shell = (BorderPane) stage.getScene().getRoot();
-            final var toolbar = assertInstanceOf(VBox.class, shell.getTop());
-            assertEquals(2, toolbar.getChildren().size());
-            final var header = assertInstanceOf(HBox.class, toolbar.getChildren().getFirst());
+            final var header = assertInstanceOf(HBox.class, shell.getTop());
             final var section = assertInstanceOf(Label.class, header.getChildren().get(2));
-            final var actionBar = assertInstanceOf(ToolBar.class, header.getChildren().get(3));
+            final var more=header.getChildren().stream().filter(javafx.scene.control.MenuButton.class::isInstance)
+                    .map(javafx.scene.control.MenuButton.class::cast).findFirst().orElseThrow();
             final var version = assertInstanceOf(Label.class, header.getChildren().getLast());
             assertEquals(metadata.desktopVersion(), version.getText());
-            assertEquals(mode == ApplicationMode.DEV ? 3 : 2, actionBar.getItems().size());
+            assertEquals(mode == ApplicationMode.DEV ? 5 : 4, more.getItems().size());
             assertEquals("About", actions.getFirst().getText());
             assertEquals("Open Logs Folder", actions.get(1).getText());
-            actions.get(1).fire();
+            more.getItems().stream().filter(item->item.getText().equals("Open Logs Folder")).findFirst().orElseThrow().fire();
             assertEquals(ApplicationDirectories.current().logs(), logsPath.get());
             for (final var node : ((VBox) shell.getLeft()).getChildren()) {
                 if (node instanceof ToggleButton navigation) {
                     navigation.fire();
                     assertEquals(navigation.getText(), section.getText());
-                    assertSame(toolbar, shell.getTop());
+                    assertSame(header, shell.getTop());
                 }
             }
             for (final var resolution : List.of(new int[]{1280, 720}, new int[]{1366, 768}, new int[]{1920, 1080}, new int[]{2560, 1440})) {
                 for (final double scale : new double[]{1, 1.25, 1.5}) {
                     layout(shell, resolution[0] / scale, resolution[1] / scale);
                     assertOrdered(header.getChildren(), header.getWidth());
-                    assertEquals(toolbar.getHeight(), shell.getCenter().getLayoutY(), 1);
+                    assertEquals(header.getHeight(), shell.getCenter().getLayoutY(), 1);
                 }
             }
             layout(shell, 780, 480);
             assertOrdered(header.getChildren(), header.getWidth());
-            final var overflow = actionBar.lookup(".tool-bar-overflow-button");
-            assertEquals(mode == ApplicationMode.DEV, overflow != null && overflow.isVisible());
-            layout(shell, 1280, 720);
-            assertFalse(overflow != null && overflow.isVisible());
+            assertTrue(more.isVisible());
         } finally {
             stage.hide();
             developer.ifPresent(DeveloperDiagnostics::close);

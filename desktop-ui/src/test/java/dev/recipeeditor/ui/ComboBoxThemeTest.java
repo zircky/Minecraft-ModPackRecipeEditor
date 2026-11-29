@@ -56,7 +56,13 @@ final class ComboBoxThemeTest {
     }
     @Test void ownerlessIngredientPickerAlsoThemesDisabledComboBoxes()throws Exception {
         FxLayoutTestSupport.run(()->{Platform.setImplicitExit(false);final var picker=new IngredientPicker(null,FxLayoutTestSupport.discovery(),ResourceKind.ITEM,false,false);
-            try{picker.show();picker.getDialogPane().applyCss();picker.getDialogPane().layout();checkAll(picker.getDialogPane());assertTrue(picker.getDialogPane().lookupAll(".combo-box").stream().anyMatch(Node::isDisabled));}
+            try {
+                picker.show();
+                final var pane=picker.getDialogPane();pane.applyCss();pane.layout();checkAll(pane);
+                final var combo=(ComboBox<?>)pane.lookup(".combo-box");
+                combo.setDisable(true);pane.applyCss();checkClosed(combo,pane);
+                assertEquals(Color.web("#25262a"),paint(combo));
+            }
             finally{picker.hide();}
         });
     }

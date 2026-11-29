@@ -10,6 +10,30 @@ import javafx.scene.control.TextField;
 import org.junit.jupiter.api.*;
 import static org.junit.jupiter.api.Assertions.*;
 @Tag("integration") final class IngredientPickerIntegrationTest {
+    @Test void largeCatalogMountsOnlyViewportTilesAndSupportsEndNavigation() throws Exception {
+        final var base=FxLayoutTestSupport.discovery();
+        final var rows=java.util.stream.IntStream.range(0,5000)
+                .mapToObj(index->entry("test:item_%05d".formatted(index))).toList();
+        final var context=new DiscoveryResult(base.selectedRoot(),new RegistryIndex(rows),base.recipes(),List.of(),0);
+        FxLayoutTestSupport.run(()->{
+            javafx.application.Platform.setImplicitExit(false);
+            final var picker=new IngredientPicker(null,context,ResourceKind.ITEM,false,false);
+            try {
+                picker.show();
+                final var pane=picker.getDialogPane();
+                pane.applyCss();pane.layout();
+                final var grid=(IngredientGrid)pane.lookup("#ingredient-grid");
+                assertTrue(grid.getItems().size()>100);
+                final int mounted=grid.lookupAll(".ingredient-picker-entry").size();
+                assertTrue(mounted>0&&mounted<200,"Mounted tiles: "+mounted);
+                javafx.event.Event.fireEvent(grid,new javafx.scene.input.KeyEvent(javafx.scene.input.KeyEvent.KEY_PRESSED,
+                        "", "", javafx.scene.input.KeyCode.END,false,false,false,false));
+                assertEquals("test:item_04999",((TextField)pane.lookup("#ingredient-id")).getText());
+                ((javafx.scene.control.Button)pane.lookupButton(ButtonType.OK)).fire();
+                assertEquals(ResourceLocation.parse("test:item_04999"),picker.getResult().id());
+            } finally {picker.hide();}
+        });
+    }
     @Test void gregTechPickerConfiguresChanceAndKeepsInputOnlyModesOutOfResults() throws Exception {
         FxLayoutTestSupport.run(()->{
             javafx.application.Platform.setImplicitExit(false);
@@ -57,7 +81,8 @@ import static org.junit.jupiter.api.Assertions.*;
                 final var root=empty.getDialogPane();
                 assertTrue(((TextField)root.lookup("#ingredient-search")).getText().isEmpty());
                 assertTrue(root.lookupButton(ButtonType.OK).isDisabled());
-                assertEquals(0,((PaginationView)root.lookup(".pagination-view")).getCurrentPageIndex());
+                assertNotNull(root.lookup("#ingredient-grid"));
+                assertNull(root.lookup(".pagination-view"));
                 assertTrue(root.lookupAll(".ingredient-picker-entry").stream()
                         .noneMatch(card->ResourceLocation.parse("minecraft:air").equals(card.getUserData())));
             } finally { empty.hide(); }

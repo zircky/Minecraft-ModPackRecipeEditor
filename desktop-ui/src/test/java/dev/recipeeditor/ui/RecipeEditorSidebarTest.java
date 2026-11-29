@@ -44,10 +44,13 @@ final class RecipeEditorSidebarTest {
                     assertEquals(List.of("Recipe","Raw JSON","Source","Diagnostics"),tabs.getTabs().stream().map(Tab::getText).toList());
                     assertEquals("Recipe",tabs.getSelectionModel().getSelectedItem().getText());
                     final var toolbar=(ToolBar)view.lookup(".tool-bar");
-                    final var create=(Button)toolbar.getItems().getFirst();
-                    final var edit=(Button)toolbar.getItems().get(1);
+                    final var create=toolbar.getItems().stream().filter(Button.class::isInstance).map(Button.class::cast)
+                            .filter(action->action.getText().equals("+ Create")).findFirst().orElseThrow();
+                    final var edit=((javafx.scene.layout.HBox)view.getTop()).getChildren().stream()
+                            .filter(MenuButton.class::isInstance).map(MenuButton.class::cast)
+                            .flatMap(menu->menu.getItems().stream()).filter(action->"Edit".equals(action.getText())).findFirst().orElseThrow();
                     assertFalse(create.isDisabled());
-                    assertFalse(edit.isDisabled());
+                    assertFalse(edit.isDisable());
                     edit.fire();
                     view.applyCss();view.layout();
                     assertNotNull(view.lookup("#recipe-raw-json"));
