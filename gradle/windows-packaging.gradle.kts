@@ -1,5 +1,6 @@
 import java.security.MessageDigest
 import java.time.Instant
+import java.util.Properties
 import java.util.zip.ZipFile
 
 val applicationName = "MinecraftRecipeEditor"
@@ -15,6 +16,16 @@ val icon = rootProject.layout.projectDirectory.file("packaging/icons/MinecraftRe
 val toolchains = extensions.getByType<JavaToolchainService>()
 val java21 = toolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) }
 val mainJar = tasks.named<Jar>("jar")
+val companionVersion = providers.gradleProperty("companionVersion").get()
+val companionName = "mre_companion-forge-1.20.1-$companionVersion.jar"
+val companionPath = "companions/forge/1.20.1"
+val companionJar = rootProject.layout.buildDirectory.file("distributions/companion/$companionName")
+val releaseDocs = rootProject.layout.projectDirectory.dir("packaging/release")
+val runtimeClasspath = configurations.named("runtimeClasspath")
+val gitCommit = providers.exec {
+    workingDir(rootProject.projectDir)
+    commandLine("git", "rev-parse", "HEAD")
+}.standardOutput.asText.map(String::trim)
 
 fun tool(name: String) = java21.get().metadata.installationPath.file("bin/$name.exe").asFile.absolutePath
 fun requireWindows() {
@@ -32,12 +43,11 @@ fun removeGenerated(directory: File) {
     check(target.startsWith(root) && target != root) { "Refusing to remove a path outside this module build directory: $target" }
     delete(directory)
 }
-fun sha256(file: File): String {
+fun sha256(file: File): String = file.inputStream().use(::sha256)
+fun sha256(input: java.io.InputStream): String {
     val hash = MessageDigest.getInstance("SHA-256")
-    file.inputStream().use { stream ->
-        val buffer = ByteArray(65536)
-        while (true) { val size = stream.read(buffer); if (size < 0) break; hash.update(buffer, 0, size) }
-    }
+    val buffer = ByteArray(65536)
+    while (true) { val size = input.read(buffer); if (size < 0) break; hash.update(buffer, 0, size) }
     return hash.digest().joinToString("") { "%02x".format(it) }
 }
 fun json(value: String): String = "\"" + value.flatMap { c ->
@@ -74,13 +84,15 @@ val dependencyNotices by tasks.registering {
 }
 
 val stageWindows by tasks.registering(Sync::class) {
-    dependsOn(mainJar, dependencyNotices)
+    dependsOn(mainJar, dependencyNotices, ":stageCompanion")
     into(inputDirectory)
     from(mainJar)
     from(configurations.named("runtimeClasspath"))
     from(rootProject.file("packaging/DISTRIBUTION-NOTICE.txt"))
     from(noticesDirectory) { into("legal") }
     from(rootProject.file("packaging/licenses")) { into("legal/supplemental") }
+    from(companionJar) { into(companionPath) }
+    from(releaseDocs) { into("documentation") }
 }
 
 val verifyWindowsInputs by tasks.registering {
@@ -97,6 +109,8 @@ val verifyWindowsInputs by tasks.registering {
         check(entries.any { it.endsWith("glass.dll") } && entries.any { it.endsWith("prism_d3d.dll") }) {
             "JavaFX Windows native DLLs are missing from Gradle runtime dependencies"
         }
+        val companion = inputDirectory.get().file("$companionPath/$companionName").asFile
+        check(companion.isFile && sha256(companion) == sha256(companionJar.get().asFile)) { "Staged Companion mismatch" }
     }
 }
 
@@ -175,27 +189,59 @@ createMsiInstaller.configure { mustRunAfter(createInstaller) }
 val imageZip by tasks.registering(Zip::class) {
     dependsOn(packageWindows)
     from(imageDirectory)
-    destinationDirectory.set(windowsRoot.map { it.dir("artifacts/$fullVersion") })
-    archiveFileName.set("$applicationName-$fullVersion-windows-x64.zip")
+    from(releaseDocs) { into(applicationName) }
+    from(rootProject.file("packaging/DISTRIBUTION-NOTICE.txt")) { into(applicationName) }
+    destinationDirectory.set(windowsRoot.map { it.dir("archives") })
+    archiveFileName.set("$applicationName-$fullVersion-Portable.zip")
+    isReproducibleFileOrder = true
+    isPreserveFileTimestamps = false
 }
 
-tasks.register("releaseManifest") {
+val desktopReleaseJar by tasks.registering(Jar::class) {
     group = "distribution"
-    description = "Prepares unsigned alpha artifacts, SHA-256 and an honest machine-readable release manifest."
-    dependsOn(createInstaller, createMsiInstaller, imageZip, rootProject.tasks.named("stageCompanion"))
-    val artifacts = windowsRoot.map { it.dir("artifacts/$fullVersion") }
-    doLast {
-        val output = artifacts.get().asFile; output.mkdirs()
-        installerDirectory.get().asFile.listFiles().orEmpty().filter { it.name.contains(fullVersion) && it.extension in setOf("exe", "msi") }
-            .forEach { it.copyTo(File(output, it.name), overwrite = true) }
-        val companionVersion = providers.gradleProperty("companionVersion").get()
-        val companion = rootProject.layout.buildDirectory.file("distributions/companion/mre_companion-forge-1.20.1-$companionVersion.jar").get().asFile
-        check(companion.isFile) { "Supported Companion was not built" }
-        companion.copyTo(File(output, companion.name), overwrite = true)
-        val files = output.listFiles().orEmpty().filter { it.name == companion.name || it.extension in setOf("exe", "msi", "zip") }.sortedBy { it.name }
-        val hashes = files.associateWith(::sha256)
-        File(output, "SHA256SUMS.txt").writeText(hashes.entries.joinToString("\n", postfix = "\n") { "${it.value}  ${it.key.name}" }, Charsets.UTF_8)
-        val rows = hashes.entries.joinToString(",\n") { (file, hash) -> "    {\"name\":${json(file.name)},\"sha256\":${json(hash)},\"bytes\":${file.length()}}" }
+    description = "Builds the desktop launcher JAR with a relative lib/ classpath."
+    dependsOn(mainJar, ":stageCompanion")
+    from(mainJar.map { zipTree(it.archiveFile.get().asFile) }) { exclude("META-INF/MANIFEST.MF") }
+    from(companionJar) { into(companionPath) }
+    inputs.files(runtimeClasspath)
+    manifest.attributes("Main-Class" to "dev.recipeeditor.app.Launcher", "Implementation-Version" to fullVersion)
+    doFirst {
+        manifest.attributes("Class-Path" to runtimeClasspath.get().files.sortedBy { it.name }
+            .joinToString(" ") { "lib/${it.name}" })
+    }
+    destinationDirectory.set(windowsRoot.map { it.dir("archives") })
+    archiveFileName.set("$applicationName-$fullVersion.jar")
+}
+
+val releaseStem = "$applicationName-$fullVersion"
+val setupName = "$releaseStem-Setup.exe"
+val msiName = "$releaseStem.msi"
+val fullZipName = "$releaseStem-Full.zip"
+val publishedDirectory = windowsRoot.map { it.dir("artifacts/$fullVersion") }
+val fullContents = windowsRoot.map { it.dir("full-contents") }
+val innerMetadata = windowsRoot.map { it.dir("full-metadata") }
+val setupFile = installerDirectory.map { it.file("$releaseStem-windows-x64.exe") }
+val msiFile = installerDirectory.map { it.file("$releaseStem-windows-x64.msi") }
+val noticesFile = rootProject.file("packaging/DISTRIBUTION-NOTICE.txt")
+
+fun writeMetadata(output: File, base: File, files: List<File>) {
+    output.mkdirs()
+    check(files.isNotEmpty() && files.all { it.isFile && it.length() > 0 }) { "Required release artifact missing" }
+    val hashes = files.associate { it.relativeTo(base).invariantSeparatorsPath to sha256(it) }.toSortedMap()
+    val runtime = Properties().apply { runtimeDirectory.get().file("release").asFile.inputStream().use(::load) }
+    val companion = ZipFile(companionJar.get().asFile).use { zip ->
+        Properties().apply {
+            val entry = checkNotNull(zip.getEntry("dev/recipeeditor/companionprotocol/companion.properties"))
+            zip.getInputStream(entry).use(::load)
+        }
+    }
+    check(companion.getProperty("version") == companionVersion && companion.getProperty("gitRevision") == gitCommit.get()) {
+        "Companion version or build revision differs from this release"
+    }
+    File(output, "SHA256SUMS.txt").writeText(hashes.entries.joinToString("\n", postfix = "\n") { "${it.value}  ${it.key}" }, Charsets.UTF_8)
+    val rows = hashes.entries.joinToString(",\n") { (name, hash) ->
+        "    {\"name\":${json(name)},\"sha256\":${json(hash)},\"bytes\":${File(base, name).length()}}"
+    }
         File(output, "release-manifest.json").writeText("""
             {
               "application":"Minecraft Recipe Editor",
@@ -204,14 +250,104 @@ tasks.register("releaseManifest") {
               "protocolVersion":${providers.gradleProperty("protocolVersion").get()},
               "projectFormatVersion":${providers.gradleProperty("projectFormatVersion").get()},
               "platform":"windows-x64",
+              "targetOS":"Windows",
+              "targetArchitecture":"x64",
+              "releaseStage":"alpha",
               "releaseStatus":"NOT READY",
               "signed":false,
               "builtAt":${json(Instant.now().toString())},
-              "companions":[{"version":${json(companionVersion)},"minecraft":"1.20.1","loader":"FORGE","loaderRange":"47.x","java":17}],
+              "gitCommit":${json(gitCommit.get())},
+              "javaRuntimeVersion":${json(runtime.getProperty("JAVA_RUNTIME_VERSION", runtime.getProperty("JAVA_VERSION")).trim('"'))},
+              "companions":[{"version":${json(companionVersion)},"buildId":${json(companion.getProperty("gitRevision"))},"sha256":${json(sha256(companionJar.get().asFile))},"minecraft":"1.20.1","loader":"FORGE","loaderRange":"47.x","java":17}],
               "artifacts":[
             $rows
               ]
             }
         """.trimIndent() + "\n", Charsets.UTF_8)
+}
+
+val stageFullWindowsRelease by tasks.registering(Sync::class) {
+    dependsOn(createInstaller, createMsiInstaller, desktopReleaseJar, dependencyNotices)
+    into(fullContents)
+    from(setupFile) { into("installers"); rename { setupName } }
+    from(msiFile) { into("installers"); rename { msiName } }
+    from(imageDirectory) { into("portable") }
+    from(desktopReleaseJar) { into("java") }
+    from(runtimeClasspath) { into("java/lib") }
+    from(companionJar) { into("minecraft-mod/forge/1.20.1") }
+    from(releaseDocs) { into("documentation") }
+    from(noticesFile)
+    from(rootProject.file("packaging/licenses")) { into("legal/supplemental") }
+    from(noticesDirectory) { into("legal/runtime-dependencies") }
+}
+
+val fullWindowsMetadata by tasks.registering {
+    dependsOn(stageFullWindowsRelease)
+    outputs.dir(innerMetadata)
+    outputs.upToDateWhen { false }
+    doLast {
+        val base = fullContents.get().asFile
+        writeMetadata(innerMetadata.get().asFile, base,
+            listOf("installers/$setupName", "installers/$msiName", "java/$releaseStem.jar",
+                "portable/$applicationName/$applicationName.exe", "minecraft-mod/forge/1.20.1/$companionName",
+                "portable/$applicationName/app/$companionPath/$companionName")
+                .map { File(base, it) } + File(base, "java/lib").listFiles().orEmpty())
+    }
+}
+
+val fullWindowsZip by tasks.registering(Zip::class) {
+    dependsOn(fullWindowsMetadata)
+    into("$releaseStem-Full") {
+        from(fullContents)
+        from(innerMetadata)
+    }
+    destinationDirectory.set(windowsRoot.map { it.dir("archives") })
+    archiveFileName.set(fullZipName)
+    isReproducibleFileOrder = true
+    isPreserveFileTimestamps = false
+}
+
+tasks.register<Sync>("releaseManifest") {
+    group = "distribution"
+    description = "Assembles and verifies the complete unsigned Windows alpha release."
+    dependsOn(fullWindowsZip, imageZip)
+    into(publishedDirectory)
+    from(setupFile) { rename { setupName } }
+    from(msiFile) { rename { msiName } }
+    from(imageZip, desktopReleaseJar, fullWindowsZip)
+    from(companionJar)
+    from(runtimeClasspath) { into("lib") }
+    from(releaseDocs)
+    from(noticesFile)
+    from(noticesDirectory) { into("legal/runtime-dependencies") }
+    from(rootProject.file("packaging/licenses")) { into("legal/supplemental") }
+    outputs.upToDateWhen { false }
+    doLast {
+        val root = publishedDirectory.get().asFile
+        val expected = listOf(setupName, msiName, "$releaseStem-Portable.zip", "$releaseStem.jar", companionName, fullZipName)
+            .map { File(root, it) }
+        writeMetadata(root, root, expected + File(root, "lib").listFiles().orEmpty())
+        val expectedHash = sha256(File(root, companionName))
+        fun verifyArchive(name: String, required: List<String>, companionEntries: List<String>) {
+            ZipFile(File(root, name)).use { archive ->
+                check(required.all { archive.getEntry(it) != null }) { "Missing required entries in $name" }
+                companionEntries.forEach { entry ->
+                    val packaged = checkNotNull(archive.getEntry(entry)) { "Missing $entry in $name" }
+                    check(archive.getInputStream(packaged).use(::sha256) == expectedHash) { "Different Companion in $name" }
+                }
+            }
+        }
+        check(File(root, setupName).inputStream().use { it.readNBytes(2).contentEquals(byteArrayOf(77, 90)) })
+        check(File(root, msiName).inputStream().use { it.readNBytes(8).contentEquals(
+            byteArrayOf(0xd0.toByte(), 0xcf.toByte(), 0x11, 0xe0.toByte(), 0xa1.toByte(), 0xb1.toByte(), 0x1a, 0xe1.toByte())) })
+        verifyArchive("$releaseStem-Portable.zip", listOf("$applicationName/$applicationName.exe", "$applicationName/runtime/release"),
+            listOf("$applicationName/app/$companionPath/$companionName"))
+        verifyArchive("$releaseStem.jar", listOf("META-INF/MANIFEST.MF", "dev/recipeeditor/app/Launcher.class"),
+            listOf("$companionPath/$companionName"))
+        val nested = "$releaseStem-Full"
+        verifyArchive(fullZipName, listOf("$nested/installers/$setupName", "$nested/installers/$msiName",
+            "$nested/java/$releaseStem.jar", "$nested/release-manifest.json", "$nested/SHA256SUMS.txt"),
+            listOf("$nested/minecraft-mod/forge/1.20.1/$companionName",
+                "$nested/portable/$applicationName/app/$companionPath/$companionName"))
     }
 }

@@ -1,0 +1,8 @@
+Minecraft Recipe Editor — Third-party notices
+
+See the dependency inventory and license files under legal/ in the release.
+In a Windows application image, application dependency notices are under
+app/legal/ and the Java runtime's notices are under runtime/legal/.
+
+The Minecraft and Forge names refer to their respective projects. Minecraft,
+Forge game libraries, other mods and user modpacks are supplied separately.
