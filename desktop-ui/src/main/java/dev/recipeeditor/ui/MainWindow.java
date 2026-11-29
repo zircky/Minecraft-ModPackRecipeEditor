@@ -57,6 +57,9 @@ public final class MainWindow {
   private Path projectFile, pendingProjectFile;
   private ProjectDocument pendingProject;
   private boolean projectSaving;
+  private boolean runtimePreparing;
+  private record AppliedRuntime(RecipeEditorService editor,String snapshot,long generation,Path file) {}
+  private AppliedRuntime appliedRuntime;
   private final ModCatalogView catalog = new ModCatalogView();
   private ImportOperation importing;
   private DiscoveryOperation indexing;
@@ -211,7 +214,7 @@ public final class MainWindow {
   }
 
   private void select(final NavigationSection section) {
-    if (busy) return;
+    if (busy&&!runtimePreparing) return;
     if (resources != null) resources.deactivate();
     if (materials != null) materials.deactivate();
     navigation.get(section).setSelected(true);
@@ -231,7 +234,6 @@ public final class MainWindow {
         return;
       }
       if (section == NavigationSection.RECIPES) {
-        if (recipes != null) recipes.all();
         workspace.setCenter(recipes == null ? staticRecipes : recipes);
         return;
       }
@@ -319,6 +321,7 @@ public final class MainWindow {
       recipes = null;
       staticRecipes = null;
       editor = null;
+      appliedRuntime=null;
       projectFile = null;
       analyze();
     }));
@@ -374,6 +377,7 @@ public final class MainWindow {
         if (recipes != null) recipes.close();
         discovered = result;
         editor = prepared;
+        appliedRuntime=null;
         if (pendingProject != null) {
           projectFile = pendingProjectFile;
           pendingProject = null;
@@ -442,7 +446,7 @@ public final class MainWindow {
     importButton.setDisable(value);
     indexButton.setDisable(value || imported == null);
     diagnosticsButton.setDisable(value || imported == null);
-    navigation.values().forEach(button -> button.setDisable(value));
+    navigation.values().forEach(button -> button.setDisable(value&&!runtimePreparing));
   }
 
   private void finishError(final boolean cancelled, final String action, final Throwable error) {
@@ -589,7 +593,8 @@ public final class MainWindow {
 
   private record RuntimeMerge(RegistryMergeService.Result registry, RecipeMergeService.Result recipes, RuntimeRecipeCatalog.Catalog catalog,
           List<dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog.Machine> machines, String fingerprint,
-          List<dev.recipeeditor.companionprotocol.ItemPreviewRequest> variantPreviews) {
+          List<dev.recipeeditor.companionprotocol.ItemPreviewRequest> variantPreviews,DiscoveryResult discovery,
+          RecipeDisplayNameResolver names) {
   }
 
   private void applyRuntime(final RuntimeData.Snapshot snapshot, final Path file) {
@@ -608,6 +613,15 @@ public final class MainWindow {
     final var pack = imported.modpack();
     final var source = discovered;
     final var current = editor;
+    final var identity=new AppliedRuntime(current,snapshot.snapshotId(),snapshot.environment().generation(),file.toAbsolutePath().normalize());
+    final var performance=org.slf4j.LoggerFactory.getLogger("dev.recipeeditor.performance.Recipes");
+    if(identity.equals(appliedRuntime)){
+      performance.debug("Runtime recipe catalog cache hit: snapshot={}",snapshot.snapshotId());
+      return;
+    }
+    final long preparationStarted=System.nanoTime();
+    runtimePreparing=true;
+    recipes.runtimePreparing(true);
     final long request = generation;
     setBusy(true);
     editorTasks.submit(() -> {
@@ -632,20 +646,29 @@ public final class MainWindow {
       resourceLog.debug("Registry exclusions: {} unconfirmed static candidates, namespace choices {}",
           registry.diagnostics().stream().filter(message->message.startsWith("STATIC_UNCONFIRMED")).count(),source.installedMods().filterIds());
       final var recipes = new RecipeMergeService().merge(current.originals(), snapshot);
+      final long normalizationStarted=System.nanoTime();
       final var catalog=new RuntimeRecipeCatalog().prepare(recipes,snapshot,registry.runtimeTags(),current.validator(),
           dev.recipeeditor.integrations.api.IntegrationContext.from(pack));
+      performance.debug("Runtime recipe normalization and indexing: recipes={}, elapsedMs={}",snapshot.recipes().size(),
+          java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-normalizationStarted));
       final String fingerprint=previewFingerprint(pack,file);
       current.applyRuntimeCatalog(registry.preferred(),catalog.visible(),catalog.authorable(),catalog.incompatible(),catalog.evidence().keySet(),
           snapshot.environment().sourceInstance()+" @ "+snapshot.environment().collectedAt());
-      return new RuntimeMerge(registry, recipes, catalog,
-              new dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog().load(snapshot),
-              fingerprint,new RecipePreviewVariants().collect(current.effective().recipes(),catalog.visible().recipes()));
+      final var machines=new dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog().load(snapshot);
+      final var unified=new DiscoveryResult(source.selectedRoot(),registry.preferred(),new RecipeIndex(source.recipes().recipes(),
+          registry.runtimeTags()),source.diagnostics(),source.elapsedMillis(),source.installedMods());
+      return new RuntimeMerge(registry,recipes,catalog,machines,fingerprint,
+          new RecipePreviewVariants().collect(current.effective().recipes(),catalog.visible().recipes()),
+          unified,RecipeBrowserView.names(unified,machines));
     }, merged -> {
+      runtimePreparing=false;
       setBusy(false);
       if (closed || request != generation || editor != current) return;
+      appliedRuntime=identity;
+      recipes.runtimePreparing(false);
       dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared().bindSnapshot(merged.registry().preferred(),snapshot,merged.fingerprint(),merged.variantPreviews());
       runtime.previewCatalogBound();
-      final var unified = new DiscoveryResult(source.selectedRoot(), merged.registry().preferred(), new RecipeIndex(source.recipes().recipes(), merged.registry().runtimeTags()), source.diagnostics(), source.elapsedMillis(),source.installedMods());
+      final var unified = merged.discovery();
       final var mountedResources=java.util.stream.Stream.of(NavigationSection.ITEMS,NavigationSection.FLUIDS,NavigationSection.MATERIALS)
               .filter(section->navigation.get(section).isSelected()).findFirst();
       if (resources != null) resources.deactivate();
@@ -653,7 +676,9 @@ public final class MainWindow {
       resources = createResources(unified);
       materials = new MaterialsBrowserView(unified, textures, this::forForm);
       mountedResources.ifPresent(this::select);
-      recipes.runtime(merged.catalog(),unified,merged.machines());
+      recipes.runtime(merged.catalog(),unified,merged.machines(),merged.names());
+      performance.info("Runtime recipe catalog mounted: recipes={}, preparationMs={}",snapshot.recipes().size(),
+          java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-preparationStarted));
       runtime.addDiagnostic(new ResourceBrowserViewModel(unified.registry()).modAudit(unified.installedMods()));
       runtime.enableRecipeCreation(snapshot, serializer -> {
         if (!busy && editor == current && recipes != null) {
@@ -667,7 +692,9 @@ public final class MainWindow {
       updateProjectState();
       status.setText("Runtime snapshot merged: " + snapshot.recipes().size() + " recipes. Supported recipes use project drafts.");
     }, failure -> {
+      runtimePreparing=false;
       setBusy(false);
+      if(recipes!=null)recipes.runtimePreparing(false);
       runtime.addDiagnostic("Merge blocked: " + rootMessage(failure) + ". Snapshot remains available in Runtime.");
     });
   }

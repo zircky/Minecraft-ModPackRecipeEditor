@@ -20,6 +20,7 @@ final class DeveloperConsoleAppender extends UnsynchronizedAppenderBase<ILogging
         return text.length()<=limit?text:text.substring(0,limit)+" [truncated]";
     }
     private String module(final String logger) {
+        if(logger.contains(".performance."))return "Performance";
         if(logger.contains(".project."))return "Project";
         if(logger.contains("DefaultStaticAnalysis"))return "Indexing";
         if(logger.contains("RegistryMergeService"))return "Registry";
