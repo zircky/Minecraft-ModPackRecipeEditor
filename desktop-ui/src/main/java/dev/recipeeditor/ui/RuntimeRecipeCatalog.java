@@ -32,10 +32,13 @@ final class RuntimeRecipeCatalog {
         final var presentation = new HashMap<String,GregTechPresentation>();
         final String gtVersion=snapshot.mods().stream().filter(mod->mod.id().equals("gtceu"))
                 .map(RuntimeData.Mod::version).findFirst().orElse("UNKNOWN");
+        final boolean gtEditing=new GregTechIntegration().capabilities(integration).enabled("Visual Editing");
+        final boolean verified753=gtEditing&&"7.5.3".equals(gtVersion)&&gtVersion.equals(integration.mods().get("gtceu"));
         final var genericPresentation = new GregTechPresentation(Map.of(),gtVersion);
         snapshot.registries().stream().filter(row->row.kind()==RuntimeData.Kind.RECIPE_TYPE&&"GTCEU".equals(row.metadata().get("gt.registry")))
                 .forEach(row->presentation.put(row.id(),new GregTechPresentation(row.metadata(),gtVersion)));
         for (final var entry : merge.entries()) {
+            dev.recipeeditor.core.io.SafeFiles.checkCancelled();
             if (entry.runtime() == null) {
                 if(snapshot.gregTechOnly()) {
                     visible.addAll(entry.staticDefinitions());
@@ -45,55 +48,56 @@ final class RuntimeRecipeCatalog {
             }
             evidence.put(entry.id(), entry);
             final var observed = entry.runtime();
-            final var projected = verified(entry.id(), observed, instance, validator, integration,gtVersion);
+            final var state=observed.properties();
+            final var projected = verified(entry.id(), observed, instance, validator, gtEditing,verified753);
             final var metadata=presentation.getOrDefault(observed.type(),genericPresentation);
             final boolean singleStatic = entry.staticDefinitions().size() == 1 && !incompatible.contains(entry.id())
-                    && !observed.properties().has("runtimeVariants") && compatibleStatic(entry,observed);
+                    && !state.has("runtimeVariants") && compatibleStatic(entry,observed,state);
             if (projected.isPresent()) {
                 final var verified=projected.get();
-                final var visual=gregTech.project(entry.id(),observed,observed.properties(),verified.source(),metadata);
+                final var visual=gregTech.project(entry.id(),observed,state,verified.source(),metadata);
                 visible.add(visual.map(view->new RecipeDefinition(verified.id(),verified.type(),verified.inputs(),view.outputs(),
                         view.layout(),view.properties(),verified.source(),verified.rawJson(),verified.status(),view.diagnostics())).orElse(verified));
                 if (entry.staticDefinitions().isEmpty()) bases.add(projected.get());
                 else if (singleStatic) bases.add(entry.staticDefinitions().getFirst());
                 else incompatible.add(entry.id());
             } else if (gregTech.supports(observed)) {
-                final var semantic=gregTech.project(entry.id(),observed,observed.properties(),entry.provenance().activeDefinition().orElseThrow(),
+                final var semantic=gregTech.project(entry.id(),observed,state,entry.provenance().activeDefinition().orElseThrow(),
                         metadata);
                 visible.add(semantic.orElseGet(()->singleStatic&&entry.staticDefinitions().getFirst().layout().machine().isPresent()
-                        ?entry.staticDefinitions().getFirst():inspect(entry)));
+                        ?entry.staticDefinitions().getFirst():inspect(entry,state)));
             } else if (singleStatic && entry.staticDefinitions().getFirst().type().displayId().equals(observed.serializer())) {
-                visible.add(observedOutput(entry.staticDefinitions().getFirst(),observed.properties()));
+                visible.add(observedOutput(entry.staticDefinitions().getFirst(),state));
             } else {
-                visible.add(inspect(entry));
+                visible.add(inspect(entry,state));
             }
         }
         return new Catalog(new RecipeIndex(visible, tags), new RecipeIndex(bases, tags), Collections.unmodifiableMap(evidence),
                 Set.copyOf(incompatible), snapshot.environment().minecraftVersion(),snapshot.snapshotId(),gtVersion);
     }
 
-    private boolean compatibleStatic(final RecipeMergeService.Entry entry,final RuntimeData.Recipe observed) {
+    private boolean compatibleStatic(final RecipeMergeService.Entry entry,final RuntimeData.Recipe observed,final JsonObject state) {
         if(!observed.adapter().equals("gtceu-runtime-codec"))return true;
         try {
-            final var codec=observed.properties().get("codecPayload");
+            final var codec=state.get("codecPayload");
             return codec!=null&&codec.equals(com.google.gson.JsonParser.parseString(entry.staticDefinitions().getFirst().rawJson()));
         }catch(com.google.gson.JsonParseException invalid){return false;}
     }
 
     private Optional<RecipeDefinition> verified(final ResourceLocation id, final RuntimeData.Recipe observed,
-            final Path instance, final RecipeValidator validator, final IntegrationContext integration,final String gtVersion) {
+            final Path instance, final RecipeValidator validator, final boolean gtEditing,final boolean verified753) {
         try {
             final String raw;
             if (observed.adapter().equals("vanilla-1.20.1") && observed.status() == RuntimeData.Support.SUPPORTED) {
                 raw = new VanillaRuntimeDraft().copy(observed);
             } else if (observed.adapter().equals("gtceu-7.1.4")
                     && observed.serializer().equals("gtceu:machine")
-                    && new GregTechIntegration().capabilities(integration).enabled("Visual Editing")) {
+                    && gtEditing) {
                 raw = new GregTechRuntimeDraft().copy(observed);
                 final var model = new GregTechRecipeMapper().map(id,raw,false);
                 if (!new GregTechRecipeExporter().unsupported(model).isEmpty()) return Optional.empty();
-            } else if("7.5.3".equals(gtVersion)&&gtVersion.equals(integration.mods().get("gtceu"))
-                    &&new GregTechIntegration().capabilities(integration).enabled("Visual Editing")) {
+            } else if(verified753&&observed.adapter().equals("gtceu-runtime-codec")
+                    &&observed.type().startsWith("gtceu:")&&observed.serializer().equals("gtceu:machine")) {
                 raw=new GregTechRuntimeDraft().copyObserved753(observed);
             } else return Optional.empty();
             final var source = new RuntimeRecipeBase().source(instance, observed.adapter(), observed.type(), observed.serializer());
@@ -104,9 +108,8 @@ final class RuntimeRecipeCatalog {
         }
     }
 
-    private RecipeDefinition inspect(final RecipeMergeService.Entry entry) {
+    private RecipeDefinition inspect(final RecipeMergeService.Entry entry,final JsonObject state) {
         final var observed = entry.runtime();
-        final var state = observed.properties();
         final var source = entry.provenance().activeDefinition().orElseThrow();
         if (!observed.serializer().startsWith("gtceu:") && state.has("datapackLayoutCandidate")) {
             final var serializer=new RecipeTypeDefinition(observed.serializer());
