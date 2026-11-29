@@ -155,4 +155,11 @@
 .resource-card { -fx-border-width: 1; -fx-border-color: -mre-border; -fx-background-color: -mre-surface; }
 .resource-card:selected { -fx-border-color: -mre-focus; -fx-background-color: -mre-selection; }
 .recipe-arrow { -fx-font-size: 34px; -fx-text-fill: -mre-muted; }
+.status-badge { -fx-background-radius: 4; -fx-background-color: #373b43; -fx-text-fill: #e0e4ec; -fx-padding: 2 6; -fx-font-size: 11px; -fx-font-weight: bold; }
+.status-badge:positive { -fx-background-color: #19392a; -fx-text-fill: #86efac; }
+.status-badge:partial { -fx-background-color: #463a19; -fx-text-fill: #fde047; }
+.status-badge:negative { -fx-background-color: #49262d; -fx-text-fill: #fca5a5; }
+.status-badge:modified { -fx-background-color: #233754; -fx-text-fill: #bfdbfe; }
+.status-badge:mixed { -fx-background-color: #422b53; -fx-text-fill: #e9d5ff; }
+.status-badge:conflict { -fx-background-color: #4c301e; -fx-text-fill: #fed7aa; }
 .crafting-workbench { -fx-padding: 16; }

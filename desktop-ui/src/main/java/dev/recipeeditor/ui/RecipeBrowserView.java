@@ -84,10 +84,14 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
                        dev.recipeeditor.registry.ResourceKind kind,boolean uses,boolean grouped,
                        List<SortColumn> sort) {}
   private record SortColumn(String name,boolean descending) {}
+  private record BadgeData(String value,String details) {}
+  private record GroupBadges(BadgeData status,BadgeData change) {}
   private record Projection(List<RecipeGroupingService.Group> groups,List<String> types,
-                            Map<RecipeDefinition,RecipeGroupingService.Group> selection) {}
+                            Map<RecipeDefinition,RecipeGroupingService.Group> selection,
+                            Map<RecipeGroupingService.Group,GroupBadges> badges) {}
   private final LinkedHashMap<Query,Projection> projections=new LinkedHashMap<>(4,0.75f,true);
   private Map<RecipeDefinition,RecipeGroupingService.Group> selectionGroups=Map.of();
+  private Map<RecipeGroupingService.Group,GroupBadges> groupBadges=Map.of();
   private final javafx.animation.PauseTransition searchDelay=new javafx.animation.PauseTransition(javafx.util.Duration.millis(200));
   private String appliedLanguage;
   private String appliedSource;
@@ -175,8 +179,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final var count=new TableColumn<RecipeGroupingService.Group,Number>("Recipes");
     count.setCellValueFactory(cell->new javafx.beans.property.ReadOnlyIntegerWrapper(cell.getValue().size()));
     count.setPrefWidth(65);table.getColumns().add(count);
-    table.getColumns().add(column("Status", group->aggregate(group,this::parseStatus), 90));
-    table.getColumns().add(column("Change", group->aggregate(group,r->editor.hasConflict(r.id())?"SOURCE CONFLICT":editor.status(r.id()).name()), 105));
+    table.getColumns().add(badgeColumn("Status",false));
+    table.getColumns().add(badgeColumn("Change",true));
     table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
     table.setItems(groups);
     table.setFixedCellSize(56);
@@ -513,10 +517,10 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final var grouped=grouping.group(accepted,query.grouped());
     performance.debug("Recipe grouping: recipes={}, groups={}, filterMs={}, groupingMs={}",accepted.size(),grouped.size(),
         java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(groupingStarted-started),elapsed(groupingStarted));
-    if(query.sort().isEmpty())return projection(grouped,types);
+    if(query.sort().isEmpty())return projection(grouped,types,query.source(),evidence,Map.of());
     final var ordered=new ArrayList<>(grouped);
     ordered.sort(groupOrder(query,names,evidence));
-    return projection(List.copyOf(ordered),types);
+    return projection(List.copyOf(ordered),types,query.source(),evidence,Map.of());
   }
 
   private boolean matches(final RecipeDefinition recipe,final RecipeFilterState state,final RecipeDisplayNameResolver names,
@@ -528,10 +532,20 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         &&(state.query().isEmpty()||searchTerms(recipe,names,state.language(),observed,true).contains(state.query()));
   }
 
-  private Projection projection(final List<RecipeGroupingService.Group> values,final List<String> types){
+  private Projection projection(final List<RecipeGroupingService.Group> values,final List<String> types,
+      final String source,final Map<ResourceLocation,dev.recipeeditor.companionclient.RecipeMergeService.Entry> evidence,
+      final Map<RecipeGroupingService.Group,GroupBadges> previous){
     final var selection=new IdentityHashMap<RecipeDefinition,RecipeGroupingService.Group>();
-    values.forEach(group->group.recipes().forEach(recipe->selection.put(recipe,group)));
-    return new Projection(values,types,selection);
+    final var badges=new IdentityHashMap<RecipeGroupingService.Group,GroupBadges>();
+    for(final var group:values) {
+      dev.recipeeditor.core.io.SafeFiles.checkCancelled();
+      group.recipes().forEach(recipe->selection.put(recipe,group));
+      if(group.size()<2)continue;
+      final var retained=previous.get(group);
+      badges.put(group,retained!=null?retained:new GroupBadges(
+          groupBadge(group,recipe->parseStatus(recipe,source,evidence.get(recipe.id()))),groupBadge(group,this::changeStatus)));
+    }
+    return new Projection(values,types,selection,badges);
   }
 
   private Projection updateProjection(final Query query,final Projection previous,final PreparedRecipeRows prepared,
@@ -566,7 +580,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     }
     replacements.forEach((key,members)->values.add(grouping.orderedGroup(key,members)));
     values.addAll(individual);
-    return projection(List.copyOf(values),prepared.types());
+    return projection(List.copyOf(values),prepared.types(),query.source(),evidence,previous.badges());
   }
 
   private Comparator<RecipeGroupingService.Group> groupOrder(final Query query,final RecipeDisplayNameResolver names,
@@ -582,7 +596,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
           case "Result" -> displays.computeIfAbsent(key.first(),recipe->names.resolve(recipe,query.filter().language())).name();
           case "Type" -> displays.computeIfAbsent(key.first(),recipe->names.resolve(recipe,query.filter().language())).type();
           case "Status" -> aggregate(key,recipe->parseStatus(recipe,query.source(),evidence.get(recipe.id())));
-          case "Change" -> aggregate(key,recipe->editor.hasConflict(recipe.id())?"SOURCE CONFLICT":editor.status(recipe.id()).name());
+          case "Change" -> aggregate(key,this::changeStatus);
           default -> "";
         }),String.CASE_INSENSITIVE_ORDER);
       }
@@ -606,6 +620,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       final String selected=query.filter().type();
       final String next=options.contains(selected)?selected:"All types";
       if(!Objects.equals(type.getValue(),next))type.setValue(next);
+      groupBadges=result.badges();
       updateGroups(projected);
       selectionGroups=result.selection();
       final var match=findGroup(anchor).or(()->previous==null||previous.key().isEmpty()?Optional.empty():
@@ -1165,6 +1180,44 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   private String aggregate(final RecipeGroupingService.Group group,final java.util.function.Function<RecipeDefinition,String> status) {
     final String first=status.apply(group.first());
     return group.recipes().stream().anyMatch(recipe->!first.equals(status.apply(recipe)))?"MIXED":first;
+  }
+
+  private BadgeData groupBadge(final RecipeGroupingService.Group group,
+                                final java.util.function.Function<RecipeDefinition,String> status) {
+    final var counts=new TreeMap<String,Integer>();
+    group.recipes().forEach(recipe->counts.merge(status.apply(recipe),1,Integer::sum));
+    final var distribution=new StringBuilder().append(group.size()).append(" recipes");
+    counts.forEach((name,count)->distribution.append('\n').append(name).append(": ").append(count));
+    return new BadgeData(counts.size()==1?counts.firstKey():"MIXED",distribution.toString());
+  }
+
+  private String changeStatus(final RecipeDefinition recipe) {
+    return editor.hasConflict(recipe.id())?"SOURCE CONFLICT":editor.status(recipe.id()).name();
+  }
+
+  private TableColumn<RecipeGroupingService.Group,BadgeData> badgeColumn(final String title,final boolean change) {
+    final var column=new TableColumn<RecipeGroupingService.Group,BadgeData>(title);
+    column.setPrefWidth(102);
+    column.setComparator(Comparator.comparing(BadgeData::value));
+    column.setCellValueFactory(cell->{
+      final var group=cell.getValue();
+      final var prepared=groupBadges.get(group);
+      if(prepared!=null)return new javafx.beans.property.ReadOnlyObjectWrapper<>(change?prepared.change():prepared.status());
+      final var recipe=group.first();
+      final String details=change||recipe.diagnostics().isEmpty()?"":recipe.diagnostics().getFirst().message();
+      return new javafx.beans.property.ReadOnlyObjectWrapper<>(
+          new BadgeData(change?changeStatus(recipe):parseStatus(recipe),details));
+    });
+    column.setCellFactory(view->new TableCell<>() {
+      private final StatusBadge badge=new StatusBadge();
+      @Override protected void updateItem(final BadgeData value,final boolean empty) {
+        super.updateItem(value,empty);
+        if(empty||value==null){setGraphic(null);return;}
+        badge.update(title,value.value(),value.details());
+        setGraphic(badge);
+      }
+    });
+    return column;
   }
 
   private Optional<String> outputChance(final RecipeDefinition recipe) {
