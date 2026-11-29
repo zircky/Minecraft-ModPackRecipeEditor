@@ -6,7 +6,7 @@
 - **MSI**. Open `MinecraftRecipeEditor-1.4.5-alpha.msi` with Windows Installer. The EXE and MSI are alternative installers for the same product. Windows Installed Apps supports uninstall.
 - **Portable**. Extract the entire Portable ZIP into its own directory. Open `MinecraftRecipeEditor.exe` inside the extracted folder. Keep `app` and `runtime` alongside the launcher.
 
-These three Windows formats include the Java 21 runtime. Clean installations default to `%LOCALAPPDATA%\Programs\MinecraftRecipeEditor` and offer a folder chooser. Choose a folder writable by your Windows account on a local drive. Settings live under `%APPDATA%\MinecraftRecipeEditor` and logs, caches, and snapshots under `%LOCALAPPDATA%\MinecraftRecipeEditor`. Project JSON files go to the location you select.
+These three Windows formats include the Java 21 runtime. Clean installations default to `%LOCALAPPDATA%\MinecraftRecipeEditorApp` and offer a folder chooser. Choose a folder writable by your Windows account on a local drive. Settings live under `%APPDATA%\MinecraftRecipeEditor` and logs, caches, and snapshots under `%LOCALAPPDATA%\MinecraftRecipeEditor`. Project JSON files go to the location you select.
 
 ## Upgrading from 1.4.4
 

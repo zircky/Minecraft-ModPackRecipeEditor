@@ -224,7 +224,7 @@ fun installer(taskName: String, kind: String) = tasks.register<Exec>(taskName) {
             "--app-image", imageDirectory.get().dir(applicationName).asFile.absolutePath,
             "--icon", icon.asFile.absolutePath, "--dest", destination.absolutePath,
             "--resource-dir", (if (kind == "exe") exeResourcesDirectory else installerResources).get().asFile.absolutePath,
-            "--install-dir", "Programs\\$applicationName",
+            "--install-dir", "${applicationName}App",
             "--win-per-user-install", "--win-menu", "--win-menu-group", "Minecraft Recipe Editor Alpha",
             "--win-shortcut", "--win-shortcut-prompt", "--win-dir-chooser", "--win-upgrade-uuid", "c9a88b06-3b35-4bf7-9513-a7cd32819cc7")
     }
