@@ -15,6 +15,7 @@ public final class PaginationView extends BorderPane {
     private final TextField destination=new TextField();
     private Callback<Integer,Node> factory;
     private int pageCount;
+    private boolean updating;
 
     public PaginationView() {
         getStyleClass().add("pagination-view");controls.getStyleClass().add("pagination-controls");
@@ -22,7 +23,7 @@ public final class PaginationView extends BorderPane {
         destination.setAccessibleText("Go to page number");
         destination.setOnAction(event->goToPage());
         final var footer=new VBox(8,controls,summary);footer.getStyleClass().add("pagination-footer");setBottom(footer);
-        model.currentPageIndexProperty().addListener((o,a,b)->refresh());refresh();
+        model.currentPageIndexProperty().addListener((o,a,b)->{if(!updating)refresh();});refresh();
     }
     public IntegerProperty currentPageIndexProperty(){return model.currentPageIndexProperty();}
     public int getCurrentPageIndex(){return model.getCurrentPageIndex();}
@@ -33,6 +34,17 @@ public final class PaginationView extends BorderPane {
         pageCount=count;model.setPageCount(Math.max(1,count));setCurrentPageIndex(model.getCurrentPageIndex());refresh();
     }
     public void setPageFactory(final Callback<Integer,Node> factory){this.factory=factory;refresh();}
+    void showPages(final int count,final int index,final Callback<Integer,Node> factory) {
+        if(count<0)throw new IllegalArgumentException("Negative page count");
+        updating=true;
+        try {
+            this.factory=factory;
+            pageCount=count;
+            model.setPageCount(Math.max(1,count));
+            setCurrentPageIndex(index);
+        } finally { updating=false; }
+        refresh();
+    }
     private void goToPage() {
         try {
             final int number=Integer.parseInt(destination.getText().strip());

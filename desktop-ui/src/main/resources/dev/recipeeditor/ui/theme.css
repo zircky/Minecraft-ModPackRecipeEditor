@@ -39,6 +39,7 @@
 .button, .toggle-button, .combo-box-base, .choice-box { -fx-background-radius: 4; -fx-text-fill: -mre-text; }
 .button { -fx-padding: 7 12; -fx-cursor: hand; }
 .button:hover { -fx-color: -mre-hover; }
+.ingredient-picker-entry:selected { -fx-border-color: -mre-focus; -fx-border-radius: 4; -fx-border-insets: 0; }
 .button:disabled, .toggle-button:disabled { -fx-opacity: 0.5; -fx-cursor: default; }
 .button:focused, .toggle-button:focused { -fx-border-color: -mre-focus; -fx-border-radius: 4; -fx-border-insets: 0; }
 .primary-action { -fx-base: -mre-accent; -fx-text-fill: white; -fx-font-weight: bold; }
