@@ -38,4 +38,16 @@ Windows native ProductVersion is **1.1.3**, derived from the full version becaus
 
 The runtime retains java.se, unsupported desktop APIs, EC crypto, charset/locale and zipfs support. JavaFX remains on the packaged classpath. Application data defaults to `%APPDATA%/MinecraftRecipeEditor` and `%LOCALAPPDATA%/MinecraftRecipeEditor`; projects use chosen locations. `MRE_DATA_HOME` can isolate developer smoke data. The verification script checks package contents and the real bundled runtime; actual GUI/install checks are separate.
 
-Companion remains a separate Minecraft/Forge Java 17 artifact. It is not bundled into the desktop installer or launched through the desktop Java 21 runtime. No user modpacks, snapshots or test worlds are included. No GitHub Release/tag/publication is performed by these tasks.
+The current Forge Companion is bundled under `app/companions/forge/1.20.1/` and supplied as a separate installable JAR. Minecraft loads the Companion using its Java 17 runtime. No user modpacks, snapshots or test worlds are included.
+
+## Complete Windows alpha
+
+```powershell
+.\gradlew.bat clean
+.\gradlew.bat build test check
+.\gradlew.bat releaseWindows '-PwixHome=C:\Tools\wix314'
+```
+
+`releaseWindows` assembles EXE, MSI, Portable ZIP, the Desktop JAR with `lib/`, the Forge JAR and the Full ZIP under `app/build/windows/artifacts/<version>/`. The outer checksums include the Full ZIP. The manifest inside it lists files included in the archive. Keep the adjacent `lib/` with the Desktop JAR for `java -jar`.
+
+These tasks create local unsigned artifacts. See the distribution notice for licensing and readiness.

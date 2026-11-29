@@ -9,5 +9,6 @@ Third-party dependencies remain under their respective licenses. Extracted depen
 license/notice files and an artifact inventory accompany this package in legal/.
 The bundled Eclipse Temurin Java runtime includes its own legal/ directory; retain it.
 The original neutral grid icon was created in this repository; it uses no third-party logo.
-No Minecraft, Forge game libraries, GT, KubeJS, CraftTweaker or user modpack are bundled
-with the Desktop Application. Companion is a separate artifact using Minecraft Java 17.
+The bundled Forge Companion JAR runs inside Minecraft using the game's Java 17.
+Minecraft, the Forge game libraries, GregTech, KubeJS, CraftTweaker and user modpacks
+are supplied separately.
