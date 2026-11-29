@@ -22,7 +22,9 @@ val companionPath = "companions/forge/1.20.1"
 val companionJar = rootProject.layout.buildDirectory.file("distributions/companion/$companionName")
 val releaseDocs = rootProject.layout.projectDirectory.dir("packaging/release")
 val installerResources = windowsRoot.map { it.dir("installer-resources") }
+val exeResourcesDirectory = windowsRoot.map { it.dir("exe-installer-resources") }
 val installLocationInclude = rootProject.layout.projectDirectory.file("packaging/windows/install-location.wxi")
+val embedReleaseMsi = rootProject.layout.projectDirectory.file("packaging/windows/$applicationName-post-msi.wsf")
 val runtimeClasspath = configurations.named("runtimeClasspath")
 val gitCommit = providers.exec {
     workingDir(rootProject.projectDir)
@@ -171,8 +173,8 @@ val prepareInstallerResources by tasks.registering {
             return replace(before, after)
         }
         val restoreDirectory = """
-              <Custom Action="MreRestoreInstallDir" Before="CostInitialize">NOT Installed AND JP_UPGRADABLE_FOUND AND MreInstalledDir</Custom>
-              <Custom Action="MreRestoreLegacyDir" Before="MreRestoreInstallDir">NOT Installed AND JP_UPGRADABLE_FOUND AND NOT MreInstalledDir AND MreLegacyInstallDir</Custom>
+              <Custom Action="MreRestoreInstallDir" Before="CostInitialize">NOT Installed AND JP_UPGRADABLE_FOUND AND MRE_INSTALLED_DIR</Custom>
+              <Custom Action="MreRestoreLegacyDir" Before="MreRestoreInstallDir">NOT Installed AND JP_UPGRADABLE_FOUND AND NOT MRE_INSTALLED_DIR AND MRE_LEGACY_INSTALL_DIR</Custom>
         """.trimIndent()
         val fragment = installLocationInclude.asFile.readText()
             .substringAfter("<Include>").substringBefore("</Include>")
@@ -180,14 +182,17 @@ val prepareInstallerResources by tasks.registering {
             .replaceRequired("    <Feature Id=", "$fragment\n    <Feature Id=")
             .replaceRequired("      <ComponentGroupRef Id=\"Files\"/>",
                 "      <ComponentGroupRef Id=\"Files\"/>\n      <ComponentRef Id=\"MreInstallLocation\"/>")
+            .replaceRequired("After=\"JpFindRelatedProducts\">JP_DOWNGRADABLE_FOUND",
+                "After=\"JpFindRelatedProducts\">NOT Installed AND JP_DOWNGRADABLE_FOUND")
             .replaceRequired("<RemoveExistingProducts Before=\"CostInitialize\"/>", """
                 <RemoveExistingProducts After="InstallInitialize"/>
                 <Custom Action="WixRemoveFoldersEx" Suppress="yes"/>
                 $restoreDirectory
-                <Custom Action="MreRequireKnownDirectory" After="CostFinalize">NOT Installed AND JP_UPGRADABLE_FOUND AND NOT MreInstalledDir AND NOT MreLegacyInstallDir</Custom>
-                <Custom Action="MreRequireLegacyBackup" After="MreRequireKnownDirectory"><![CDATA[NOT Installed AND JP_UPGRADABLE_FOUND AND MreLegacyInstallDir AND NOT MreInstalledDir AND MRE_LEGACY_DATA_BACKED_UP <> "1"]]></Custom>
+                <Custom Action="MreRequireKnownDirectory" After="CostFinalize">NOT Installed AND JP_UPGRADABLE_FOUND AND NOT MRE_INSTALLED_DIR AND NOT MRE_LEGACY_INSTALL_DIR</Custom>
+                <Custom Action="MreRequireLegacyBackup" After="MreRequireKnownDirectory"><![CDATA[NOT Installed AND JP_UPGRADABLE_FOUND AND MRE_LEGACY_INSTALL_DIR AND NOT MRE_INSTALLED_DIR AND MRE_LEGACY_DATA_BACKED_UP <> "1"]]></Custom>
             """.trimIndent())
             .replaceRequired("<InstallUISequence>", "<InstallUISequence>\n$restoreDirectory"))
+        File(output, "overrides.wxi").writeText("<Include><?undef JpAllowDowngrades?></Include>\n")
     }
 }
 
@@ -217,7 +222,7 @@ fun installer(taskName: String, kind: String) = tasks.register<Exec>(taskName) {
             "--description", "Minecraft Recipe Editor $fullVersion — evaluation alpha, NOT READY", "--vendor", "Zircky",
             "--app-image", imageDirectory.get().dir(applicationName).asFile.absolutePath,
             "--icon", icon.asFile.absolutePath, "--dest", destination.absolutePath,
-            "--resource-dir", installerResources.get().asFile.absolutePath,
+            "--resource-dir", (if (kind == "exe") exeResourcesDirectory else installerResources).get().asFile.absolutePath,
             "--install-dir", "Programs\\$applicationName",
             "--win-per-user-install", "--win-menu", "--win-menu-group", "Minecraft Recipe Editor Alpha",
             "--win-shortcut", "--win-shortcut-prompt", "--win-dir-chooser", "--win-upgrade-uuid", "c9a88b06-3b35-4bf7-9513-a7cd32819cc7")
@@ -228,9 +233,22 @@ fun installer(taskName: String, kind: String) = tasks.register<Exec>(taskName) {
         java.nio.file.Files.move(generated.toPath(), output.get().asFile.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
     }
 }
-val createInstaller = installer("createInstaller", "exe")
 val createMsiInstaller = installer("createMsiInstaller", "msi")
-createMsiInstaller.configure { mustRunAfter(createInstaller) }
+val exeInstallerResources by tasks.registering(Sync::class) {
+    dependsOn(prepareInstallerResources)
+    from(installerResources)
+    from(embedReleaseMsi)
+    into(exeResourcesDirectory)
+}
+val createInstaller = installer("createInstaller", "exe").apply {
+    configure {
+        dependsOn(createMsiInstaller, exeInstallerResources)
+        inputs.files(createMsiInstaller, exeInstallerResources)
+        doFirst {
+            environment("MRE_RELEASE_MSI", createMsiInstaller.get().outputs.files.singleFile.absolutePath)
+        }
+    }
+}
 
 val imageZip by tasks.registering(Zip::class) {
     dependsOn(packageWindows)

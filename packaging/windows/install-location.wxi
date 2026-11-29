@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Include>
   <!-- This versioned value is written by the released 1.4.4 per-user installer. -->
-  <Property Id="MreLegacyInstallDir">
+  <Property Id="MRE_LEGACY_INSTALL_DIR">
     <RegistrySearch Id="MreFindLegacyInstallDir" Root="HKCU" Win64="yes"
         Key="Software\Zircky\MinecraftRecipeEditor\1.4.4"
         Name="RM_RF48431AECBD69377EA800D62616352F20" Type="directory" />
   </Property>
-  <Property Id="MreInstalledDir">
+  <Property Id="MRE_INSTALLED_DIR">
     <RegistrySearch Id="MreFindInstallDir" Root="HKCU" Win64="yes"
         Key="Software\Zircky\MinecraftRecipeEditor" Name="InstallDir" Type="directory" />
   </Property>
@@ -20,8 +20,8 @@
     </Component>
   </DirectoryRef>
 
-  <CustomAction Id="MreRestoreInstallDir" Property="INSTALLDIR" Value="[MreInstalledDir]" />
-  <CustomAction Id="MreRestoreLegacyDir" Property="INSTALLDIR" Value="[MreLegacyInstallDir]" />
+  <CustomAction Id="MreRestoreInstallDir" Property="INSTALLDIR" Value="[MRE_INSTALLED_DIR]" />
+  <CustomAction Id="MreRestoreLegacyDir" Property="INSTALLDIR" Value="[MRE_LEGACY_INSTALL_DIR]" />
   <CustomAction Id="MreRequireKnownDirectory"
       Error="Setup found an earlier Minecraft Recipe Editor installation but could not verify its directory. Setup has left the existing installation untouched." />
   <CustomAction Id="MreRequireLegacyBackup"
