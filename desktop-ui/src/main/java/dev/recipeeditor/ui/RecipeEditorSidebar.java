@@ -482,6 +482,8 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
 
     void convertType(final String target) {
         if(saving||!pendingAdvanced.isEmpty()){issues.setText("Apply pending recipe properties before converting.");return;}
+        if(!alive||getScene()==null)return;
+        final var owner=getScene().getWindow();
         final String original=raw.getText();
         try {
             logger.debug("Recipe conversion started: {} {} -> {}",session.id(),forms.type(original),target);
@@ -492,7 +494,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
                 final var options=new ArrayList<String>();
                 for(int index=0;index<inputs.size();index++)options.add((index+1)+" · "+inputs.get(index));
                 final var choose=new ChoiceDialog<String>(null,options);
-                choose.initOwner(getScene().getWindow());
+                choose.initOwner(owner);
                 new UiTheme().apply(choose.getDialogPane());
                 choose.setTitle("Convert Recipe");
                 choose.setHeaderText(target+" has one input slot");
@@ -500,7 +502,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
                 final var accept=choose.getDialogPane().lookupButton(ButtonType.OK);
                 accept.disableProperty().bind(choose.selectedItemProperty().isNull());
                 final var selected=choose.showAndWait();
-                if(selected.isEmpty())return;
+                if(!alive||selected.isEmpty())return;
                 chosen=options.indexOf(selected.orElseThrow());
             }
             final var converted=conversion.preview(original,target,chosen);
@@ -509,9 +511,9 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
                 final var confirm=new UiTheme().apply(new Alert(Alert.AlertType.CONFIRMATION,
                         "From "+forms.type(original)+" to "+target+"\n\nWill not be carried over:\n"+
                         String.join("\n",converted.unmapped()),apply,ButtonType.CANCEL));
-                confirm.initOwner(getScene().getWindow());
+                confirm.initOwner(owner);
                 confirm.setTitle("Confirm Conversion");
-                if(confirm.showAndWait().orElse(ButtonType.CANCEL)!=apply)return;
+                if(confirm.showAndWait().orElse(ButtonType.CANCEL)!=apply||!alive)return;
             }
             raw.setText(converted.json());
         } catch(IllegalArgumentException invalid) {
