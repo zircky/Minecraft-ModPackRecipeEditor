@@ -124,7 +124,8 @@ public final class RecipeEditorService {
         final var baseline=authoringBases.findById(id);
         if(type==RecipeChangeType.UPDATE && baseline.size()==1 && new RecipeDiffService().compare(baseline.getFirst().rawJson(),valid.rawJson()).isEmpty()) { reset(id); return; }
         if(type==RecipeChangeType.UPDATE && baseline.size()==1 && new RuntimeRecipeBase().matches(baseline.getFirst().source())
-                && !baseline.getFirst().type().equals(valid.type()))
+                && !baseline.getFirst().type().equals(valid.type())
+                && !new VanillaRecipeConversion().targets(baseline.getFirst().type().displayId()).contains(valid.type().displayId()))
             throw new IllegalArgumentException("Changing this runtime serializer requires a verified recipe migration");
         change(id,new RecipeChange(id,type,bases,List.of(valid),Instant.now(),runtimeMetadata(id)));
     }

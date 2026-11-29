@@ -33,6 +33,14 @@ public final class RecipeFormService {
         return formatNode(root);
     }
     public String result(final String raw,final ResourceLocation item,final int count) {
+        return result(raw,item,count,false);
+    }
+
+    public String replaceResult(final String raw,final ResourceLocation item,final int count) {
+        return result(raw,item,count,true);
+    }
+
+    private String result(final String raw,final ResourceLocation item,final int count,final boolean replaceVariant) {
         if(count<1) throw new IllegalArgumentException("Positive output count required");
         final var root=object(raw); final String type=ResourceLocation.parse(type(raw)).path();
         if(type.equals("smithing_trim")) throw new IllegalArgumentException("Trim output is dynamic");
@@ -44,6 +52,8 @@ public final class RecipeFormService {
         else {
             final var previous=root.get("result");
             final ObjectNode output=previous!=null&&previous.isObject()?((ObjectNode)previous).deepCopy():mapper.createObjectNode();
+            if(replaceVariant&&previous!=null&&previous.isObject()&&!previous.path("item").asText().equals(item.toString()))
+                output.remove(List.of("nbt","nbtSnbt","components"));
             output.put("item",item.toString()); output.put("count",count); root.set("result",output);
         }
         return formatNode(root);
