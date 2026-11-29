@@ -54,8 +54,14 @@ public final class RecipeLayoutRenderer extends VBox {
             row.add(new RecipeArrowView(),arrowColumn,1);row.add(new Label("RESULT"),arrowColumn+1,0);
             row.add(output(model,discovery,textures,size,language,editable,actions),arrowColumn+1,1);finish(row,editable);return;
         }
-        row.add(input,0,1);row.add(new RecipeArrowView(),1,1);row.add(new Label("RESULT"),2,0);row.add(output(model,discovery,textures,size,language,editable,actions),2,1);
-        for(final var child:row.getChildren())GridPane.setHalignment(child,HPos.CENTER);
+        final var slots=new RowConstraints();
+        slots.setValignment(VPos.CENTER);
+        slots.setFillHeight(false);
+        row.getRowConstraints().addAll(new RowConstraints(),slots);
+        row.add(input,0,1);
+        row.add(new RecipeArrowView(),1,1);
+        row.add(new Label("RESULT"),2,0);
+        row.add(output(model,discovery,textures,size,language,editable,actions),2,1);
         finish(row,editable);
     }
     private void finish(final GridPane row,final boolean editable) {
