@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<job id="disableRecursiveCleanup">
+  <script language="JScript"><![CDATA[
+    var installer = new ActiveXObject("WindowsInstaller.Installer");
+    var database = installer.OpenDatabase(WScript.Arguments(0), 1);
+    var table = "`InstallExecuteSequence`";
+    var where = " WHERE `Action` = 'WixRemoveFoldersEx'";
+    var check = database.OpenView("SELECT `Action` FROM " + table + where);
+    check.Execute();
+    if (check.Fetch() == null) {
+        WScript.StdErr.WriteLine("Expected jpackage recursive cleanup action is missing. Review the installer template.");
+        WScript.Quit(1);
+    }
+    check.Close();
+    var remove = database.OpenView("DELETE FROM " + table + where);
+    remove.Execute();
+    remove.Close();
+    database.Commit();
+  ]]></script>
+</job>

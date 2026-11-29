@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<job id="embedReleaseMsi">
+  <script language="JScript"><![CDATA[
+    var environment = new ActiveXObject("WScript.Shell").Environment("PROCESS");
+    var source = environment("MRE_RELEASE_MSI");
+    var destination = environment("JpMsiFile");
+    var files = new ActiveXObject("Scripting.FileSystemObject");
+    if (!source || !destination || !files.FileExists(source) || !files.FileExists(destination)) {
+        WScript.StdErr.WriteLine("Cannot locate the release MSI or the jpackage MSI staging file.");
+        WScript.Quit(1);
+    }
+    files.CopyFile(source, destination, true);
+  ]]></script>
+</job>

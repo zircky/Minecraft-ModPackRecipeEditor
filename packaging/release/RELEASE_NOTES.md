@@ -1,7 +1,9 @@
-# Minecraft Recipe Editor 1.4.4-alpha
+# Minecraft Recipe Editor 1.4.5-alpha
 
 Windows x64 evaluation build with bundled Java 21 and Forge Companion 0.1.4 for Minecraft 1.20.1.
 
+- Windows installers use the registered directory for upgrades. New installations default to a program directory separate from user data.
+- The 1.4.4 installer can recursively remove its installation directory. Follow the backup and MSI upgrade procedure in INSTALLATION.md before upgrading from that version.
 - Runtime snapshots and offline browsing or editing of supported recipes.
 - GregTech recipe layouts with machine properties, integrated circuits and chance overlays.
 - Grouped recipe browsing and JEI/EMI-style pagination.
