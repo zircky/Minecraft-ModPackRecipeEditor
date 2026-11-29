@@ -15,7 +15,6 @@ import java.util.function.Consumer;
 public final class CompanionConnectionService implements AutoCloseable,ItemPreviewClient {
     private static final List<CompanionRuntimeProfile> DEFAULT_PROFILES =
             List.of(new CompanionRuntimeProfile("1.20.1", "FORGE", "47."));
-    private static final class PreviewUnavailable extends IOException {private PreviewUnavailable(final String message){super(message);}}
     private final ExecutorService worker=Executors.newSingleThreadExecutor(Thread.ofVirtual().name("companion-client",0).factory());
     private final List<Consumer<CompanionConnectionStatus>> listeners=new CopyOnWriteArrayList<>();
     private final ScheduledExecutorService heartbeat=Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().name("companion-heartbeat",0).factory());
@@ -51,7 +50,29 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
     CompanionConnectionService(final java.time.Duration keepaliveInterval) {
         this(keepaliveInterval, DEFAULT_PROFILES);
     }
-    private CompanionConnectionService(final java.time.Duration keepaliveInterval, final List<CompanionRuntimeProfile> runtimeProfiles){this.runtimeProfiles=List.copyOf(runtimeProfiles);syncKeepaliveNanos=keepaliveInterval.toNanos();if(syncKeepaliveNanos<=0)throw new IllegalArgumentException("Positive keepalive interval required");heartbeat.scheduleWithFixedDelay(()->{if(status==CompanionConnectionStatus.CONNECTED&&heartbeatPending.compareAndSet(false,true))try{worker.submit(()->{try{if(status==CompanionConnectionStatus.CONNECTED)request(MessageType.PING,new JsonObject(),MessageType.PONG);}catch(Exception lost){closeSocket();state(cancelled?CompanionConnectionStatus.DISCONNECTED:CompanionConnectionStatus.ERROR);}finally{heartbeatPending.set(false);}});}catch(RejectedExecutionException ended){heartbeatPending.set(false);}},5,5,TimeUnit.SECONDS);}
+    private CompanionConnectionService(final java.time.Duration keepaliveInterval, final List<CompanionRuntimeProfile> runtimeProfiles){
+        this.runtimeProfiles=List.copyOf(runtimeProfiles);
+        syncKeepaliveNanos=keepaliveInterval.toNanos();
+        if(syncKeepaliveNanos<=0)throw new IllegalArgumentException("Positive keepalive interval required");
+        heartbeat.scheduleWithFixedDelay(this::scheduleHeartbeat,5,5,TimeUnit.SECONDS);
+    }
+    private void scheduleHeartbeat(){
+        if(status!=CompanionConnectionStatus.CONNECTED||!heartbeatPending.compareAndSet(false,true))return;
+        try{worker.execute(this::sendHeartbeat);}
+        catch(RejectedExecutionException ended){heartbeatPending.set(false);}
+    }
+    private void sendHeartbeat(){
+        final long revision=connectionRevision.get();
+        try{
+            if(status==CompanionConnectionStatus.CONNECTED)request(MessageType.PING,new JsonObject(),MessageType.PONG);
+        }catch(Exception lost){
+            if(connectionRevision.get()==revision){
+                logger.warn("Companion heartbeat lost: session={} reason={}",previewSessionId(),lost.getClass().getSimpleName());
+                closeSocket();
+                state(cancelled?CompanionConnectionStatus.DISCONNECTED:CompanionConnectionStatus.ERROR);
+            }
+        }finally{heartbeatPending.set(false);}
+    }
     public CompanionConnectionStatus status(){return status;}
     public String companionVersion(){return companionVersion;}
     public void addListener(final Consumer<CompanionConnectionStatus> listener){listeners.add(listener);}
@@ -111,7 +132,8 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
         logger.info("Companion handshake complete: version {}, protocol {}, capabilities {}",companionVersion,connectionProtocol,capabilityIds);
         connected();
     }
-    public boolean itemPreviewsAvailable(){return status==CompanionConnectionStatus.CONNECTED&&previewsSupported;}
+    public boolean itemPreviewsAvailable(){return status==CompanionConnectionStatus.CONNECTED&&socket!=null&&previewsSupported
+            &&("READY".equals(rendererState)||"UNKNOWN".equals(rendererState));}
     private void updateCapabilities(final JsonObject payload){
         final var previous=capabilityIds;
         final String oldState=rendererState,oldContext=previewContext,oldLanguage=clientLanguage;
@@ -154,6 +176,34 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
         },worker);
     }
     public String previewContext(){return previewContext;}
+    public String previewSessionId(){
+        final var current=credentials;
+        return current==null?"none":current.sessionId();
+    }
+    /** One attempt against the already authenticated localhost session, never a fresh session file. */
+    public CompletableFuture<Boolean> reconnectPreviewSession(final String sessionId) {
+        final var previous=credentials;
+        final var instance=previewInstance;
+        final long revision=connectionRevision.get();
+        if(status!=CompanionConnectionStatus.ERROR||cancelled||previous==null||!previous.sessionId().equals(sessionId))
+            return CompletableFuture.completedFuture(false);
+        return CompletableFuture.supplyAsync(()->{
+            if(connectionRevision.get()!=revision||status!=CompanionConnectionStatus.ERROR||cancelled)return false;
+            try{
+                open(previous,instance,revision);
+                return true;
+            }catch(CancellationException superseded){
+                return false;
+            }catch(IOException failure){
+                if(connectionRevision.get()==revision){
+                    closeSocket();
+                    logger.debug("Companion reconnect unavailable: session={} reason={}",sessionId,failure.getClass().getSimpleName());
+                    state(CompanionConnectionStatus.ERROR);
+                }
+                return false;
+            }
+        },worker);
+    }
     public boolean matchesPreviewSession(final String sessionId) {
         final var current=credentials;
         return itemPreviewsAvailable()&&current!=null&&current.sessionId().equals(sessionId);
@@ -162,9 +212,9 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
         return itemPreviewsAvailable()&&instance.equals(previewInstance);
     }
     @Override public String previewUnavailableReason(){
-        if(status==CompanionConnectionStatus.CONNECTED)return previewsSupported?"CLIENT_CONNECTED; item-previews-v1 available":switch(rendererState){
+        if(status==CompanionConnectionStatus.CONNECTED)return itemPreviewsAvailable()?"CLIENT_CONNECTED; item-previews-v1 available":switch(rendererState){
             case "DEDICATED_SERVER"->"DEDICATED_SERVER: use the physical Minecraft client for images";
-            case "RESOURCE_INITIALIZATION_PENDING","CLIENT_MODULE_PENDING","RESOURCE_RELOAD_IN_PROGRESS","INITIALIZATION_FAILED","CLOSED"->rendererState;
+            case "RESOURCE_INITIALIZATION_PENDING","CLIENT_MODULE_PENDING","RESOURCE_RELOAD_IN_PROGRESS","INITIALIZATION_FAILED","CLOSED","NATIVE_MEMORY_EXHAUSTED","VERTEX_BUFFER_UNAVAILABLE"->rendererState;
             default->"CLIENT_PREVIEW_CAPABILITY_MISSING: Companion "+companionVersion+" (protocol "+connectionProtocol+") did not advertise item-previews-v1";
         };
         if(status==CompanionConnectionStatus.SYNCHRONIZING)return "CLIENT_SYNCHRONIZING: previews resume after synchronization";
@@ -173,20 +223,34 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
     public CompletableFuture<List<ItemPreviewResponse>> itemPreviews(final List<ItemPreviewRequest> items){
         final var requests=List.copyOf(items);if(requests.isEmpty()||requests.size()>4)return CompletableFuture.failedFuture(new IllegalArgumentException("Batch limit: 1..4"));
         previewRequested.addAndGet(requests.size());
-        if(!itemPreviewsAvailable()){previewFailed.addAndGet(requests.size());return CompletableFuture.failedFuture(new IllegalStateException(previewUnavailableReason()));}
-        if(!previewSlots.tryAcquire()){previewFailed.addAndGet(requests.size());return CompletableFuture.failedFuture(new RejectedExecutionException("Preview queue full"));}
+        if(!itemPreviewsAvailable())return CompletableFuture.failedFuture(new PreviewBatchException(PreviewBatchException.Kind.CLIENT_UNAVAILABLE,previewUnavailableReason()));
+        if(!previewSlots.tryAcquire())return CompletableFuture.failedFuture(new PreviewBatchException(PreviewBatchException.Kind.RENDERER_UNAVAILABLE,"Preview queue full"));
+        final long revision=connectionRevision.get();
         final var result=new CompletableFuture<List<ItemPreviewResponse>>();previewFutures.add(result);result.whenComplete((value,error)->{previewFutures.remove(result);if(error!=null)previewFailed.addAndGet(requests.size());});
         try{worker.execute(()->{
             try{
-                if(result.isDone())return;if(!itemPreviewsAvailable())throw new PreviewUnavailable(previewUnavailableReason());
-                final var payload=new JsonObject();payload.add("items",ProtocolCodec.GSON.toJsonTree(requests));socket.setSoTimeout(6000);
+                if(result.isDone())return;
+                verifyConnectionRevision(revision);
+                final var connected=socket;
+                if(!itemPreviewsAvailable()||connected==null)throw new PreviewBatchException(PreviewBatchException.Kind.CLIENT_UNAVAILABLE,previewUnavailableReason());
+                final var payload=new JsonObject();payload.add("items",ProtocolCodec.GSON.toJsonTree(requests));connected.setSoTimeout(6000);
                 final var response=request(MessageType.ITEM_PREVIEW_REQUEST,payload,MessageType.ITEM_PREVIEW_RESPONSE);
                 if(!response.keySet().equals(Set.of("items"))||!response.get("items").isJsonArray()||response.getAsJsonArray("items").size()!=requests.size())throw new ProtocolException("Invalid preview batch response");
                 final var rows=new ArrayList<ItemPreviewResponse>();int index=0;
                 for(final var item:response.getAsJsonArray("items")){final var row=ProtocolCodec.GSON.fromJson(item,ItemPreviewResponse.class);if(!row.request().equals(requests.get(index++)))throw new ProtocolException("Preview identity mismatch");rows.add(row);if(row.status().equals("READY")){previewContext=row.context();previewTransferred.incrementAndGet();}else{lastPreviewError=row.diagnostic();previewFailed.incrementAndGet();}}
                 result.complete(List.copyOf(rows));
-            }catch(PreviewUnavailable unavailable){lastPreviewError=unavailable.getMessage();result.completeExceptionally(unavailable);}
-            catch(Exception failure){closeSocket();state(cancelled?CompanionConnectionStatus.DISCONNECTED:CompanionConnectionStatus.ERROR);result.completeExceptionally(failure);}
+            }catch(CancellationException ended){result.completeExceptionally(ended);}
+            catch(PreviewBatchException unavailable){lastPreviewError=unavailable.getMessage();result.completeExceptionally(unavailable);}
+            catch(Exception failure){
+                final var kind=failure instanceof SocketTimeoutException?PreviewBatchException.Kind.TIMEOUT
+                        :failure instanceof IOException&&!(failure instanceof ProtocolException)?PreviewBatchException.Kind.CONNECTION_LOST
+                        :PreviewBatchException.Kind.PROTOCOL;
+                final String detail=kind+" during preview batch ("+failure.getClass().getSimpleName()+")";
+                lastPreviewError=detail;
+                logger.warn("Companion preview transport stopped: {}",detail);
+                if(connectionRevision.get()==revision){closeSocket();state(cancelled?CompanionConnectionStatus.DISCONNECTED:CompanionConnectionStatus.ERROR);}
+                result.completeExceptionally(new PreviewBatchException(kind,detail,failure));
+            }
             finally{previewSlots.release();final var connected=socket;if(connected!=null)try{connected.setSoTimeout(15000);}catch(IOException ignored){}}
         });}catch(RejectedExecutionException ended){previewSlots.release();result.completeExceptionally(ended);}return result.orTimeout(8,TimeUnit.SECONDS);
     }
@@ -276,11 +340,34 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
         },id,response,type,p->progress.accept(p.has("stage")?p.get("stage").getAsString():"Synchronizing"));
     }
     private JsonObject request(final MessageType type,final JsonObject payload,final MessageType expected)throws IOException {
-        final String id=UUID.randomUUID().toString();codec.write(socket.getOutputStream(),new ProtocolMessage(type,id,payload));if(type==MessageType.ITEM_PREVIEW_REQUEST)previewSent.addAndGet(payload.getAsJsonArray("items").size());final var response=readMessage();if(type==MessageType.ITEM_PREVIEW_REQUEST&&response.requestId().equals(id)&&(response.messageType()==MessageType.ITEM_PREVIEW_ERROR||response.messageType()==MessageType.ERROR))throw new PreviewUnavailable(response.payload().has("code")?response.payload().get("code").getAsString():"Preview temporarily unavailable");if(!response.requestId().equals(id)||response.messageType()!=expected)throw new ProtocolException("Unexpected response to "+type);if(type==MessageType.PING)updateCapabilities(response.payload());return response.payload();
+        final var connection=socket;
+        if(connection==null)throw new EOFException("Companion connection closed");
+        final String id=UUID.randomUUID().toString();codec.write(connection.getOutputStream(),new ProtocolMessage(type,id,payload));
+        if(type==MessageType.ITEM_PREVIEW_REQUEST){
+            final int count=payload.getAsJsonArray("items").size();
+            previewSent.addAndGet(count);
+            logger.debug("Companion preview request sent: request={} session={} count={}",id,previewSessionId(),count);
+        }
+        final var response=readMessage(connection);
+        if(type==MessageType.ITEM_PREVIEW_REQUEST)logger.debug("Companion preview response received: request={} session={} type={}",id,previewSessionId(),response.messageType());
+        if(type==MessageType.ITEM_PREVIEW_REQUEST&&response.requestId().equals(id)&&(response.messageType()==MessageType.ITEM_PREVIEW_ERROR||response.messageType()==MessageType.ERROR)){
+            final String code=response.payload().has("code")?response.payload().get("code").getAsString():"PREVIEW_UNAVAILABLE";
+            final var kind=switch(code){
+                case "INVALID_PREVIEW" -> PreviewBatchException.Kind.PROTOCOL;
+                case "PREVIEW_TIMEOUT" -> PreviewBatchException.Kind.TIMEOUT;
+                default -> PreviewBatchException.Kind.RENDERER_UNAVAILABLE;
+            };
+            throw new PreviewBatchException(kind,code);
+        }if(!response.requestId().equals(id)||response.messageType()!=expected)throw new ProtocolException("Unexpected response to "+type);if(type==MessageType.PING)updateCapabilities(response.payload());return response.payload();
     }
     private ProtocolMessage readMessage() throws IOException {
+        final var connection=socket;
+        if(connection==null)throw new EOFException("Companion connection closed");
+        return readMessage(connection);
+    }
+    private ProtocolMessage readMessage(final Socket connection) throws IOException {
         while(true) {
-            final var message=codec.read(socket.getInputStream());
+            final var message=codec.read(connection.getInputStream());
             if(!pendingKeepalives.remove(message.requestId()))return message;
             if(message.messageType()!=MessageType.PONG||!message.payload().has("ready")||!message.payload().get("ready").getAsBoolean())throw new ProtocolException("Runtime stopped during synchronization keepalive");
         }

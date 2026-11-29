@@ -29,6 +29,7 @@ public final class RecipeGroupingService {
             "probability","mainchance","millibuckets","outputRole","contentClass","serialization");
     private final ResourceJsonReader reader=new ResourceJsonReader();
     private final Map<RecipeDefinition,Optional<Key>> signatures=new IdentityHashMap<>();
+    private final Map<RecipeDefinition,Group> individual=new IdentityHashMap<>();
     private Map<Key,Bucket> previous=Map.of();
     private final Comparator<RecipeDefinition> order=Comparator.comparing(RecipeDefinition::id)
             .thenComparing(recipe->recipe.source().archivePath().toString())
@@ -36,11 +37,10 @@ public final class RecipeGroupingService {
             .thenComparing(RecipeDefinition::rawJson);
 
     public synchronized List<Group> group(final List<RecipeDefinition> recipes,final boolean grouped) {
-        if(!grouped)return recipes.stream().map(recipe->new Group(Optional.empty(),List.of(recipe))).toList();
+        if(!grouped)return recipes.stream().map(recipe->individual.computeIfAbsent(recipe,this::individual)).toList();
         final var buckets=new LinkedHashMap<Object,List<RecipeDefinition>>();
         for(final var recipe:recipes) {
             if(Thread.currentThread().isInterrupted())return List.of();
-            if(signatures.size()>=150_000)signatures.clear();
             final Object key=signatures.computeIfAbsent(recipe,this::key).<Object>map(value->value).orElseGet(Object::new);
             buckets.computeIfAbsent(key,ignored->new ArrayList<>()).add(recipe);
         }
@@ -58,10 +58,22 @@ public final class RecipeGroupingService {
                 }
                 current.put(signature,bucket);
                 result.add(bucket.group());
-            }else result.add(new Group(Optional.empty(),variants));
+            }else result.add(individual.computeIfAbsent(variants.getFirst(),this::individual));
         });
         previous=current;
         return List.copyOf(result);
+    }
+
+    private Group individual(final RecipeDefinition recipe){return new Group(Optional.empty(),List.of(recipe));}
+
+    public synchronized void forget(final RecipeDefinition recipe){signatures.remove(recipe);individual.remove(recipe);}
+
+    public synchronized void clear(){signatures.clear();individual.clear();previous=Map.of();}
+
+    public Group orderedGroup(final Key key,final List<RecipeDefinition> recipes){
+        final var sorted=new ArrayList<>(recipes);
+        if(sorted.size()>1)sorted.sort(order);
+        return new Group(Optional.of(key),sorted);
     }
 
     public Optional<Key> key(final RecipeDefinition recipe) {

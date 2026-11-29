@@ -14,6 +14,10 @@ public final class ItemPreviewCache {
     private final LinkedHashMap<Key,Image> entries=new LinkedHashMap<>(32,0.75f,true);
     public ItemPreviewCache(final int capacity,final int maxBytes){if(capacity<1||maxBytes<1)throw new IllegalArgumentException("Positive cache bounds required");this.capacity=capacity;this.maxBytes=maxBytes;}
     public synchronized Optional<Image> get(final Key key){return Optional.ofNullable(entries.get(key));}
+    public synchronized void remove(final Key key){
+        final var removed=entries.remove(key);
+        if(removed!=null)bytes-=removed.png.length;
+    }
     public synchronized void put(final Key key,final Image image){final var previous=entries.remove(key);if(previous!=null)bytes-=previous.png.length;if(image.png.length>maxBytes)return;entries.put(key,image);bytes+=image.png.length;while(entries.size()>capacity||bytes>maxBytes){final var oldest=entries.pollFirstEntry();bytes-=oldest.getValue().png.length;}}
     public synchronized void clear(){entries.clear();bytes=0;}
     synchronized void clearSession(){

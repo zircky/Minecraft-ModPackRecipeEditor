@@ -87,13 +87,34 @@ final class ClientItemPreviewProtocolTest {
         try(final var server=new ReadOnlyCompanionServer(snapshots(),delayed);final var client=new CompanionConnectionService()){
             server.start();client.connect(server.credentials()).get(5,TimeUnit.SECONDS);final var request=new ItemPreviewRequest("test:machine",64);final var futures=new ArrayList<CompletableFuture<List<ItemPreviewResponse>>>();
             for(int i=0;i<8;i++)futures.add(client.itemPreviews(List.of(request)));assertTrue(entered.await(3,TimeUnit.SECONDS));
-            assertInstanceOf(RejectedExecutionException.class,assertThrows(ExecutionException.class,()->client.itemPreviews(List.of(request)).get(1,TimeUnit.SECONDS)).getCause());futures.getLast().cancel(false);release.complete(List.of(image(request)));for(int i=0;i<7;i++)assertEquals(request,futures.get(i).get(5,TimeUnit.SECONDS).getFirst().request());assertEquals(7,calls.get());
+            final var busy=assertInstanceOf(PreviewBatchException.class,assertThrows(ExecutionException.class,
+                    ()->client.itemPreviews(List.of(request)).get(1,TimeUnit.SECONDS)).getCause());
+            assertEquals(PreviewBatchException.Kind.RENDERER_UNAVAILABLE,busy.kind());
+            futures.getLast().cancel(false);release.complete(List.of(image(request)));for(int i=0;i<7;i++)assertEquals(request,futures.get(i).get(5,TimeUnit.SECONDS).getFirst().request());assertEquals(7,calls.get());
         }
     }
     @Test void disconnectCompletesPendingPreviewWithoutWaitingForServerTimeout()throws Exception{
         final var entered=new CountDownLatch(1);final var delayed=new ItemPreviewProvider(){public boolean available(){return true;}public String context(){return "packs-1";}public CompletableFuture<List<ItemPreviewResponse>> capture(List<ItemPreviewRequest> requests,BooleanSupplier cancelled){entered.countDown();return new CompletableFuture<>();}};
         try(final var server=new ReadOnlyCompanionServer(snapshots(),delayed);final var client=new CompanionConnectionService()){
             server.start();client.connect(server.credentials()).get(5,TimeUnit.SECONDS);final var future=client.itemPreviews(List.of(new ItemPreviewRequest("test:machine",64)));assertTrue(entered.await(3,TimeUnit.SECONDS));client.disconnect();assertTrue(future.isDone());assertEquals(CompanionConnectionStatus.DISCONNECTED,client.status());
+        }
+    }
+    @Test void rendererTimeoutLeavesTheAuthenticatedConnectionOpen()throws Exception{
+        final var delayed=new ItemPreviewProvider(){
+            public boolean available(){return true;}
+            public String context(){return "packs-1";}
+            public CompletableFuture<List<ItemPreviewResponse>> capture(List<ItemPreviewRequest> requests,BooleanSupplier cancelled){return new CompletableFuture<>();}
+        };
+        try(final var server=new ReadOnlyCompanionServer(snapshots(),delayed);final var client=new CompanionConnectionService()){
+            server.start();
+            client.connect(server.credentials()).get(5,TimeUnit.SECONDS);
+            final var pending=client.itemPreviews(List.of(new ItemPreviewRequest("test:slow",64)));
+            final var timeout=assertInstanceOf(PreviewBatchException.class,
+                    assertThrows(ExecutionException.class,()->pending.get(8,TimeUnit.SECONDS)).getCause());
+            assertEquals(PreviewBatchException.Kind.TIMEOUT,timeout.kind());
+            assertEquals(CompanionConnectionStatus.CONNECTED,client.status());
+            client.refreshCapabilities().get(5,TimeUnit.SECONDS);
+            assertTrue(client.itemPreviewsAvailable());
         }
     }
 }

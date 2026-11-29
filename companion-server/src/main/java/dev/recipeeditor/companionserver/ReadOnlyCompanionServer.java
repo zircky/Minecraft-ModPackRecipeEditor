@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.*;
 
 /** Fixed read-only command set, one authenticated session and bounded worker queues. */
 public final class ReadOnlyCompanionServer implements AutoCloseable {
+    private static final System.Logger LOGGER=System.getLogger(ReadOnlyCompanionServer.class.getName());
     private final SnapshotProvider provider;
     private final ItemPreviewProvider previews;
     private final ServerSocket listener;
@@ -54,11 +55,21 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
                         worker.execute(()->{
                             CompletableFuture<List<ItemPreviewResponse>> future=null;
                             try{
+                                LOGGER.log(System.Logger.Level.DEBUG,"Preview request received: request={0}, session={1}, count={2}",request.requestId(),credentials.sessionId(),rows.size());
                                 future=previews.capture(List.copyOf(rows),cancelled::get);final var result=future.get(5,TimeUnit.SECONDS);
-                                if(cancelled.get())return;if(result.size()!=rows.size())throw new IOException("Incomplete preview response");
-                                for(int i=0;i<rows.size();i++)if(!rows.get(i).equals(result.get(i).request()))throw new IOException("Preview source mismatch");
+                                if(cancelled.get())return;if(result.size()!=rows.size())throw new ProtocolException("Incomplete preview response");
+                                for(int i=0;i<rows.size();i++)if(!rows.get(i).equals(result.get(i).request()))throw new ProtocolException("Preview source mismatch");
                                 final var payload=new JsonObject();payload.add("items",ProtocolCodec.GSON.toJsonTree(result));inFlight.compareAndSet(request.requestId(),null);codec.write(output,new ProtocolMessage(MessageType.ITEM_PREVIEW_RESPONSE,request.requestId(),payload));
-                            }catch(Exception failure){if(future!=null)future.cancel(false);try{final var payload=new JsonObject();payload.addProperty("code","PREVIEW_FAILED");payload.addProperty("message",safeMessage(failure));codec.write(output,new ProtocolMessage(MessageType.ITEM_PREVIEW_ERROR,request.requestId(),payload));}catch(IOException gone){cancelled.set(true);}}
+                                LOGGER.log(System.Logger.Level.DEBUG,"Preview response sent: request={0}, session={1}, ready={2}",request.requestId(),credentials.sessionId(),result.stream().filter(row->row.status().equals("READY")).count());
+                            }catch(Exception failure){
+                                if(future!=null)future.cancel(false);
+                                final String code=failure instanceof TimeoutException?"PREVIEW_TIMEOUT"
+                                        :failure instanceof ProtocolException?"INVALID_PREVIEW":"PREVIEW_FAILED";
+                                LOGGER.log(System.Logger.Level.DEBUG,"Preview batch stopped: request={0}, session={1}, code={2}",request.requestId(),credentials.sessionId(),code);
+                                inFlight.compareAndSet(request.requestId(),null);
+                                try{final var payload=new JsonObject();payload.addProperty("code",code);payload.addProperty("message",safeMessage(failure));codec.write(output,new ProtocolMessage(MessageType.ITEM_PREVIEW_ERROR,request.requestId(),payload));}
+                                catch(IOException gone){cancelled.set(true);}
+                            }
                             finally{inFlight.compareAndSet(request.requestId(),null);}
                         });
                     }catch(RuntimeException invalid){inFlight.compareAndSet(request.requestId(),null);error(codec,output,request,"INVALID_PREVIEW",safeMessage(invalid));}

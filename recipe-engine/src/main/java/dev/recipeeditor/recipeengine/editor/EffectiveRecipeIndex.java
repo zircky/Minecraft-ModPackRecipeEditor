@@ -57,7 +57,9 @@ public final class EffectiveRecipeIndex {
     public synchronized List<RecipeDefinition> findRecipesProducing(final ResourceLocation id) { return merge(original.findRecipesProducing(id),outputs.getOrDefault(id,Set.of())); }
     public synchronized List<RecipeDefinition> findRecipesByType(final ResourceLocation id) { return merge(original.findRecipesByType(id),types.getOrDefault(id,Set.of())); }
     public synchronized List<RecipeDefinition> findRecipesByTag(final ResourceLocation id) { return merge(original.findRecipesByTag(id),tags.getOrDefault(id,Set.of())); }
-    public synchronized List<RecipeDefinition> recipes() { return merge(original.recipes(),replacements.keySet()); }
+    public synchronized List<RecipeDefinition> recipes() {
+        return hidden.isEmpty()?original.recipes():merge(original.recipes(),replacements.keySet());
+    }
     public synchronized List<RecipeDefinition> findRecipesUsing(final ResourceKind kind,final ResourceLocation id) {
         if(kind==ResourceKind.ITEM)return findRecipesUsing(id);
         if(kind!=ResourceKind.FLUID)return List.of();

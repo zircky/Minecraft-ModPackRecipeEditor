@@ -1,6 +1,7 @@
 package dev.recipeeditor.ui.rendering;
 
 import dev.recipeeditor.companionclient.ItemPreviewClient;
+import dev.recipeeditor.companionclient.PreviewBatchException;
 import dev.recipeeditor.companionprotocol.*;
 import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.registry.*;
@@ -22,7 +23,7 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     private final org.slf4j.Logger logger=org.slf4j.LoggerFactory.getLogger(InventoryPreviewProvider.class);
     private static final class Shared {private static final InventoryPreviewProvider INSTANCE=new InventoryPreviewProvider();}
     public static InventoryPreviewProvider shared(){return Shared.INSTANCE;}
-    private record PendingKey(RegistryIndex registry,Path root,ResourceKind kind,ResourceLocation id,int size,String variant,String nbt,long epoch){}
+    private record PendingKey(RegistryIndex registry,Path root,ResourceKind kind,ResourceLocation id,int size,String variant,String nbt,long epoch,boolean allowClient){}
     private static final class Pending {
         private final PendingKey key;private final CompletableFuture<ItemPreviewCache.Image> future=new CompletableFuture<>();private final AtomicInteger consumers=new AtomicInteger();private boolean running;
         private Pending(final PendingKey key){this.key=key;}
@@ -43,7 +44,7 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     }
     private final ItemPreviewCache cache=new ItemPreviewCache(256,8*1024*1024);
     private final PersistentItemPreviews disk;
-    private record SnapshotScope(RegistryIndex registry,String key,String sessionId,Path instance) {}
+    private record SnapshotScope(RegistryIndex registry,String key,String legacyKey,String sessionId,Path instance) {}
     private record CachedPreview(PersistentItemPreviews.Entry entry,int resolution) {}
     private record CollectionTarget(ItemPreviewRequest request,PersistentItemPreviews.Status state,boolean localized) {}
     private volatile SnapshotScope snapshot;
@@ -52,6 +53,8 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     private final GregTechCircuitModel circuitModels=new GregTechCircuitModel();
     private final StaticInventoryRenderer renderer=new StaticInventoryRenderer();
     private final ScheduledExecutorService worker=Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().name("inventory-preview-worker").factory());
+    private final ThreadPoolExecutor decoder=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(64),
+            Thread.ofVirtual().name("inventory-preview-decode",0).factory());
     private final LinkedHashMap<PendingKey,Pending> pending=new LinkedHashMap<>();
     private final LinkedHashMap<RegistryIndex,Context> contexts=new LinkedHashMap<>(4,0.75f,true);
     private final ReadOnlyLongWrapper revision=new ReadOnlyLongWrapper();
@@ -69,7 +72,8 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     }
     public void bindSnapshot(final RegistryIndex registry,final RuntimeData.Snapshot data,final String fingerprint,final List<ItemPreviewRequest> variants){
         recipeVariants=List.copyOf(variants);
-        snapshot=new SnapshotScope(registry,String.join("|",data.environment().minecraftVersion(),fingerprint,data.previewScopeId(),"native-renderer-1"),
+        final String prefix=data.environment().minecraftVersion()+"|"+fingerprint+"|";
+        snapshot=new SnapshotScope(registry,prefix+"native-renderer-1",prefix+data.previewScopeId()+"|native-renderer-1",
                 data.environment().sessionId(),Path.of(data.environment().sourceInstance()).toAbsolutePath().normalize());
         notifyViews();
     }
@@ -79,6 +83,14 @@ public final class InventoryPreviewProvider implements AutoCloseable {
         final var scope=snapshot;final var active=observed;
         return scope!=null&&active!=null&&(active.matchesPreviewSession(scope.sessionId())||active.matchesPreviewInstance(scope.instance()));
     }
+    public Optional<String> collectionBlocker(){
+        final var active=observed;
+        if(snapshot==null)return Optional.of("Open a compatible project snapshot to prepare the preview queue");
+        if(active==null)return Optional.of("Connect the Minecraft client in Runtime");
+        if(!active.itemPreviewsAvailable())return Optional.of(active.previewUnavailableReason());
+        if(!canCollect())return Optional.of("The connected Companion belongs to a different Minecraft instance");
+        return Optional.empty();
+    }
     public boolean canValidate(){return snapshot!=null;}
     public Optional<String> collectionContext(){
         final var active=observed;
@@ -87,14 +99,27 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     private String diskKey(final ItemPreviewRequest request) {
         return String.join("|",request.resourceId(),request.variant(),digest(request.nbt()),Integer.toString(request.size()));
     }
-    private CachedPreview readAvailable(final SnapshotScope scope,final ItemPreviewRequest request,final String token){
-        final var primary=disk.read(scope.key(),diskKey(request),request.size(),token);
+    private CachedPreview readAvailable(final SnapshotScope scope,final ItemPreviewRequest request){
+        final var primary=readNative(scope,request);
         if(primary.status()==PersistentItemPreviews.Status.READY)return new CachedPreview(primary,request.size());
         final int alternateSize=request.size()==64?128:64;
         final var requestAtAlternateSize=new ItemPreviewRequest(request.resourceId(),alternateSize,request.variant(),request.nbt());
-        final var alternate=disk.read(scope.key(),diskKey(requestAtAlternateSize),alternateSize,token);
+        final var alternate=readNative(scope,requestAtAlternateSize);
         return alternate.status()==PersistentItemPreviews.Status.READY||primary.status()==PersistentItemPreviews.Status.NOT_COLLECTED
                 ?new CachedPreview(alternate,alternateSize):new CachedPreview(primary,request.size());
+    }
+    private PersistentItemPreviews.Entry readNative(final SnapshotScope scope,final ItemPreviewRequest request){
+        final String key=diskKey(request);
+        final var stable=disk.read(scope.key(),key,request.size(),null);
+        if(stable.status()==PersistentItemPreviews.Status.READY)return stable;
+        final var legacy=disk.read(scope.legacyKey(),key,request.size(),null);
+        if(legacy.status()!=PersistentItemPreviews.Status.READY)return stable;
+        try{
+            disk.migrate(scope.key(),key,request.size(),legacy);
+        }catch(IOException failure){
+            logger.debug("Native preview migration failed for {} variant {} at {} px",request.resourceId(),request.variant(),request.size(),failure);
+        }
+        return legacy;
     }
     private ItemPreviewRequest nativeRequest(final PendingKey key,final Context context){
         return new ItemPreviewRequest(context.item(key).toString(),key.size(),key.variant(),key.nbt());
@@ -120,14 +145,26 @@ public final class InventoryPreviewProvider implements AutoCloseable {
             final var response=rows.getFirst();if(!response.status().equals("READY"))return missing("PREVIEW_FAILED: "+response.diagnostic());
             final var scope=snapshot;
             String diagnostic="PREVIEW_RENDERED -> PREVIEW_TRANSFERRED; "+response.diagnostic();
-            if(scope!=null&&canCollect()&&!scope.registry().find(ResourceLocation.parse(id)).isEmpty())
-                try{save(scope,response);}catch(IOException failure){diagnostic+="; disk cache: "+failure.getMessage();}
+            try{
+                if(scope!=null&&canCollect()&&scope.registry().find(ResourceLocation.parse(id)).stream().anyMatch(entry->entry.kind()==ResourceKind.ITEM)){
+                    save(scope,response);
+                    diagnostic+="; PREVIEW_PERSISTED -> CACHE_READ_BACK";
+                }else disk.validate(response.png(),size);
+            }catch(IOException | IllegalArgumentException failure){return missing("PREVIEW_VALIDATION_OR_CACHE_FAILED: "+message(failure));}
             final var image=new ItemPreviewCache.Image(response.png(),response.source(),diagnostic,response.localizedName());cache.put(nativeCacheKey(request,response.context()),image);return image;
         }).exceptionally(error->missing("PREVIEW_FAILED: "+message(error)));
     }
     public void invalidate(){cache.clear();notifyViews();}
     public CompletableFuture<ItemPreviewCache.Image> preview(final RegistryEntry entry,final RegistryIndex index,final Path root,final int requestedSize,final String nbt){
-        final int size=requestedSize<=64?64:128;final var key=new PendingKey(index,root.toAbsolutePath().normalize(),entry.kind(),entry.id(),size,nbt.isEmpty()?"default":"nbt",nbt,epoch.get());
+        return preview(entry,index,root,requestedSize,nbt,true);
+    }
+    public CompletableFuture<ItemPreviewCache.Image> previewOffline(final RegistryEntry entry,final RegistryIndex index,final Path root,
+            final int requestedSize,final String nbt){
+        return preview(entry,index,root,requestedSize,nbt,false);
+    }
+    private CompletableFuture<ItemPreviewCache.Image> preview(final RegistryEntry entry,final RegistryIndex index,final Path root,
+            final int requestedSize,final String nbt,final boolean allowClient){
+        final int size=requestedSize<=64?64:128;final var key=new PendingKey(index,root.toAbsolutePath().normalize(),entry.kind(),entry.id(),size,nbt.isEmpty()?"default":"nbt",nbt,epoch.get(),allowClient);
         synchronized(pending){
             if(closed)return CompletableFuture.completedFuture(missing("Preview service closed"));
             Pending request=pending.get(key);if(request!=null&&request.future.isDone()){pending.remove(key,request);request=null;}if(request==null){if(pending.size()>=128)return CompletableFuture.completedFuture(missing("Preview backpressure: queue full; select item to retry"));request=new Pending(key);pending.put(key,request);}
@@ -135,6 +172,12 @@ public final class InventoryPreviewProvider implements AutoCloseable {
             chosen.future.whenComplete((image,error)->{if(error==null)consumer.complete(image);else consumer.completeExceptionally(error);});consumer.whenComplete((image,error)->chosen.consumers.decrementAndGet());
             if(!pumping){pumping=true;worker.execute(this::pump);}return consumer.orTimeout(12,TimeUnit.SECONDS);
         }
+    }
+    public CompletableFuture<javafx.scene.image.Image> decodePreview(final byte[] png,final int size){
+        if(png.length==0)return CompletableFuture.completedFuture(null);
+        try{
+            return CompletableFuture.supplyAsync(()->new javafx.scene.image.Image(new ByteArrayInputStream(png),size,size,true,false),decoder);
+        }catch(RejectedExecutionException overloaded){return CompletableFuture.completedFuture(null);}
     }
     public CompletableFuture<ItemPreviewCache.Image> preview(final RegistryEntry entry,final RegistryIndex index,final Path root,final int size){return preview(entry,index,root,size,"");}
     private void pump(){
@@ -170,16 +213,21 @@ public final class InventoryPreviewProvider implements AutoCloseable {
                     item.future.complete(entries.size()==1?fluid(entries.getFirst(),item.key.root(),bound?scope:null):missing("Ambiguous fluid resource"));
                     continue;
                 }
-                final boolean live=active!=null&&active.itemPreviewsAvailable()&&(!bound||canCollect());
+                final boolean live=item.key.allowClient()&&active!=null&&active.itemPreviewsAvailable()&&(!bound||canCollect());
                 final String token=live?active.previewContext():"offline";
                 String cacheState="";
                 if(bound){
                     final var request=nativeRequest(item.key,context);
-                    final var cachedPreview=readAvailable(scope,request,live?token:null);
+                    final var memoryKey=persistentMemoryKey(scope,request,request.size());
+                    final var memory=cache.get(memoryKey);
+                    if(memory.isPresent()){item.future.complete(memory.get());continue;}
+                    final var cachedPreview=readAvailable(scope,request);
                     final var stored=cachedPreview.entry();
                     if(stored.status()==PersistentItemPreviews.Status.READY){
-                        item.future.complete(new ItemPreviewCache.Image(stored.png(),"PERSISTENT_PREVIEW_CACHE","READY · native-renderer-1 · "
-                                +cachedPreview.resolution()+" px · "+stored.diagnostic(),stored.localizedName()));
+                        final var preview=new ItemPreviewCache.Image(stored.png(),"PERSISTENT_PREVIEW_CACHE","READY · native-renderer-1 · "
+                                +cachedPreview.resolution()+" px · "+stored.diagnostic(),stored.localizedName());
+                        cache.put(memoryKey,preview);
+                        item.future.complete(preview);
                         continue;
                     }
                     cacheState=" · "+stored.status()+" · "+stored.diagnostic();
@@ -205,11 +253,15 @@ public final class InventoryPreviewProvider implements AutoCloseable {
                 if(response.status().equals("READY")){
                     final var result=new ItemPreviewCache.Image(response.png(),response.source(),response.diagnostic(),response.localizedName());
                     final var scope=snapshot;
-                    if(scope!=null&&scope.registry()==item.key.registry()&&canCollect())
-                        try{save(scope,response);}catch(IOException failure){
-                            item.future.complete(new ItemPreviewCache.Image(response.png(),response.source(),"Disk cache write failed: "+failure.getMessage(),response.localizedName()));
+                    if(scope!=null&&scope.registry()==item.key.registry()&&canCollect()){
+                        try{save(scope,response);}catch(IOException | IllegalArgumentException failure){
+                            completeStatic(item,context,"Native preview could not be persisted: "+message(failure));
                             continue;
                         }
+                    }else {
+                        try{disk.validate(response.png(),response.request().size());}
+                        catch(IOException | IllegalArgumentException failure){completeStatic(item,context,"Invalid native preview: "+message(failure));continue;}
+                    }
                     cache.put(cacheKey(item.key,context,response.context()),result);
                     capturedKey(item.key,context).ifPresent(key->cache.put(key,result));item.future.complete(result);
                 }
@@ -219,7 +271,16 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     }
     private void save(final SnapshotScope scope,final ItemPreviewResponse response)throws IOException{
         final var request=response.request();
-        disk.write(scope.key(),diskKey(request),response.context(),request.size(),response.png(),response.diagnostic(),response.localizedName());
+        final String key=diskKey(request);
+        disk.writeVerified(scope.key(),key,response);
+        cache.remove(persistentMemoryKey(scope,request,64));
+        cache.remove(persistentMemoryKey(scope,request,128));
+        logger.debug("Native preview persisted: {} variant {} at {} px, key {}",
+                request.resourceId(),request.variant(),request.size(),key);
+    }
+    private ItemPreviewCache.Key persistentMemoryKey(final SnapshotScope scope,final ItemPreviewRequest request,final int size){
+        return new ItemPreviewCache.Key(request.resourceId(),ResourceKind.ITEM,request.variant(),digest(request.nbt()),
+                "","snapshot-preview:"+scope.key(),size,"native-renderer-1");
     }
     public enum CollectionMode { MISSING, FAILED, INCOMPATIBLE, VALIDATE, NAMES }
     public record CollectionProgress(int registered,int defaults,int variants,int cached,int missing,int failed,int corrupted,
@@ -237,15 +298,23 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     public CollectionProgress collect(final CollectionMode mode,final java.util.function.BooleanSupplier paused,
             final java.util.function.BooleanSupplier cancelled,final java.util.function.Consumer<CollectionProgress> progress)throws Exception{
         final long started=System.nanoTime();
-        logger.info("Batch preview collection started: {}",mode);
+        final String operation=UUID.randomUUID().toString();
+        logger.info("Batch preview collection started: {} operation={}",mode,operation);
         try {
-            final var result=collectBatch(mode,paused,cancelled,progress);
+            final var result=collectBatch(mode,paused,cancelled,progress,operation);
             logger.info("Batch preview collection {}: {} of {} processed, {} cached, {} missing, {} failed, {} corrupted in {} ms",
                     cancelled.getAsBoolean()?"cancelled":"finished",result.processed(),result.registered(),result.cached(),
                     result.missing(),result.failed(),result.corrupted(),TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
             if(result.cached()<result.registered())logger.info("Preview coverage pending: {} without compatible PNGs, {} stale, {} unsupported, {} temporarily unavailable",
                     result.registered()-result.cached(),result.stale(),result.unsupported(),result.temporary());
             return result;
+        } catch(PreviewBatchException failure) {
+            if(failure.canResume())logger.info("Preview collection paused: operation={} reason={}; disk checkpoint retained",operation,failure.getMessage());
+            else logger.warn("Preview collection stopped: operation={} reason={}",operation,failure.getMessage(),failure);
+            throw failure;
+        } catch(InterruptedException | CancellationException ended) {
+            logger.info("Preview collection interrupted: operation={}; disk checkpoint retained",operation);
+            throw ended;
         } catch(Exception failure) {
             logger.warn("Batch preview collection failed",failure);
             throw failure;
@@ -253,12 +322,17 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     }
 
     private CollectionProgress collectBatch(final CollectionMode mode,final java.util.function.BooleanSupplier paused,
-            final java.util.function.BooleanSupplier cancelled,final java.util.function.Consumer<CollectionProgress> progress)throws Exception{
+            final java.util.function.BooleanSupplier cancelled,final java.util.function.Consumer<CollectionProgress> progress,final String operation)throws Exception{
         final var scope=snapshot;
         final var active=observed;
         final boolean validate=mode==CollectionMode.VALIDATE;
-        if(scope==null||(!validate&&(active==null||!canCollect())))throw new IOException("Open a snapshot and connect its Companion to collect previews");
-        if(mode==CollectionMode.NAMES&&!active.itemLocalizationAvailable())throw new IOException("The active client has not advertised item localization");
+        if(!validate){
+            final var blocker=collectionBlocker();
+            if(blocker.isPresent())throw new PreviewBatchException(PreviewBatchException.Kind.CLIENT_UNAVAILABLE,blocker.get());
+        }
+        if(scope==null)throw new IOException("Open a compatible project snapshot to validate previews");
+        if(mode==CollectionMode.NAMES&&!active.itemLocalizationAvailable())
+            throw new PreviewBatchException(PreviewBatchException.Kind.RENDERER_UNAVAILABLE,"The active client has not advertised item localization");
         final String language=mode==CollectionMode.NAMES?active.clientLanguage():"";
         final String token=canCollect()?active.previewContext():null;
         final var defaults=scope.registry().entries(ResourceKind.ITEM).stream()
@@ -272,7 +346,7 @@ public final class InventoryPreviewProvider implements AutoCloseable {
         final var queue=new ArrayList<CollectionTarget>();
         for(final var item:items){
             if(cancelled.getAsBoolean()||scope!=snapshot)return coverage.report(0);
-            final var stored=readAvailable(scope,item,token).entry();
+            final var stored=readAvailable(scope,item).entry();
             final var state=stored.status();
             final boolean localized=stored.localizedName()!=null;
             coverage.record(item,state,localized,1);
@@ -286,40 +360,64 @@ public final class InventoryPreviewProvider implements AutoCloseable {
         for(int offset=0;offset<queue.size();offset+=4){
             while(paused.getAsBoolean()&&!cancelled.getAsBoolean())Thread.sleep(150);
             if(cancelled.getAsBoolean())break;
-            if(scope!=snapshot||observed!=active||!canCollect()||!Objects.equals(token,active.previewContext()))
-                throw new IOException("Live preview context changed. Saved previews were retained.");
+            if(scope!=snapshot)return coverage.report(processed);
+            if(observed!=active||!canCollect()||!Objects.equals(token,active.previewContext())){
+                progress.accept(coverage.report(processed));
+                notifyViews();
+                final var kind=active.status()==dev.recipeeditor.companionclient.CompanionConnectionStatus.ERROR
+                        ?PreviewBatchException.Kind.CONNECTION_LOST:PreviewBatchException.Kind.CLIENT_UNAVAILABLE;
+                throw new PreviewBatchException(kind,
+                        collectionBlocker().orElse("Minecraft rendering context changed"));
+            }
             final var targets=queue.subList(offset,Math.min(offset+4,queue.size()));
             final var batch=targets.stream().map(CollectionTarget::request).toList();
-            List<ItemPreviewResponse> rows;
-            try{rows=active.itemPreviews(batch).get(10,TimeUnit.SECONDS);}
-            catch(ExecutionException first){Thread.sleep(350);if(cancelled.getAsBoolean())break;rows=active.itemPreviews(batch).get(10,TimeUnit.SECONDS);}
-            if(rows.size()!=batch.size()||!canCollect()||scope!=snapshot||!Objects.equals(token,active.previewContext()))
-                throw new IOException("Preview batch changed rendering context");
+            final int batchNumber=offset/4+1;
+            final long sending=System.nanoTime();
+            logger.debug("Preview batch submitted: operation={} batch={} session={} requested={} connection={}",
+                    operation,batchNumber,active.previewSessionId(),batch.size(),active.status());
+            final List<ItemPreviewResponse> rows;
+            try{rows=awaitBatch(active,batch);}
+            catch(PreviewBatchException stopped){
+                if(cancelled.getAsBoolean()||scope!=snapshot)break;
+                progress.accept(coverage.report(processed));
+                notifyViews();
+                logger.debug("Preview batch stopped: operation={} batch={} connection={} elapsedMs={} reason={}",
+                        operation,batchNumber,active.status(),TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-sending),stopped.getMessage());
+                throw stopped;
+            }
+            if(scope!=snapshot)return coverage.report(processed);
+            if(rows.size()!=batch.size())
+                throw new PreviewBatchException(PreviewBatchException.Kind.PROTOCOL,"Invalid preview batch size");
             for(int index=0;index<rows.size();index++){
                 final var row=rows.get(index);final var item=batch.get(index);
                 if(!row.request().equals(item)||(!row.context().isBlank()&&!Objects.equals(row.context(),token)))
-                    throw new IOException("Preview batch identity mismatch");
+                    throw new PreviewBatchException(PreviewBatchException.Kind.PROTOCOL,"Preview batch identity mismatch or rendering context changed");
             }
+            int saved=0,failed=0;
+            String pausedReason=null;
             for(int index=0;index<rows.size();index++){
                 final var row=rows.get(index);
                 final var item=row.request();
                 final var target=targets.get(index);
-                final var before=readAvailable(scope,item,token).entry();
+                final var before=readAvailable(scope,item).entry();
                 var after=before;
                 try{
                     if(row.status().equals("READY")){
                         save(scope,row);
+                        saved++;
                         after=new PersistentItemPreviews.Entry(PersistentItemPreviews.Status.READY,null,"",row.localizedName());
                     }else if(before.status()!=PersistentItemPreviews.Status.READY){
-                        final var failed=PersistentItemPreviews.failureStatus(row.diagnostic());
-                        if(failed!=PersistentItemPreviews.Status.TEMPORARILY_UNAVAILABLE
-                                &&readAvailable(scope,item,null).entry().status()!=PersistentItemPreviews.Status.READY){
-                            disk.write(scope.key(),diskKey(item),token,item.size(),new byte[0],row.diagnostic());
-                        }
-                        after=new PersistentItemPreviews.Entry(failed,null,row.diagnostic());
-                        logger.debug("Preview {} for {}: {}",failed,item.resourceId(),row.diagnostic());
+                        after=disk.recordFailure(scope.key(),diskKey(item),token,item.size(),row.diagnostic());
+                        logger.debug("Preview request failed for {} variant {} (cache {}): {}",
+                                item.resourceId(),item.variant(),after.status(),row.diagnostic());
+                    }
+                    if(!row.status().equals("READY")){
+                        failed++;
+                        if(Set.of("NATIVE_MEMORY_EXHAUSTED","VERTEX_BUFFER_UNAVAILABLE","RESOURCE_PACK_CHANGED").contains(row.diagnostic()))
+                            pausedReason=row.diagnostic();
                     }
                 }catch(IOException | IllegalArgumentException failure){
+                    failed++;
                     logger.debug("Preview cache write failed for {}",item.resourceId(),failure);
                     if(before.status()!=PersistentItemPreviews.Status.READY)
                         after=new PersistentItemPreviews.Entry(PersistentItemPreviews.Status.FAILED,null,"CACHE_WRITE_FAILED");
@@ -327,7 +425,14 @@ public final class InventoryPreviewProvider implements AutoCloseable {
                 coverage.record(item,target.state(),target.localized(),-1);
                 coverage.record(item,after.status(),after.localizedName()!=null,1);
             }
+            logger.debug("Preview batch persisted: operation={} batch={} session={} requested={} received={} persisted={} failed={} elapsedMs={} connection={}",
+                    operation,batchNumber,active.previewSessionId(),batch.size(),rows.size(),saved,failed,TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-sending),active.status());
             processed+=batch.size();
+            if(pausedReason!=null&&!cancelled.getAsBoolean()){
+                progress.accept(coverage.report(processed));
+                notifyViews();
+                throw new PreviewBatchException(PreviewBatchException.Kind.RENDERER_UNAVAILABLE,pausedReason);
+            }
             if(System.nanoTime()>=nextProgress){
                 progress.accept(coverage.report(processed));
                 nextProgress=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(250);
@@ -343,6 +448,27 @@ public final class InventoryPreviewProvider implements AutoCloseable {
         if(!validate)notifyViews();
         progress.accept(result);
         return result;
+    }
+
+    private List<ItemPreviewResponse> awaitBatch(final dev.recipeeditor.companionclient.CompanionConnectionService active,
+            final List<ItemPreviewRequest> batch)throws PreviewBatchException,InterruptedException{
+        final var request=active.itemPreviews(batch);
+        try{return request.get(10,TimeUnit.SECONDS);}
+        catch(ExecutionException failed){
+            final var cause=failed.getCause();
+            if(cause instanceof PreviewBatchException typed)throw typed;
+            if(cause instanceof TimeoutException)throw new PreviewBatchException(PreviewBatchException.Kind.TIMEOUT,"Preview request timed out",cause);
+            if(cause instanceof CancellationException)throw new PreviewBatchException(PreviewBatchException.Kind.CONNECTION_LOST,"Companion connection closed",cause);
+            throw new PreviewBatchException(PreviewBatchException.Kind.PROTOCOL,"Preview request failed",cause);
+        }catch(TimeoutException timedOut){
+            request.cancel(false);
+            throw new PreviewBatchException(PreviewBatchException.Kind.TIMEOUT,"Preview request timed out",timedOut);
+        }catch(CancellationException closed){
+            throw new PreviewBatchException(PreviewBatchException.Kind.CONNECTION_LOST,"Companion connection closed",closed);
+        }catch(InterruptedException interrupted){
+            request.cancel(false);
+            throw interrupted;
+        }
     }
     private void collectFluids(final SnapshotScope scope,final PreviewCoverage coverage,
             final java.util.function.BooleanSupplier cancelled,final java.util.function.BooleanSupplier paused)throws InterruptedException{
@@ -380,14 +506,10 @@ public final class InventoryPreviewProvider implements AutoCloseable {
                     // The item model must establish generated layers. Runtime baked sprites can be a single face of a 3D model.
                     final var id=entries.getFirst().id();
                     final var generated=new ModelTextureResolver(context.registry.assetCatalog()).model(id.namespace()+":item/"+id.path());
-                    final var actual=entries.getFirst().visual();
-                    final boolean flatBaked=entries.getFirst().confidence()==DiscoveryConfidence.CONFIRMED_BY_RUNTIME
-                            &&"LAYERS".equals(entries.getFirst().metadata().get("previewMode"))&&actual.status()==ResourceVisual.Status.READY;
-                    if(!flatBaked&&(generated.status()!=ResourceVisual.Status.READY||!generated.explanation().equals("Generated item layers"))){
+                    if(generated.status()!=ResourceVisual.Status.READY||!generated.explanation().equals("Generated item layers")){
                         pending.future.complete(missing(diagnostic+"; no verified flat item model"));return;
                     }
-                    final var visual=flatBaked?actual:generated;
-                    final var preview=frames.previewAsync(visual,pending.key.root()).get(5,TimeUnit.SECONDS);
+                    final var preview=frames.previewAsync(generated,pending.key.root()).get(5,TimeUnit.SECONDS);
                     if(preview.png().length>0&&pending.key.epoch()==epoch.get()) {
                         final var result=new ItemPreviewCache.Image(preview.png(),"STATIC_TEXTURE",diagnostic+"; "+preview.explanation());
                         cache.put(cacheKey(pending.key,context,"offline"),result);
@@ -474,8 +596,10 @@ public final class InventoryPreviewProvider implements AutoCloseable {
         final String key="fluid|"+entry.id()+"|64";
         if(scope!=null){
             final var saved=disk.read(scope.key(),key,64,"fluid-asset-v1");
-            if(saved.status()==PersistentItemPreviews.Status.READY)
-                return new ItemPreviewCache.Image(saved.png(),"PERSISTENT_FLUID_SPRITE","Verified fluid sprite · "+saved.diagnostic());
+            final var compatible=saved.status()==PersistentItemPreviews.Status.READY?saved
+                    :disk.read(scope.legacyKey(),key,64,"fluid-asset-v1");
+            if(compatible.status()==PersistentItemPreviews.Status.READY)
+                return new ItemPreviewCache.Image(compatible.png(),"PERSISTENT_FLUID_SPRITE","Verified fluid sprite · "+compatible.diagnostic());
         }
         final var found=frames.preview(entry.visual(),root);
         if(found.png().length==0)return missing(found.explanation());
@@ -516,5 +640,5 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     private ItemPreviewCache.Image missing(final String message){return new ItemPreviewCache.Image(new byte[0],"PLACEHOLDER",message);}
     private String message(final Throwable error){Throwable cause=error;while(cause.getCause()!=null)cause=cause.getCause();return cause.getClass().getSimpleName()+": "+Objects.toString(cause.getMessage(),"Preview unavailable");}
     private static String digest(final String text){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));}catch(NoSuchAlgorithmException impossible){throw new IllegalStateException(impossible);}}
-    @Override public void close(){synchronized(pending){closed=true;pending.values().forEach(p->p.future.cancel(false));pending.clear();}if(observed!=null)observed.removeListener(connectionListener);worker.shutdownNow();frames.close();cache.clear();}
+    @Override public void close(){synchronized(pending){closed=true;pending.values().forEach(p->p.future.cancel(false));pending.clear();}if(observed!=null)observed.removeListener(connectionListener);worker.shutdownNow();decoder.shutdownNow();frames.close();cache.clear();}
 }

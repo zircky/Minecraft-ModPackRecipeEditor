@@ -130,8 +130,8 @@ public final class SqliteSnapshotStore {
                 try (var result = statement.executeQuery()) {
                     final var budget = new Budget();
                     while (result.next()) {
-                        final String json = result.getString(1);
-                        budget.add(json);
+                        final byte[] json = result.getString(1).getBytes(StandardCharsets.UTF_8);
+                        budget.add(json.length);
                         rows.add(decode(json, RecipeTypeRegistry.Descriptor.class, ProtocolCodec.MAX_RECORD_BYTES));
                     }
                 }
@@ -283,7 +283,7 @@ public final class SqliteSnapshotStore {
     private <T> List<T> readRows(final Connection connection, final String table, final long generation,
             final Class<T> type, final int limit, final int expectedCount, final Budget budget) throws SQLException, IOException {
         if (expectedCount < 0 || expectedCount > limit) throw new IOException("Invalid row count in " + table);
-        final var rows = new ArrayList<T>();
+        final var rows = new ArrayList<T>(expectedCount);
         try (var statement = connection.prepareStatement(
                 "SELECT ordinal, payload FROM " + table + " WHERE generation = ? ORDER BY ordinal")) {
             statement.setLong(1, generation);
@@ -292,8 +292,8 @@ public final class SqliteSnapshotStore {
                     if (rows.size() >= expectedCount || result.getInt(1) != rows.size()) {
                         throw new IOException("Invalid record sequence in " + table);
                     }
-                    final String json = result.getString(2);
-                    budget.add(json);
+                    final byte[] json = result.getString(2).getBytes(StandardCharsets.UTF_8);
+                    budget.add(json.length);
                     rows.add(decode(json, type, ProtocolCodec.MAX_RECORD_BYTES));
                 }
             }
@@ -303,7 +303,10 @@ public final class SqliteSnapshotStore {
     }
 
     private <T> T decode(final String json, final Class<T> type, final int limit) throws IOException {
-        final byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+        return decode(json.getBytes(StandardCharsets.UTF_8),type,limit);
+    }
+
+    private <T> T decode(final byte[] bytes, final Class<T> type, final int limit) throws IOException {
         if (bytes.length > limit) throw new IOException("Snapshot payload exceeds byte limit");
         return Objects.requireNonNull(JSON.fromJson(ProtocolCodec.parse(bytes), type));
     }
@@ -321,7 +324,10 @@ public final class SqliteSnapshotStore {
         private long total;
 
         void add(final String json) throws IOException {
-            final int bytes = json.getBytes(StandardCharsets.UTF_8).length;
+            add(json.getBytes(StandardCharsets.UTF_8).length);
+        }
+
+        void add(final int bytes) throws IOException {
             total += bytes;
             if (bytes > ProtocolCodec.MAX_RECORD_BYTES || total > MAX_BYTES) {
                 throw new IOException("Snapshot record or total byte limit exceeded");
