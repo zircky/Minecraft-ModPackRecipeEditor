@@ -130,7 +130,7 @@ public final class SqliteSnapshotStore {
                 try (var result = statement.executeQuery()) {
                     final var budget = new Budget();
                     while (result.next()) {
-                        final byte[] json = result.getBytes(1);
+                        final byte[] json = result.getString(1).getBytes(StandardCharsets.UTF_8);
                         budget.add(json.length);
                         rows.add(decode(json, RecipeTypeRegistry.Descriptor.class, ProtocolCodec.MAX_RECORD_BYTES));
                     }
@@ -292,7 +292,7 @@ public final class SqliteSnapshotStore {
                     if (rows.size() >= expectedCount || result.getInt(1) != rows.size()) {
                         throw new IOException("Invalid record sequence in " + table);
                     }
-                    final byte[] json = result.getBytes(2);
+                    final byte[] json = result.getString(2).getBytes(StandardCharsets.UTF_8);
                     budget.add(json.length);
                     rows.add(decode(json, type, ProtocolCodec.MAX_RECORD_BYTES));
                 }
