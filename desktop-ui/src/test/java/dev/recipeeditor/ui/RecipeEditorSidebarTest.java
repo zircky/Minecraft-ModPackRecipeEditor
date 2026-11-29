@@ -79,6 +79,22 @@ final class RecipeEditorSidebarTest {
         assertEquals(previous,fixture.observed.properties());
     }
 
+    @Test void verifiedRuntimeVanillaConversionKeepsItsIdentityAndSupportsUndo() {
+        final var fixture=new Fixture();
+        final var original=fixture.editor.effective().findById(fixture.catalog.visible().recipes().getFirst().id()).getFirst();
+        final var target=new VanillaRecipeConversion().preview(original.rawJson(),"minecraft:smelting",-1);
+        final var edited=fixture.validator.validate(original.id(),target.json(),RecipeLayoutTestFixtures.cooking().source()).recipe();
+        fixture.editor.update(original.id(),edited);
+        final var change=fixture.editor.snapshot().changes().get(original.id());
+        assertEquals(RecipeChangeType.UPDATE,change.type());
+        assertEquals(original.id(),change.replacement().getFirst().id());
+        assertEquals("minecraft:smelting",fixture.editor.effective().findById(original.id()).getFirst().type().displayId());
+        fixture.editor.undo();
+        assertEquals(original,fixture.editor.effective().findById(original.id()).getFirst());
+        fixture.editor.redo();
+        assertEquals(edited,fixture.editor.effective().findById(original.id()).getFirst());
+    }
+
     private final class Fixture {
         final RegistryIndex registry=new RegistryIndex(List.of());
         final TagIndex tags=new TagIndex(List.of());

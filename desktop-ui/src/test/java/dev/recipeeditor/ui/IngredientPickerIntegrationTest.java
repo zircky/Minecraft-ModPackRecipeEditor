@@ -1,7 +1,53 @@
 package dev.recipeeditor.ui;
+import dev.recipeeditor.core.ResourceLocation;
+import dev.recipeeditor.recipeengine.DiscoveryResult;
+import dev.recipeeditor.registry.*;
+import java.util.List;
+import java.util.Map;
+import javafx.css.PseudoClass;
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.TextField;
 import org.junit.jupiter.api.*;
 import static org.junit.jupiter.api.Assertions.*;
 @Tag("integration") final class IngredientPickerIntegrationTest {
+    @Test void selectsExactFormationPlaneAndLeavesAnEmptySlotUnselected() throws Exception {
+        FxLayoutTestSupport.run(()->{
+            javafx.application.Platform.setImplicitExit(false);
+            final var base=FxLayoutTestSupport.discovery();
+            final var current=ResourceLocation.parse("ae2:formation_plane");
+            final var registry=new RegistryIndex(List.of(entry("minecraft:air"),entry("another:formation_plane"),
+                    entry("expatternprovider:active_formation_plane"),entry(current.toString())));
+            final var context=new DiscoveryResult(base.selectedRoot(),registry,base.recipes(),List.of(),0);
+            final var chosen=new IngredientPicker(null,context,ResourceKind.ITEM,true,false,
+                    "{\"item\":\"ae2:formation_plane\",\"nbt\":\"{test:1}\"}");
+            try {
+                chosen.show();
+                final var root=chosen.getDialogPane();
+                assertEquals("formation_plane",((TextField)root.lookup("#ingredient-search")).getText());
+                final var selected=root.lookupAll(".ingredient-picker-entry").stream()
+                        .filter(card->card.getPseudoClassStates().contains(PseudoClass.getPseudoClass("selected"))).toList();
+                assertEquals(List.of(current),selected.stream().map(javafx.scene.Node::getUserData).toList());
+                ((javafx.scene.control.Button)root.lookupButton(ButtonType.OK)).fire();
+                assertEquals(current,chosen.getResult().id());
+                assertTrue(chosen.getResult().json().contains("{test:1}"));
+            } finally { chosen.hide(); }
+            final var empty=new IngredientPicker(null,context,ResourceKind.ITEM,true,false);
+            try {
+                empty.show();
+                final var root=empty.getDialogPane();
+                assertTrue(((TextField)root.lookup("#ingredient-search")).getText().isEmpty());
+                assertTrue(root.lookupButton(ButtonType.OK).isDisabled());
+                assertEquals(0,((PaginationView)root.lookup(".pagination-view")).getCurrentPageIndex());
+                assertTrue(root.lookupAll(".ingredient-picker-entry").stream()
+                        .noneMatch(card->ResourceLocation.parse("minecraft:air").equals(card.getUserData())));
+            } finally { empty.hide(); }
+        });
+    }
+
+    private RegistryEntry entry(final String id) {
+        return new RegistryEntry(ResourceLocation.parse(id),ResourceKind.ITEM,id,"",Map.of(),List.of(),List.of(),
+                DiscoveryConfidence.CONFIRMED_BY_RUNTIME,"fixture");
+    }
     @Test void acceptingExistingAlternativesDoesNotFlattenOrAppendDuplicateChoices()throws Exception {
         FxLayoutTestSupport.run(()->{
             javafx.application.Platform.setImplicitExit(false);

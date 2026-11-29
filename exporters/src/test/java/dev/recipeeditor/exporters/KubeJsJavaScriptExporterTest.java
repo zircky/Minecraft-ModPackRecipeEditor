@@ -27,4 +27,21 @@ final class KubeJsJavaScriptExporterTest {
             assertEquals(operation==RecipeChangeType.DELETE?0:1,script.split("event.custom",-1).length-1);
         }
     }
+    @Test void convertedRecipeReplacesTheSameIdWithTheTargetSerializer() throws Exception {
+        final var f=new ExportFixtures(root);
+        final var helper=new KubeJsTestSupport();
+        final String id="test:converted_recipe";
+        final String raw=helper.recipe("crafting_shaped").replace("\"count\":2","\"count\":1");
+        final var original=f.original(id,raw);
+        final var converted=new VanillaRecipeConversion().preview(raw,"minecraft:smelting",-1).json();
+        final var change=f.change(original,RecipeChangeType.UPDATE,converted);
+        final var context=helper.context(f,List.of(change),List.of(original),KubeJsExportMode.JAVASCRIPT);
+        final var plan=f.planner.plan(f.request(context));
+        assertTrue(plan.valid(),plan.diagnostics().toString());
+        final var script=plan.files().values().iterator().next();
+        assertTrue(script.indexOf("event.remove({id: \""+id+"\"})")<script.indexOf("event.custom"));
+        assertEquals(1,script.split("event.remove",-1).length-1);
+        assertTrue(script.contains(new ExportText().quote(converted)));
+        assertTrue(script.contains(".id(\""+id+"\")"));
+    }
 }
