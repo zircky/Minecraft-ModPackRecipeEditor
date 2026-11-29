@@ -2,8 +2,7 @@ package dev.recipeeditor.app.dev;
 
 import ch.qos.logback.classic.*;
 import java.util.Optional;
-import javafx.scene.control.*;
-import javafx.scene.layout.VBox;
+import javafx.scene.control.Button;
 import javafx.stage.Stage;
 import org.slf4j.LoggerFactory;
 
@@ -26,14 +25,13 @@ public final class DeveloperDiagnostics implements AutoCloseable {
         appender.setContext(context);appender.setName("DEVELOPER_CONSOLE");appender.start();
         logger.addAppender(appender);logger.setLevel(Level.DEBUG);
     }
-    public void attach(final Stage primary) {
-        if(window!=null){window.show();return;}
+    public Button headerAction(final Stage primary) {
         window=new DeveloperConsoleWindow(primary,buffer,enabled->logger.setLevel(enabled?Level.TRACE:Level.DEBUG));
         final var open=new Button("Developer Console");
-        open.setOnAction(e->window.show());
-        final var shell=(javafx.scene.layout.BorderPane)primary.getScene().getRoot();
-        final var bars=(VBox)shell.getTop();
-        ((ToolBar)bars.getChildren().getLast()).getItems().add(open);
+        open.setOnAction(e->showConsole());
+        return open;
+    }
+    public void showConsole() {
         window.show();
     }
     @Override public void close() {

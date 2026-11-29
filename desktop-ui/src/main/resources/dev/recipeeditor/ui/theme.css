@@ -32,6 +32,8 @@
 .view-header { -fx-spacing: 12; -fx-padding: 0 0 12 0; }
 .detail-panel { -fx-padding: 16; -fx-spacing: 12; }
 .tool-bar { -fx-background-color: -mre-surface; -fx-padding: 8 16; -fx-spacing: 8; }
+.application-header { -fx-background-color: -mre-surface; -fx-padding: 8 16; -fx-spacing: 8; -fx-alignment: center-left; }
+.tool-bar.header-actions { -fx-padding: 0; }
 .shell-toolbar { -fx-padding: 0; }
 .navigation { -fx-background-color: -mre-panel; -fx-padding: 12 8; -fx-spacing: 4; -fx-border-color: transparent -mre-border transparent transparent; }
 .button, .toggle-button, .combo-box-base, .choice-box { -fx-background-radius: 4; -fx-text-fill: -mre-text; }

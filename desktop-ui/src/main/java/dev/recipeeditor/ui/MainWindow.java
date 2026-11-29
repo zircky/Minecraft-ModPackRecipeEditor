@@ -21,6 +21,7 @@ import dev.recipeeditor.registry.ResourceKind;
 import dev.recipeeditor.registry.TextureResourceService;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
+import javafx.geometry.Orientation;
 import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.*;
@@ -92,7 +93,7 @@ public final class MainWindow {
     this.editorFactory = Objects.requireNonNull(editorFactory);
   }
 
-  public void show(final Stage stage) {
+  public void show(final Stage stage, final List<Button> headerActions) {
     this.stage = stage;
     stage.setOnHidden(e -> {
       closed = true;
@@ -113,7 +114,7 @@ public final class MainWindow {
       }
     });
     final var root = new BorderPane();
-    root.setTop(toolbar());
+    root.setTop(toolbar(headerActions));
     root.setLeft(navigation());
     root.setCenter(workspace);
     root.setBottom(statusbar());
@@ -133,18 +134,32 @@ public final class MainWindow {
       }
     });
     stage.setTitle(info.name());
-    stage.setMinWidth(1000);
-    stage.setMinHeight(620);
+    stage.setMinWidth(780);
+    stage.setMinHeight(420);
     stage.setScene(scene);
     select(NavigationSection.PROJECTS);
     stage.show();
   }
 
-  private VBox toolbar() {
+  private HBox applicationHeader(final List<Button> actions) {
     final var title = new Label(info.name());
     title.getStyleClass().add("brand");
-    final var spacer = new Region();
-    HBox.setHgrow(spacer, Priority.ALWAYS);
+    final var actionBar = new ToolBar();
+    actionBar.getStyleClass().add("header-actions");
+    actionBar.getItems().addAll(actions);
+    actionBar.setMaxWidth(Double.MAX_VALUE);
+    HBox.setHgrow(actionBar, Priority.ALWAYS);
+    final var version = new Label(info.version());
+    for (final var control : List.of(title, breadcrumb, openProjectButton, saveProjectButton, version)) {
+      control.setMinWidth(Region.USE_PREF_SIZE);
+    }
+    final var header = new HBox(title, new Separator(Orientation.VERTICAL), breadcrumb,
+        actionBar, openProjectButton, saveProjectButton, version);
+    header.getStyleClass().add("application-header");
+    return header;
+  }
+
+  private VBox toolbar(final List<Button> headerActions) {
     importButton.setOnAction(e -> choose());
     indexButton.setOnAction(e -> refreshIndex());
     indexButton.setDisable(true);
@@ -154,7 +169,6 @@ public final class MainWindow {
     saveProjectButton.setOnAction(e -> saveProject(() -> {
     }));
     saveProjectButton.setDisable(true);
-    final var primary = new ToolBar(title, new Separator(), breadcrumb, spacer, openProjectButton, saveProjectButton, new Label(info.version()));
     exportButton.setOnAction(e -> openExport(null, ExportFormat.AUTO));
     exportButton.setDisable(true);
     final var integrationInfo = new Button("GregTech capabilities");
@@ -179,7 +193,7 @@ public final class MainWindow {
       alert.showAndWait();
     });
     final var secondary = new ToolBar(importButton, indexButton, diagnosticsButton, exportButton, integrationInfo);
-    final var toolbar = new VBox(primary, secondary);
+    final var toolbar = new VBox(applicationHeader(headerActions), secondary);
     toolbar.getStyleClass().add("shell-toolbar");
     return toolbar;
   }

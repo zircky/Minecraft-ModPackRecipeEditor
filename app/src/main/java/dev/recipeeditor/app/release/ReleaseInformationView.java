@@ -2,6 +2,7 @@ package dev.recipeeditor.app.release;
 
 import dev.recipeeditor.core.ApplicationDirectories;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 import javafx.scene.control.*;
@@ -19,16 +20,16 @@ public final class ReleaseInformationView {
         this.openDirectory = Objects.requireNonNull(openDirectory);
     }
 
-    public void attach(final Stage stage) {
+    public void installIcons(final Stage stage) {
         for (final int size : new int[]{16, 32, 48, 64, 128, 256}) stage.getIcons().add(icon(size));
+    }
+
+    public List<Button> headerActions(final Stage stage) {
         final var about = new Button("About");
         about.setOnAction(event -> showAbout(stage));
         final var logs = new Button("Open Logs Folder");
         logs.setOnAction(event -> openDirectory.accept(ApplicationDirectories.current().logs()));
-        final var shell = (BorderPane) stage.getScene().getRoot();
-        final var toolbar = shell.getTop();
-        shell.setTop(null);
-        shell.setTop(new VBox(toolbar, new ToolBar(about, logs)));
+        return List.of(about, logs);
     }
 
     private void showAbout(final Stage stage) {

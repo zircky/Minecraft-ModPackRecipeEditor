@@ -2,7 +2,10 @@ package dev.recipeeditor.app;
 
 import dev.recipeeditor.companionclient.*;
 import dev.recipeeditor.exporters.*;
+import java.util.ArrayList;
 import java.util.List;
+import dev.recipeeditor.app.dev.DeveloperDiagnostics;
+import dev.recipeeditor.app.release.ReleaseInformationView;
 import dev.recipeeditor.registry.RegistryIndex;
 import dev.recipeeditor.ui.MainWindow;
 import dev.recipeeditor.modpackparser.DefaultModpackImportService;
@@ -30,18 +33,22 @@ public final class RecipeEditorApplication extends Application {
     public void start(final Stage stage) {
         final var metadata = dev.recipeeditor.app.release.BuildMetadata.load();
         final var info = metadata.applicationInfo();
+        final var release = new ReleaseInformationView(metadata,
+                path -> getHostServices().showDocument(path.toUri().toString()));
+        release.installIcons(stage);
+        final var headerActions = new ArrayList<>(release.headerActions(stage));
+        developer.ifPresent(diagnostics -> headerActions.add(diagnostics.headerAction(stage)));
         dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared().client(companion);
         new MainWindow(info, importService, analysisService, textures, persistence,
                 (result, format) -> new RecipeEditorService(result.recipes(),
                         new RecipeValidator(format.parsers(), result.registry(), format.layout())),
-                exports, path -> getHostServices().showDocument(path.toUri().toString()), companion, runtimeSnapshots).show(stage);
-        new dev.recipeeditor.app.release.ReleaseInformationView(metadata,
-                path -> getHostServices().showDocument(path.toUri().toString())).attach(stage);
+                exports, path -> getHostServices().showDocument(path.toUri().toString()), companion, runtimeSnapshots)
+                .show(stage, headerActions);
         logger.info("Started {} {}", info.name(), info.version());
         logger.info("Build protocol={}, companion={}, projectFormat={}, releaseStatus={}", metadata.protocolVersion(),
                 metadata.companionVersion(), metadata.projectFormatVersion(), metadata.releaseStatus());
         logger.info("Application mode {}, Java {}",mode,Runtime.version());
-        developer.ifPresent(diagnostics->diagnostics.attach(stage));
+        developer.ifPresent(DeveloperDiagnostics::showConsole);
     }
 
     @Override
