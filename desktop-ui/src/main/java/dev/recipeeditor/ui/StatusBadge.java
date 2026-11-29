@@ -16,12 +16,13 @@ final class StatusBadge extends Label {
     void update(final String heading, final String value, final String description) {
         if (color != null) pseudoClassStateChanged(color, false);
         color = PseudoClass.getPseudoClass(switch (value) {
-            case "SUPPORTED", "PARSED", "CREATED" -> "positive";
+            case "SUPPORTED", "PARSED", "CREATED", "READY" -> "positive";
             case "PARTIALLY_SUPPORTED", "PARTIALLY_PARSED" -> "partial";
-            case "UNSUPPORTED", "INVALID", "DELETED" -> "negative";
+            case "UNSUPPORTED", "INVALID", "DELETED", "INVALID_FILENAME", "INVALID_DIRECTORY", "OUTSIDE_ROOT",
+                 "READ_ONLY", "FORMAT_MISMATCH", "RECIPE_ID_CONFLICT", "BLOCKED" -> "negative";
             case "MODIFIED" -> "modified";
             case "MIXED" -> "mixed";
-            case "CONFLICT", "SOURCE CONFLICT" -> "conflict";
+            case "CONFLICT", "SOURCE CONFLICT", "FILE_EXISTS" -> "conflict";
             default -> "neutral";
         });
         pseudoClassStateChanged(color, true);
@@ -35,7 +36,7 @@ final class StatusBadge extends Label {
         return switch (value) {
             case "PARTIALLY_SUPPORTED", "PARTIALLY_PARSED" -> "Partial";
             case "SOURCE CONFLICT" -> "Conflict";
-            default -> value.substring(0, 1) + value.substring(1).toLowerCase(Locale.ROOT);
+            default -> value.substring(0, 1) + value.substring(1).toLowerCase(Locale.ROOT).replace('_',' ');
         };
     }
 }
