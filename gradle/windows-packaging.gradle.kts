@@ -21,6 +21,8 @@ val companionName = "mre_companion-forge-1.20.1-$companionVersion.jar"
 val companionPath = "companions/forge/1.20.1"
 val companionJar = rootProject.layout.buildDirectory.file("distributions/companion/$companionName")
 val releaseDocs = rootProject.layout.projectDirectory.dir("packaging/release")
+val installerResources = windowsRoot.map { it.dir("installer-resources") }
+val installLocationInclude = rootProject.layout.projectDirectory.file("packaging/windows/install-location.wxi")
 val runtimeClasspath = configurations.named("runtimeClasspath")
 val gitCommit = providers.exec {
     workingDir(rootProject.projectDir)
@@ -147,11 +149,53 @@ val packageWindows by tasks.registering(Exec::class) {
     }
 }
 
+val prepareInstallerResources by tasks.registering {
+    val jpackageModule = java21.map { it.metadata.installationPath.file("jmods/jdk.jpackage.jmod") }
+    inputs.file(jpackageModule)
+    inputs.file(installLocationInclude)
+    outputs.dir(installerResources)
+    doLast {
+        val output = installerResources.get().asFile
+        removeGenerated(output)
+        output.mkdirs()
+        val jmod = jpackageModule.get().asFile
+        val resource = "classes/jdk/jpackage/internal/resources/main.wxs"
+        val original = ZipFile(jmod).use { zip ->
+            zip.getInputStream(checkNotNull(zip.getEntry(resource)) { "Missing $resource in $jmod" })
+                .bufferedReader().use { it.readText() }
+        }
+        fun String.replaceRequired(before: String, after: String): String {
+            check(indexOf(before) >= 0 && indexOf(before) == lastIndexOf(before)) {
+                "The JDK jpackage WiX template changed. Review the Windows installer overrides."
+            }
+            return replace(before, after)
+        }
+        val restoreDirectory = """
+              <Custom Action="MreRestoreInstallDir" Before="CostInitialize">NOT Installed AND JP_UPGRADABLE_FOUND AND MreInstalledDir</Custom>
+              <Custom Action="MreRestoreLegacyDir" Before="MreRestoreInstallDir">NOT Installed AND JP_UPGRADABLE_FOUND AND NOT MreInstalledDir AND MreLegacyInstallDir</Custom>
+        """.trimIndent()
+        val fragment = installLocationInclude.asFile.readText()
+            .substringAfter("<Include>").substringBefore("</Include>")
+        File(output, "main.wxs").writeText(original
+            .replaceRequired("    <Feature Id=", "$fragment\n    <Feature Id=")
+            .replaceRequired("      <ComponentGroupRef Id=\"Files\"/>",
+                "      <ComponentGroupRef Id=\"Files\"/>\n      <ComponentRef Id=\"MreInstallLocation\"/>")
+            .replaceRequired("<RemoveExistingProducts Before=\"CostInitialize\"/>", """
+                <RemoveExistingProducts After="InstallInitialize"/>
+                <Custom Action="WixRemoveFoldersEx" Suppress="yes"/>
+                $restoreDirectory
+                <Custom Action="MreRequireKnownDirectory" After="CostFinalize">NOT Installed AND JP_UPGRADABLE_FOUND AND NOT MreInstalledDir AND NOT MreLegacyInstallDir</Custom>
+                <Custom Action="MreRequireLegacyBackup" After="MreRequireKnownDirectory"><![CDATA[NOT Installed AND JP_UPGRADABLE_FOUND AND MreLegacyInstallDir AND NOT MreInstalledDir AND MRE_LEGACY_DATA_BACKED_UP <> "1"]]></Custom>
+            """.trimIndent())
+            .replaceRequired("<InstallUISequence>", "<InstallUISequence>\n$restoreDirectory"))
+    }
+}
+
 fun installer(taskName: String, kind: String) = tasks.register<Exec>(taskName) {
     group = "distribution"
     description = "Creates a real per-user Windows $kind installer with jpackage/WiX."
-    dependsOn(packageWindows)
-    inputs.dir(imageDirectory); inputs.file(icon); inputs.property("version", fullVersion)
+    dependsOn(packageWindows, prepareInstallerResources)
+    inputs.dir(imageDirectory); inputs.dir(installerResources); inputs.file(icon); inputs.property("version", fullVersion)
     val output = installerDirectory.map { it.file("$applicationName-$fullVersion-windows-x64.$kind") }
     outputs.file(output)
     doFirst {
@@ -173,6 +217,8 @@ fun installer(taskName: String, kind: String) = tasks.register<Exec>(taskName) {
             "--description", "Minecraft Recipe Editor $fullVersion — evaluation alpha, NOT READY", "--vendor", "Zircky",
             "--app-image", imageDirectory.get().dir(applicationName).asFile.absolutePath,
             "--icon", icon.asFile.absolutePath, "--dest", destination.absolutePath,
+            "--resource-dir", installerResources.get().asFile.absolutePath,
+            "--install-dir", "Programs\\$applicationName",
             "--win-per-user-install", "--win-menu", "--win-menu-group", "Minecraft Recipe Editor Alpha",
             "--win-shortcut", "--win-shortcut-prompt", "--win-dir-chooser", "--win-upgrade-uuid", "c9a88b06-3b35-4bf7-9513-a7cd32819cc7")
     }
