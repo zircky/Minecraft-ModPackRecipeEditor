@@ -11,6 +11,12 @@ import java.util.*;
 
 /** Variable machine sections reuse slot textures/tooltips without pretending to be crafting grids. */
 final class ProcessingRecipeLayoutView extends VBox {
+    record SlotAddress(String group,int index) {}
+    private final Map<RecipeSlotView,SlotAddress> addresses=new LinkedHashMap<>();
+
+    void configureSlots(final java.util.function.BiConsumer<RecipeSlotView,SlotAddress> configure) {
+        addresses.forEach(configure);
+    }
     ProcessingRecipeLayoutView(final RecipeMachineLayout model,final DiscoveryResult discovery,final TextureResourceService textures,final double size,final String language) {
         setSpacing(14);setAlignment(Pos.TOP_CENTER);getStyleClass().add("processing-recipe-layout");
         addIcon(model.icons().get("Machine"),discovery,textures).ifPresent(getChildren()::add);
@@ -55,7 +61,9 @@ final class ProcessingRecipeLayoutView extends VBox {
             final var value=slots==null?null:slots.remove(position.index());
             final var kind=position.group().startsWith("Fluid ")?SlotKind.FLUID:SlotKind.ITEM;
             final var display=value==null?new Slot(kind,position.group()+" #"+(position.index()+1),""):value;
-            grid.add(slot(display,output,discovery,textures,size,language),position.column(),position.row());
+            final var node=slot(display,output,discovery,textures,size,language);
+            addresses.put(node,new SlotAddress(position.group(),position.index()));
+            grid.add(node,position.column(),position.row());
         }
         final var arrow=new RecipeArrowView();
         grid.add(arrow,geometry.arrowColumn(),geometry.arrowRow());
@@ -95,7 +103,11 @@ final class ProcessingRecipeLayoutView extends VBox {
     }
     private Node section(final Group group,final DiscoveryResult discovery,final TextureResourceService textures,final double size,final String language) {
         final var slots=new FlowPane(6,6);slots.setAlignment(Pos.CENTER);slots.setPrefWrapLength((size+6)*4);slots.setMaxWidth((size+6)*4);
-        for(final var value:group.slots())slots.getChildren().add(slot(value,group.direction()==Direction.OUTPUT,discovery,textures,size,language));
+        for(final var value:group.slots()){
+            final var node=slot(value,group.direction()==Direction.OUTPUT,discovery,textures,size,language);
+            addresses.put(node,new SlotAddress(group.label(),value.contentIndex()));
+            slots.getChildren().add(node);
+        }
         final var box=new VBox(8,new Label(group.label()),slots);box.setAlignment(Pos.CENTER);return box;
     }
 

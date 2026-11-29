@@ -43,6 +43,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   private RecipeDefinition currentPage;
   private int pageIndex;
   private final VBox viewer = new VBox(10);
+  private final ScrollPane recipeScroll = new ScrollPane(viewer);
   private final TextArea json = area(), source = area(), diagnostics = area();
   private final ComboBox<String> jsonVersion=new ComboBox<>();
   private final Map<String,String> jsonPayloads=new LinkedHashMap<>();
@@ -176,7 +177,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       showPage(b,0);
     });
     viewer.setPadding(new Insets(16));
-    final var scroll = new ScrollPane(viewer);
+    final var scroll = recipeScroll;
     scroll.setFitToWidth(true);
     final var copyJson = new Button("Copy JSON");
     copyJson.setOnAction(event -> copy(json.getSelectedText().isEmpty() ? json.getText() : json.getSelectedText()));
@@ -214,12 +215,16 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     modification.valueProperty().addListener((o, a, b) -> filter());
     sourceFilter.valueProperty().addListener((o, a, b) -> {
       if(restoringSelection || b==null) return;
-      if(!allowLeaveDraft()) {
+      if(staticDraft!=null) {
         restoringSelection=true;
         try { sourceFilter.setValue(a); } finally { restoringSelection=false; }
+        leaveDraftFor(()->{
+          restoringSelection=true;
+          try { sourceFilter.setValue(b); } finally { restoringSelection=false; }
+          showSource();
+        });
         return;
       }
-      closeStaticDraft();
       showSource();
     });
     language.valueProperty().addListener((o,a,b)->{
@@ -271,6 +276,21 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     return staticDraft == null || staticDraft.allowClose();
   }
 
+  boolean hasUncommittedDraft() {
+    return staticDraft!=null&&staticDraft.hasPendingChanges();
+  }
+
+  void leaveDraftFor(final Runnable continuation) {
+    if(staticDraft==null){continuation.run();return;}
+    staticDraft.leaveFor(()->{closeStaticDraft();continuation.run();});
+  }
+
+  boolean undoDraft(final boolean redo) {
+    if(staticDraft==null)return false;
+    staticDraft.undoDraft(redo);
+    return true;
+  }
+
   boolean showRuntime() {
     if(runtime==null)return false;
     sourceFilter.setValue("Runtime");
@@ -281,10 +301,15 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     if (staticDraft == null) return;
     staticDraft.close();
     staticDraft = null;
-    split.getItems().set(1, detailTabs);
+    detailTabs.getTabs().getFirst().setContent(recipeScroll);
   }
 
   private void showDraft(final RecipeEditSession session, final boolean creating, final Runnable deleteAction) {
+    showDraft(session, creating, deleteAction, draft -> {});
+  }
+
+  private void showDraft(final RecipeEditSession session, final boolean creating, final Runnable deleteAction,
+                         final java.util.function.Consumer<RecipeEditorSidebar> action) {
     if (closed || runtimePreparing || !allowLeaveDraft()) return;
     final var next = new RecipeEditorSidebar(editorDiscovery, editor, tasks, session, creating, integration);
     next.machines(machines);
@@ -299,16 +324,18 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     }
     closeStaticDraft();
     staticDraft = next;
-    final var close = new Button("Cancel / Back to recipe");
-    close.setOnAction(event -> next.leaveFor(()->{
+    final Runnable returnToRecipe = () -> {
       closeStaticDraft();
       final var group=table.getSelectionModel().getSelectedItem();
       final int retained=group==null?-1:findPage(group,currentPage);
       showPage(group,retained>=0?retained:pageIndex);
-    }));
-    next.action(close);
+    };
+    next.afterSave(returnToRecipe);
+    next.afterCancel(returnToRecipe);
     if(!creating)pagination(table.getSelectionModel().getSelectedItem()).ifPresent(next::action);
-    split.getItems().set(1, next);
+    detailTabs.getTabs().getFirst().setContent(next);
+    detailTabs.getSelectionModel().selectFirst();
+    action.accept(next);
   }
 
   private void showSource() {
@@ -866,6 +893,10 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   }
 
   private void edit(final RecipeDefinition recipe) {
+    edit(recipe, draft -> {});
+  }
+
+  private void edit(final RecipeDefinition recipe, final java.util.function.Consumer<RecipeEditorSidebar> action) {
     if(!canEdit(recipe))return;
     final var active=editor.effective().findById(recipe.id());
     final var editable=active.stream().filter(definition->definition.equals(recipe)).findFirst().orElse(active.getFirst());
@@ -882,7 +913,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       return;
     final String baseline = bases.isEmpty() ? editable.rawJson() : bases.stream().filter(base -> base.source().equals(editable.source())).findFirst().orElse(bases.getFirst()).rawJson();
     final var source = new RecipeSource(SourceType.LOCAL_RESOURCE, List.of(), java.nio.file.Path.of("unsaved-project.json"), "changes/" + recipe.id(), "Unsaved project overlay (logical path)");
-    showDraft(new RecipeEditSession(recipe.id(), source, editable.rawJson(), baseline), false, canDelete(recipe)?()->delete(recipe):null);
+    showDraft(new RecipeEditSession(recipe.id(), source, editable.rawJson(), baseline), false, canDelete(recipe)?()->delete(recipe):null,action);
   }
 
   private void duplicate(final RecipeDefinition recipe) {
@@ -1161,6 +1192,16 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     presentation.previewOutput().ifPresent(output->editorDiscovery.registry().find(output.id()).stream()
         .filter(entry->entry.kind()==output.kind()).findFirst().ifPresent(entry->viewer.getChildren().addFirst(
             new ResourcePreview(entry,editorDiscovery,textures,48,()->currentPage==recipe,preview->{},output.nbt()))));
+    final boolean editableMachine=canEdit(recipe)&&gregTech&&machine.isPresent()
+        &&new GregTechRecipeEditorProvider().supports(recipe,integration);
+    if(canEdit(recipe)) {
+      final var selector=editableMachine
+          ?RecipeEditorSidebar.machineSelector(recipe.type().displayId(),machines,integration,
+              target->edit(recipe,draft->draft.convertMachine(target)))
+          :RecipeEditorSidebar.typeSelector(recipe.type().displayId(),language.getValue(),integration,
+              target->edit(recipe,draft->draft.convertType(target)));
+      if(selector!=null)viewer.getChildren().add(selector);
+    }
     if (recipe.status() == RecipeParseStatus.INVALID)
       viewer.getChildren().add(label("Semantic view unavailable. See Raw JSON and Diagnostics."));
     else {
@@ -1168,7 +1209,19 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       if(layout.isPresent()) {
         final var drawing=new VBox();
         final var scale=new Spinner<Integer>(40,80,64,8);scale.setPrefWidth(100);scale.setAccessibleText("Recipe slot size in pixels");
-        final Runnable render=()->{final var view=new RecipeLayoutRenderer(layout.get(),editorDiscovery,textures,scale.getValue(),language.getValue(),RecipeLayoutRenderer.Mode.VIEWER,null,presentation.machine());view.resourceNavigation(resourceNavigation);drawing.getChildren().setAll(view);};
+        final boolean editable=canEdit(recipe)&&new RecipeFormService().visualSupported(recipe.rawJson())&&layout.get().machine().isEmpty();
+        final var actions=editable?new RecipeLayoutRenderer.Actions(
+            (role,index)->edit(recipe,draft->draft.chooseInput(role,index)),
+            (role,index)->edit(recipe,draft->draft.clearInput(role,index)),
+            ()->edit(recipe,RecipeEditorSidebar::chooseOutput)):null;
+        final Runnable render=()->{
+          final var view=new RecipeLayoutRenderer(layout.get(),editorDiscovery,textures,scale.getValue(),language.getValue(),
+              editable?RecipeLayoutRenderer.Mode.EDITOR:RecipeLayoutRenderer.Mode.VIEWER,actions,presentation.machine());
+          view.resourceNavigation(resourceNavigation);
+          if(editableMachine)RecipeEditorSidebar.configureMachineSlots(view,machine.orElseThrow(),recipe.rawJson(),
+              (slot,clear)->edit(recipe,draft->draft.editMachineSlot(slot,clear)));
+          drawing.getChildren().setAll(view);
+        };
         scale.valueProperty().addListener((o,a,b)->render.run());render.run();
         viewer.getChildren().addAll(drawing,new HBox(8,new Label("Slot size"),scale));
       } else {
@@ -1176,13 +1229,13 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         if(!gregTech)recipe.properties().forEach(property->viewer.getChildren().add(label(property.name()+": "+property.rawValue())));
       }
     }
-    final var editAction=new Button("Edit recipe");availability(editAction,canEdit(recipe),"No verified editable base");
-    editAction.setOnAction(event->edit(recipe));
+    final var saveRecipe=new Button("Save recipe");
+    availability(saveRecipe,false,"Select a slot to edit this recipe");
     final var copyAction=new Button("Duplicate");availability(copyAction,canDuplicate(recipe),"No verified copy adapter");
     copyAction.setOnAction(event->duplicate(recipe));
     final var deleteAction=new Button("Delete");availability(deleteAction,canDelete(recipe),"No verified removal strategy");
     deleteAction.setOnAction(event->delete(recipe));
-    viewer.getChildren().add(new HBox(8,editAction,copyAction,deleteAction));
+    viewer.getChildren().add(new HBox(8,saveRecipe,copyAction,deleteAction));
     details=new Details(recipe,viewed,observed,machine,gregTech);
     loadDetails(detailTabs.getSelectionModel().getSelectedIndex());
   }

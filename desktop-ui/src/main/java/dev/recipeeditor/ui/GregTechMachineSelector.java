@@ -16,12 +16,13 @@ final class GregTechMachineSelector extends HBox {
         combo.setId("gt-machine-type");
         combo.setCellFactory(list->machineCell());
         combo.setButtonCell(machineCell());
-        final var apply=new Button("Use machine");
-        apply.disableProperty().bind(javafx.beans.binding.Bindings.createBooleanBinding(
-                ()->combo.getValue()==null||combo.getValue().id().equals(selected),combo.valueProperty()));
         machines.stream().filter(machine->machine.id().equals(selected)).findFirst().ifPresent(combo::setValue);
-        apply.setOnAction(event->onChange.accept(combo.getValue()));
-        getChildren().addAll(new Label("Machine"),combo,apply);
+        final var current=combo.getValue();
+        combo.setOnAction(event->{
+            final var target=combo.getValue();
+            if(target!=null&&!target.id().equals(selected)){combo.setValue(current);onChange.accept(target);}
+        });
+        getChildren().addAll(new Label("Recipe Type"),combo);
     }
 
     private ListCell<Machine> machineCell() {

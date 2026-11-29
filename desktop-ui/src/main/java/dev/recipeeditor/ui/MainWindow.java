@@ -108,7 +108,7 @@ public final class MainWindow {
       if (projectSaving) {
         e.consume();
         status.setText("Wait for project save to finish");
-      } else if (editor != null && editor.dirty()) {
+      } else if ((editor != null && editor.dirty()) || (recipes != null && recipes.hasUncommittedDraft())) {
         e.consume();
         confirmLeave(stage::hide);
       }
@@ -126,6 +126,7 @@ public final class MainWindow {
       if (event.getCode() == javafx.scene.input.KeyCode.Z || event.getCode() == javafx.scene.input.KeyCode.Y) {
         final boolean redo = event.getCode() == javafx.scene.input.KeyCode.Y || event.isShiftDown();
         event.consume();
+        if(recipes!=null&&workspace.getCenter()==recipes&&recipes.undoDraft(redo))return;
         editorTasks.submit(() -> {
           if (redo) editor.redo();
           else editor.undo();
@@ -166,8 +167,11 @@ public final class MainWindow {
     diagnosticsButton.setOnAction(e -> showDiagnostics());
     diagnosticsButton.setDisable(true);
     openProjectButton.setOnAction(e -> confirmLeave(this::openProject));
-    saveProjectButton.setOnAction(e -> saveProject(() -> {
-    }));
+    saveProjectButton.setOnAction(e -> {
+      final Runnable save = () -> saveProject(() -> {});
+      if(recipes!=null&&recipes.hasUncommittedDraft())recipes.leaveDraftFor(save);
+      else save.run();
+    });
     saveProjectButton.setDisable(true);
     exportButton.setOnAction(e -> openExport(null, ExportFormat.AUTO));
     exportButton.setDisable(true);
@@ -229,6 +233,12 @@ public final class MainWindow {
 
   private void select(final NavigationSection section) {
     if (busy&&!runtimePreparing) return;
+    if(section!=NavigationSection.RECIPES&&recipes!=null&&workspace.getCenter()==recipes
+        &&recipes.hasUncommittedDraft()){
+      navigation.get(NavigationSection.RECIPES).setSelected(true);
+      recipes.leaveDraftFor(()->select(section));
+      return;
+    }
     if (resources != null) resources.deactivate();
     if (materials != null) materials.deactivate();
     navigation.get(section).setSelected(true);
@@ -524,7 +534,10 @@ public final class MainWindow {
   }
 
   private void confirmLeave(final Runnable continuation) {
-    if (recipes != null && !recipes.allowLeaveDraft()) return;
+    if(recipes!=null&&recipes.hasUncommittedDraft()){
+      recipes.leaveDraftFor(()->confirmLeave(continuation));
+      return;
+    }
     if (editor == null || !editor.dirty()) {
       continuation.run();
       return;

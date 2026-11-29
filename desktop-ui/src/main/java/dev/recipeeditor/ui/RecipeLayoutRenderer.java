@@ -63,6 +63,9 @@ public final class RecipeLayoutRenderer extends VBox {
         if(!editable)visitSlots(row,slot->slot.setOnAction(event->slot.setSelected(false)));
         getChildren().add(row);
     }
+    void machineSlots(final BiConsumer<RecipeSlotView,ProcessingRecipeLayoutView.SlotAddress> configure) {
+        for(final var child:getChildren())if(child instanceof ProcessingRecipeLayoutView machine)machine.configureSlots(configure);
+    }
     /** Navigation never edits ingredient JSON; tags open only an explicitly indexed preview member. */
     public void resourceNavigation(final BiConsumer<dev.recipeeditor.registry.ResourceKind,dev.recipeeditor.core.ResourceLocation> navigate) {
         visitSlots(this,slot->{
