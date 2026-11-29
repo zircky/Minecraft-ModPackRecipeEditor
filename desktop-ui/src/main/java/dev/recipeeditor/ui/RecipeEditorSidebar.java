@@ -34,9 +34,11 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     private final Button saveButton=new Button("Save recipe");
     private final FlowPane actions=new FlowPane(8,6);
     private final PauseTransition debounce=new PauseTransition(Duration.millis(300));
+    private final PauseTransition propertyDebounce=new PauseTransition(Duration.millis(500));
     private final boolean creating;
     private RecipeEditPreview preview;
     private final Map<String,String> pendingAdvanced=new LinkedHashMap<>();
+    private final Set<String> machineProperties=new LinkedHashSet<>();
     private boolean alive=true,saving;
     private final Deque<String> draftUndo=new ArrayDeque<>(),draftRedo=new ArrayDeque<>();
     private boolean restoringDraft;
@@ -99,6 +101,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
             catch(RuntimeException error) { issues.setText(error.getMessage()); saveButton.setDisable(true); }
         });
         debounce.setOnFinished(e->validateDraft());
+        propertyDebounce.setOnFinished(e->commitMachineProperties());
         validateDraft();
     }
     boolean allowClose() { return !saving && (!(session.dirty() || !pendingAdvanced.isEmpty()) || confirmDiscard()); }
@@ -119,7 +122,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
         language=Objects.requireNonNull(value);
         if(preview!=null)render(preview);
     }
-    @Override public void close() { alive=false; debounce.stop();textures.close(); }
+    @Override public void close() { alive=false; debounce.stop();propertyDebounce.stop();textures.close(); }
     void action(final Node button) {
         actions.getChildren().add(button);
     }
@@ -213,7 +216,8 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
                 if(migrationId.getParent() instanceof Pane pane)pane.getChildren().remove(migrationId);
                 visual.getChildren().add(new VBox(5,new Label("Target ID · namespace:"+selected.path()+"/name"),migrationId));
             }
-            visual.getChildren().add(modEditor.createEditor(new RecipeEditorContext(value.validation().recipe(),pendingAdvanced,
+            visual.getChildren().add(machineProperties(draft));
+            advanced.getChildren().add(modEditor.createEditor(new RecipeEditorContext(value.validation().recipe(),pendingAdvanced,
                 (name,text)->{pendingAdvanced.put(name,text); state.setText("Unapplied GregTech fields: "+pendingAdvanced.keySet()); saveButton.setDisable(true);},
                 this::applyGregTechField)));
             advanced.getChildren().add(new Label("Unknown properties are preserved. Unsupported properties block export rather than being omitted."));
@@ -253,6 +257,69 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
             if(Objects.equals(pendingAdvanced.get(key),pending))pendingAdvanced.remove(key);
             raw.setText(changed);
         },failure->{if(alive)issues.setText(failure.getMessage());});
+    }
+
+    private VBox machineProperties(final RecipeDefinition recipe) {
+        final var root=new GregTechRecipeMapper().object(recipe.rawJson());
+        final var fields=new VBox(6,new Label("Recipe Properties"));
+        machineProperties.clear();
+        machineProperty(fields,"Duration (ticks)","/duration",root.at("/duration"));
+        final var energy=root.at("/tickInputs/eu/0/content");
+        if(root.at("/tickInputs/eu").size()==1) {
+            if(energy.isIntegralNumber())machineProperty(fields,"Energy (EU/t)","/tickInputs/eu/0/content",energy);
+            else {
+                machineProperty(fields,"Voltage (EU)","/tickInputs/eu/0/content/voltage",energy.path("voltage"));
+                machineProperty(fields,"Amperage","/tickInputs/eu/0/content/amperage",energy.path("amperage"));
+            }
+        }
+        machineProperty(fields,"Temperature (K)","/data/ebf_temp",root.at("/data/ebf_temp"));
+        return fields;
+    }
+
+    private void machineProperty(final VBox fields,final String label,final String pointer,final com.fasterxml.jackson.databind.JsonNode value) {
+        if(!value.isIntegralNumber())return;
+        machineProperties.add(pointer);
+        final var field=new TextField(pendingAdvanced.getOrDefault("GT"+pointer,value.asText()));
+        field.setAccessibleText(label);
+        field.textProperty().addListener((observable,before,after)->{
+            pendingAdvanced.put("GT"+pointer,after);
+            saveButton.setDisable(true);
+            state.setText("Checking recipe properties…");
+            propertyDebounce.playFromStart();
+        });
+        fields.getChildren().add(new HBox(8,new Label(label),field));
+    }
+
+    private void commitMachineProperties() {
+        final var changes=new LinkedHashMap<String,String>();
+        for(final var pointer:machineProperties) {
+            final String value=pendingAdvanced.get("GT"+pointer);
+            if(value==null)continue;
+            try {
+                final long number=Long.parseLong(value.strip());
+                final boolean energy=pointer.endsWith("/voltage")||pointer.equals("/tickInputs/eu/0/content");
+                if(number<(energy?0:1))throw new IllegalArgumentException("out of range");
+                changes.put(pointer,Long.toString(number));
+            } catch(IllegalArgumentException invalid) {
+                issues.setText("Enter a valid integer for "+pointer);
+                return;
+            }
+        }
+        if(changes.isEmpty())return;
+        final var pending=new LinkedHashMap<>(pendingAdvanced);
+        final long revision=session.revision();
+        final String current=raw.getText();
+        tasks.submit(()->{
+            final var editing=new GregTechRecipeEditing();
+            String changed=current;
+            for(final var field:changes.entrySet())changed=editing.replace(changed,field.getKey(),field.getValue());
+            return changed;
+        },changed->{
+            if(!alive||revision!=session.revision())return;
+            changes.keySet().forEach(pointer->pendingAdvanced.remove("GT"+pointer,pending.get("GT"+pointer)));
+            raw.setText(changed);
+            if(current.equals(changed))validateDraft();
+        },error->{if(alive)issues.setText(error.getMessage());});
     }
     void chooseInput(final String role,final int index) {
         logger.debug("Ingredient picker opened: {} {}[{}] ({})",session.id(),role,index,forms.type(raw.getText()));
@@ -424,7 +491,8 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
         raw.setText(result.json());
     }
 
-    record MachineEdit(String role,String capability,int index,int limit,String initial,int circuit) {
+    record MachineEdit(String role,String capability,int index,int limit,String initial,int circuit,GregTechSlotChance chance,
+                       boolean arrayFluid) {
         String configurationPath(){return "/"+role+"/"+capability+"/"+index+"/content/configuration";}
     }
 
@@ -443,12 +511,15 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
             final int index=address.index(), limit=machine.limits().getOrDefault(role+"."+capability,0);
             final var entries=root.path(role).path(capability);
             if(index>=limit||index>entries.size())return;
-            final var content=entries.path(index).path("content");
+            final var wrapper=entries.path(index);
+            final var content=wrapper.path("content");
             final var circuit=GregTechCircuit.TYPE.equals(content.path("type").asText())
                     ?new GregTechCircuit().configuration(content):OptionalInt.empty();
             final String initial=slots.flat(content,capability);
             if(index<entries.size()&&initial.isEmpty()&&circuit.isEmpty())return;
-            final var edit=new MachineEdit(role,capability,index,limit,initial,circuit.orElse(-1));
+            final var chance=GregTechSlotChance.inspect(machine.observedVersion(),role.equals("inputs"),wrapper).orElse(null);
+            final var edit=new MachineEdit(role,capability,index,limit,initial,circuit.orElse(-1),chance,
+                    index==entries.size()&&"7.5.3".equals(machine.observedVersion()));
             slot.editable(()->action.accept(edit,false),
                     index<entries.size()&&circuit.isEmpty()?()->action.accept(edit,true):null);
         });
@@ -472,11 +543,14 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
             return;
         }
         final var kind=slot.capability().equals("fluid")?ResourceKind.FLUID:ResourceKind.ITEM;
-        new IngredientPicker(getScene().getWindow(),discovery,kind,slot.role().equals("inputs"),true,slot.initial(),language)
+        logger.debug("GregTech visual slot editor opened: {} {}.{}[{}]",session.id(),slot.role(),slot.capability(),slot.index());
+        new IngredientPicker(getScene().getWindow(),discovery,kind,slot.role().equals("inputs"),true,slot.initial(),language,slot.chance())
                 .showAndWait().ifPresent(pick->patch(text->{
                     final var reference=(com.fasterxml.jackson.databind.node.ObjectNode)new GregTechRecipeMapper().object(pick.json()).deepCopy();
                     reference.remove("amount");
-                    return editing.replace(text,slot.role(),slot.capability(),slot.index(),slot.limit(),reference.toString(),pick.amount());
+                    if(pick.chance()!=null)logger.debug("GregTech slot chance updated: {} {}.{}[{}] {} {}% boost={}",
+                            session.id(),slot.role(),slot.capability(),slot.index(),pick.chance().mode(),pick.chance().percent(),pick.chance().boost());
+                    return editing.replace(text,slot.role(),slot.capability(),slot.index(),slot.limit(),reference.toString(),pick.amount(),pick.chance(),slot.arrayFluid());
                 }));
     }
 
@@ -524,37 +598,19 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     private VBox slotLimits(final GregTechMachineCatalog.Machine machine,final RecipeDefinition recipe) {
         final var container=new VBox(6);
         final var json=new GregTechRecipeMapper().object(recipe.rawJson());
-        final var editing=new GregTechSlotEditing();
         for(final String role:List.of("inputs","outputs"))for(final String capability:List.of("item","fluid")) {
             final var max=machine.limits().get(role+"."+capability);
             if(max==null)continue;
             final var entries=json.path(role).path(capability);
             final int count=entries.size();
-            final var slots=new FlowPane(4,4);
-            for(int i=0;i<Math.min(32,Math.max(count,max));i++) {
-                final int index=i;
-                final String initial=i<count?editing.flat(entries.get(i).path("content"),capability):"";
-                final var slot=new Button();
-                if(!initial.isEmpty())slot.setGraphic(new RecipeSlotView(RecipeSlotContent.parse(initial),discovery,textures,40,language));
-                else slot.setText(i<count?"Complex":"＋");
-                slot.setAccessibleText(role+" "+capability+" slot "+(i+1));
-                slot.setDisable(migrationSaved || i>count || i>=max || (i<count && initial.isBlank()));
-                slot.setOnAction(event->{
-                    if(!pendingAdvanced.isEmpty()){issues.setText("Apply or reset pending fields first.");return;}
-                    editMachineSlot(new MachineEdit(role,capability,index,max,initial,-1),false);
-                });
-                final var cell=new VBox(2,slot);
-                if(i<count&&!migrationSaved) {
-                    final var remove=new Button("Remove");
-                    remove.setOnAction(event->{
-                        if(pendingAdvanced.isEmpty())patch(text->editing.remove(text,role,capability,index));
-                        else issues.setText("Apply or reset pending fields first.");
-                    });
-                    cell.getChildren().add(remove);
-                }
-                slots.getChildren().add(cell);
-            }
-            container.getChildren().addAll(new Label(role+" · "+capability+"   "+count+" / "+max),slots);
+            if(migrationSaved||count>=max)continue;
+            final var slot=new RecipeSlotView(RecipeSlotContent.parse(""),discovery,textures,slotSize,language);
+            final String label="Add "+capability+" "+(role.equals("inputs")?"input":"output");
+            slot.setAccessibleText(label);
+            final var chance=GregTechSlotChance.inspect(machine.observedVersion(),role.equals("inputs"),entries.path(count)).orElse(null);
+            slot.editable(()->editMachineSlot(new MachineEdit(role,capability,count,max,"",-1,chance,
+                    "7.5.3".equals(machine.observedVersion())),false),null);
+            container.getChildren().add(new HBox(8,slot,new Label(label)));
         }
         return container;
     }

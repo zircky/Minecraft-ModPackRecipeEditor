@@ -129,6 +129,7 @@
 .gregtech-layout-scroll, .gregtech-layout-scroll > .viewport { -fx-background-color: transparent; }
 .slot-quantity { -fx-text-fill: white; -fx-font-weight: bold; -fx-effect: dropshadow(gaussian, black, 2, 1, 1, 1); }
 .recipe-chance-overlay { -fx-fill: #a4f37c; -fx-stroke: #151914; -fx-stroke-width: 0.65; -fx-stroke-type: outside; -fx-effect: dropshadow(gaussian, black, 2, 0.75, 0, 1); }
+.recipe-consumption-overlay { -fx-fill: #ffb46a; }
 .dev-level-trace { -fx-text-fill: #969ba4; }
 .dev-level-debug { -fx-text-fill: #8bcaff; }
 .dev-level-info { -fx-text-fill: #e2e6eb; }

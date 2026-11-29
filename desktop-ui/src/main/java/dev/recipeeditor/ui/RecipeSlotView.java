@@ -82,9 +82,13 @@ public final class RecipeSlotView extends ToggleButton {
     }
     public RecipeSlotState slotState(){return isDisabled()?RecipeSlotState.DISABLED:isSelected()?RecipeSlotState.SELECTED:baseState;}
     void showChance(final String chance,final double size) {
+        showChance(chance,size,false);
+    }
+    void showChance(final String chance,final double size,final boolean input) {
         if(chance.isBlank()||chance.equals("100%")||!(getGraphic() instanceof StackPane graphic))return;
         final var label=new Text(chance);
         label.getStyleClass().add("recipe-chance-overlay");
+        if(input)label.getStyleClass().add("recipe-consumption-overlay");
         label.setFont(javafx.scene.text.Font.font(getFont().getFamily(),javafx.scene.text.FontWeight.BOLD,Math.clamp(size*.19,7,15)));
         label.setMouseTransparent(true);
         StackPane.setAlignment(label,Pos.TOP_RIGHT);

@@ -69,8 +69,8 @@ final class GregTechRecipeVisualization {
                         final String annotation=(circle.isPresent()?"Integrated Circuit · Configuration "+circle.getAsInt():"")
                                 +(chance.description().isEmpty()?"":"\n"+chance.description());
                         slots.add(new Slot(fluid?SlotKind.FLUID:SlotKind.ITEM,label,json.toString(),index-1,annotation,
-                                circle.isPresent()?Integer.toString(circle.getAsInt()):input?chance.badge():"",
-                                input?"":chance.badge()));
+                                circle.isPresent()?Integer.toString(circle.getAsInt()):"",
+                                chance.badge()));
                         final var ingredient=circle.isPresent()?new IngredientDefinition.Custom(GregTechCircuit.TYPE,value.toString()):ingredient(typed,fluid,0);
                         if(input)inputs.add(ingredient);
                         else {
@@ -194,7 +194,10 @@ final class GregTechRecipeVisualization {
 
     private SlotChance chance(final JsonObject content,final boolean input,final int defaultScale) {
         final var empty=new SlotChance("","");
-        if(input&&number(content,"chance").filter(value->value.signum()==0).isPresent())return new SlotChance("Non-consumable","∞");
+        if(input&&number(content,"chance").filter(value->value.signum()==0).isPresent()) {
+            if(defaultScale>0)return new SlotChance("Non-consumable · Required for the recipe; not consumed","NC");
+            return new SlotChance("Non-consumable candidate · observed input chance 0; codec unverified","");
+        }
         final var maximum=number(content,"maxChance").orElse(content.has("maxChance")?java.math.BigDecimal.ZERO:java.math.BigDecimal.valueOf(defaultScale));
         if(maximum.signum()<=0)return empty;
         final var value=number(content,"chance").orElse(content.has("chance")?java.math.BigDecimal.ONE.negate():maximum);
@@ -203,7 +206,7 @@ final class GregTechRecipeVisualization {
         final String boost=boostValue.signum()>0?" · Tier-dependent boost: "+boostValue.stripTrailingZeros().toString()
                 +" / "+maximum.stripTrailingZeros().toString()+" (effective chance depends on machine tier)":"";
         final String base=new ChanceFormat().percent(value.divide(maximum,java.math.MathContext.DECIMAL128));
-        return new SlotChance("Base chance: "+base+boost,input?"":base);
+        return new SlotChance((input?"Consumption chance: ":"Output chance: ")+base+boost,base);
     }
 
     private Optional<java.math.BigDecimal> number(final JsonObject content,final String key) {
