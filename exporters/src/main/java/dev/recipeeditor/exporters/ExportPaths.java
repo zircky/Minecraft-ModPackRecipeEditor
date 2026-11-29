@@ -3,31 +3,56 @@ package dev.recipeeditor.exporters;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
+import java.util.regex.Pattern;
 final class ExportPaths {
+    private static final Pattern DEVICE=Pattern.compile("CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]");
+    private static final Pattern INVALID_WINDOWS_CHARACTER=Pattern.compile("[<>\"|?*\\x00-\\x1f]");
+    private static final Pattern GENERATED=Pattern.compile("recipe_editor_([a-z0-9]{8,32})(?:_generated\\.(?:js|zs))?");
+    private static final Pattern RECIPE_DATA=Pattern.compile("(?:.*/)?data/[a-z0-9_.-]+/recipes/[a-z0-9/._-]+\\.json");
     private ExportPaths(){}
     static String relative(final String value) {
         if(value.isBlank()||value.startsWith("/")||value.contains("\\")||value.contains(":"))throw new IllegalArgumentException("Unsafe output path: "+value);
         for(final String part:value.split("/",-1)) {
-            final String device=part.split("\\.",2)[0].toUpperCase(Locale.ROOT);
-            if(part.isEmpty()||part.equals(".")||part.equals("..")||part.length()>200||part.endsWith(".")||part.endsWith(" ")||part.matches(".*[<>|?*\\x00-\\x1f].*")||device.matches("CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]"))throw new IllegalArgumentException("Unsafe Windows output path: "+value);
+            final int dot=part.indexOf('.');
+            final String device=(dot<0?part:part.substring(0,dot)).stripTrailing().toUpperCase(Locale.ROOT);
+            if(part.isEmpty()||part.equals(".")||part.equals("..")||part.length()>200||part.endsWith(".")||part.endsWith(" ")
+                    ||INVALID_WINDOWS_CHARACTER.matcher(part).find()||DEVICE.matcher(device).matches())
+                throw new IllegalArgumentException("Unsafe Windows output path: "+value);
         }return value;
     }
     static void managed(final String profileId,final String value) {
         relative(value);
-        if(!profileId.matches("[a-z0-9]{8,32}") || !(value.startsWith("datapacks/recipe_editor_"+profileId+"/")&&(value.endsWith(".json")||value.endsWith("/pack.mcmeta"))
-                || value.matches("kubejs/data/[a-z0-9_.-]+/recipes/[a-z0-9/._-]+\\.json")
-                || value.equals("kubejs/server_scripts/recipe_editor_"+profileId+"_generated.js") || value.equals("scripts/recipe_editor_"+profileId+"_generated.zs")))
+        for(final String part:value.toLowerCase(Locale.ROOT).split("/")) {
+            final var generated=GENERATED.matcher(part);
+            if(generated.matches()&&!generated.group(1).equals(profileId))
+                throw new IllegalArgumentException("Target is reserved for another export profile: "+value);
+        }
+        if(!profileId.matches("[a-z0-9]{8,32}") || value.split("/")[0].toLowerCase(Locale.ROOT).startsWith(".recipe-editor")
+                || !(value.endsWith(".js") || value.endsWith(".zs") || value.equals("pack.mcmeta")
+                || value.endsWith("/pack.mcmeta") || RECIPE_DATA.matcher(value).matches()))
             throw new IllegalArgumentException("File is outside this profile's generated namespace: "+value);
     }
     static Path inside(final Path realRoot,final String relative) throws IOException {
         final var path=realRoot.resolve(relative(relative)).normalize();
         if(!path.startsWith(realRoot))throw new IOException("Path escapes export directory");
+        if(path.toString().length()>259)throw new IOException("Export path exceeds 259 characters: "+path);
         Path current=realRoot;
         for(final var part:realRoot.relativize(path)) {
             current=current.resolve(part);
             if(Files.isSymbolicLink(current))throw new IOException("Symbolic link in export path: "+current);
-            if(Files.exists(current,LinkOption.NOFOLLOW_LINKS)&&!current.toRealPath().equals(current.toAbsolutePath().normalize()))throw new IOException("Junction/reparse redirection in export path: "+current);
+            if(Files.exists(current,LinkOption.NOFOLLOW_LINKS)) {
+                if(!current.toRealPath().equals(current.toAbsolutePath().normalize()))throw new IOException("Junction/reparse redirection in export path: "+current);
+                if(!current.equals(path)&&!Files.isDirectory(current,LinkOption.NOFOLLOW_LINKS))throw new IOException("Parent is not a directory: "+current);
+            }
         }return path;
+    }
+    static Path root(final Path chosen) throws IOException {
+        if(!chosen.isAbsolute())throw new IOException("Choose an absolute export root");
+        final var normalized=chosen.normalize();
+        final var real=normalized.toRealPath();
+        if(!real.equals(normalized)||Files.isSymbolicLink(normalized))throw new IOException("Export root resolves through a link or junction: "+chosen);
+        if(!Files.isDirectory(real)||!Files.isWritable(real))throw new IOException("Output directory is not writable: "+chosen);
+        return real;
     }
     static String hash(final Path file) throws IOException {
         if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)||Files.size(file)>48L*1024*1024)throw new IOException("Output is not a bounded regular file: "+file);

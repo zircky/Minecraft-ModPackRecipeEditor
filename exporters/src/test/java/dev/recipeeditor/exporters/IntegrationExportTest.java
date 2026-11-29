@@ -43,4 +43,25 @@ final class IntegrationExportTest {
         assertFalse(fixtures.planner.plan(fixtures.request(fixtures.context(List.of(known),List.of(),ExportFormat.KUBEJS,Map.of("gtceu","7.1.4"),List.of(),OverwritePolicy.REFUSE))).valid());
         assertFalse(fixtures.plan(List.of(known),ExportFormat.CRAFTTWEAKER).valid());
     }
+    @Test void gregTechJavaScriptAndVanillaDatapackWriteToCustomTargetsInOnePlan() throws Exception {
+        final var f=new ExportFixtures(root);
+        final var greg=f.create("test:assembler/chanced",json);
+        final var vanilla=f.create("test:iron_block",f.raw);
+        final var base=f.context(List.of(greg,vanilla),ExportFormat.AUTO);
+        final var settings=new ExportTargetSettings(new ExportTarget("kubejs/server_scripts/gregtech","factory"),
+            new ExportTarget(),new ExportTarget("datapacks/vanilla",""),new ExportTarget(),"",Map.of());
+        final var p=base.profile();
+        final var profile=new ExportProfile(p.id(),p.name(),p.targetDirectory(),p.preferredFormat(),p.overwritePolicy(),
+            p.backups(),p.minecraftVersion(),p.loader(),p.kubeJsMode(),settings);
+        final var context=new ExportContext(base.modpack(),base.originals(),base.savedChanges(),base.projectFile(),
+            profile,List.of(),Set.of(),false);
+        final var plan=f.planner.plan(f.request(context));
+        assertTrue(plan.valid(),plan.diagnostics().toString());
+        new ExportFileWriter().write(plan,new ExportControl(),ignored->{},()->{});
+        final String script=Files.readString(f.target.resolve("kubejs/server_scripts/gregtech/factory.js"));
+        assertTrue(script.contains("event.recipes.gtceu.assembler"));
+        assertTrue(script.contains("tierChanceBoost"));
+        assertTrue(script.contains("event.recipes.gtceu.assembler(\"test:chanced\")"));
+        assertEquals(f.raw+"\n",Files.readString(f.target.resolve("datapacks/vanilla/data/test/recipes/iron_block.json")));
+    }
 }

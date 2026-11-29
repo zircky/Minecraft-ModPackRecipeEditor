@@ -19,6 +19,8 @@ public final class ExportPlanner {
   private final List<RecipeExporter> exporters;
   private final ExportValidator validator;
   private final ExportCapabilityResolver capabilities;
+  private final ExportTargetResolver targetResolver=new ExportTargetResolver();
+  private final org.slf4j.Logger logger=org.slf4j.LoggerFactory.getLogger(ExportPlanner.class);
 
   public ExportPlanner(final List<RecipeExporter> exporters, final ExportValidator validator) {
     this.exporters = List.copyOf(exporters);
@@ -65,7 +67,9 @@ public final class ExportPlanner {
       final var resolved = new EnumMap<ExportFormat, ExportCapability>(ExportFormat.class);
       exporters.forEach(exporter -> resolved.put(exporter.format(), capabilities.resolve(change, context, exporter.format())));
       final var supported = exporters.stream().map(RecipeExporter::format).filter(format -> resolved.get(format).supported()).toList();
-      ExportFormat choice = request.choices().getOrDefault(change.id(), context.profile().preferredFormat());
+      final var override=context.profile().targets().overrides().get(change.id());
+      final var preferred=override!=null&&override.format()!=ExportFormat.AUTO?override.format():context.profile().preferredFormat();
+      ExportFormat choice = request.choices().getOrDefault(change.id(), preferred);
       if (choice == ExportFormat.AUTO) {
         // Defaults are preferences, while all supported alternatives remain visible and selectable.
         choice = supported.contains(ExportFormat.DATAPACK) ? ExportFormat.DATAPACK : supported.contains(ExportFormat.KUBEJS) ? ExportFormat.KUBEJS : supported.stream().findFirst().orElse(ExportFormat.AUTO);
@@ -73,7 +77,14 @@ public final class ExportPlanner {
       final var capability = resolved.containsKey(choice) ? resolved.get(choice) : ExportCapability.unsupported("No compatible exporter. " + exporters.stream().map(e -> e.format() + ": " + resolved.get(e.format()).reason()).collect(java.util.stream.Collectors.joining("; ")));
       final var kubePlan = choice == ExportFormat.KUBEJS ? new KubeJsRecipeExporter().plan(change, context) : null;
       final String mode = kubePlan == null ? choice.name() : kubePlan.mechanism().name();
-      final var targets = !capability.supported() ? List.<String>of() : kubePlan != null ? kubePlan.targetFiles() : choice == ExportFormat.DATAPACK ? List.of("datapacks/recipe_editor_" + context.profile().id() + "/" + new RecipeDataPathResolver().resolve(context.modpack().minecraftVersion().value(), change.id())) : choice == ExportFormat.CRAFTTWEAKER ? List.of("scripts/recipe_editor_" + context.profile().id() + "_generated.zs") : List.<String>of();
+      List<String> targets=List.of();
+      if(capability.supported())try {
+        targets=List.of(targetResolver.resolve(context.profile(),change,choice,
+            mode.equals(KubeJsRecipePlan.Mechanism.KUBEJS_DATA.name())));
+      } catch(IllegalArgumentException invalid) {
+        diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.ERROR,ExportDiagnostic.Code.EXPORT_FILE_CONFLICT,
+            invalid.getMessage(),List.of(change.id()),choice,"Correct the target folder or filename"));
+      }
       planned.add(new PlannedRecipe(change, choice, capability, supported, new ExportSourceMapping().resolve(change, context.originals(), context.projectFile(), context.blockedIds().contains(change.id())), mode, targets));
       if (!capability.supported() && (choice == ExportFormat.KUBEJS || choice == ExportFormat.CRAFTTWEAKER || choice == ExportFormat.AUTO)) {
         final var candidates = choice == ExportFormat.AUTO ? List.of(ExportFormat.KUBEJS, ExportFormat.CRAFTTWEAKER) : List.of(choice);
@@ -101,62 +112,65 @@ public final class ExportPlanner {
               "Both changes in a machine replacement require the verified KubeJS JavaScript exporter",context));
       return new ExportPlan(request,planned,Map.of(),Map.of(),Set.of(),diagnostics);
     }
-    for (final var exporter : exporters) {
-      final var batch = planned.stream().filter(p -> p.format() == exporter.format() && p.capability().supported()).map(PlannedRecipe::change).toList();
-      try {
-        exporter.generate(batch, context).forEach((path, text) -> {
-          ExportPaths.relative(path);
-          if (files.putIfAbsent(path, text) != null) throw new IllegalArgumentException("Two exporters target " + path);
-        });
-      } catch (RuntimeException failure) {
-        diagnostics.add(error(ExportDiagnostic.Code.EXPORT_INVALID_RECIPE, "Generation failed: " + failure.getMessage(), context));
-      }
-    }
+    final var artifacts=new ExportArtifacts(exporters);
+    artifacts.generate(planned,context,files,diagnostics);
     final long bytes = files.values().stream().mapToLong(value -> value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length).sum();
     if (files.size() > 10000 || bytes > 48L * 1024 * 1024 || files.values().stream().anyMatch(value -> value.length() > 16 * 1024 * 1024))
       diagnostics.add(error(ExportDiagnostic.Code.EXPORT_INVALID_RECIPE, "Generated file/count/byte limit exceeded", context));
     final var expected = new HashMap<String, String>();
     final var obsolete = new TreeSet<String>();
     try {
-      final var target = context.profile().targetDirectory().toRealPath();
+      final var target = ExportPaths.root(context.profile().targetDirectory());
       final var source = context.modpack().selectedDirectory().toRealPath();
-      if (!Files.isDirectory(target) || !Files.isWritable(target))
-        throw new java.io.IOException("Output directory is not writable");
-      if (target.startsWith(source) && !context.allowSourceDirectory())
+      if ((target.startsWith(source)||target.startsWith(context.modpack().gameDirectory().toRealPath())) && !context.allowSourceDirectory())
         throw new java.io.IOException("Writing into imported modpack requires explicit consent in this export session");
       final var previous = context.previousManifests().stream().filter(m -> m.profileId().equals(context.profile().id()) && m.targetDirectory().toAbsolutePath().normalize().equals(target)).reduce((a, b) -> b);
       final var owned = previous.map(ExportManifest::fileHashes).orElse(Map.of());
       owned.keySet().forEach(path -> ExportPaths.managed(context.profile().id(), path));
+      artifacts.preservePackMetadata(target,owned,files);
       if (previous.isPresent() && !new HashSet<>(previous.get().recipeIds()).equals(changes.keySet().stream().map(Object::toString).collect(java.util.stream.Collectors.toSet())))
         diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING, ExportDiagnostic.Code.EXPORT_FILE_CONFLICT, "This profile replaces its previous export selection, including grouped scripts. Previously exported operations not selected now will be removed from generated files.", List.of(), context.profile().preferredFormat(), "Use separate profiles for independent subsets; review file contents"));
       obsolete.addAll(owned.keySet());
       obsolete.removeAll(files.keySet());
       final var touched = new TreeSet<>(files.keySet());
       touched.addAll(obsolete);
+      artifacts.verifyTree(touched);
       for (final var path : touched) {
+        SafeFiles.checkCancelled();
         final var file = ExportPaths.inside(target, path);
         if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
           final String current = ExportPaths.hash(file);
           expected.put(path, current);
           if (!Objects.equals(owned.get(path), current))
-            diagnostics.add(error(ExportDiagnostic.Code.EXPORT_FILE_CONFLICT, "Unowned or user-modified file: " + path, context));
+            diagnostics.add(fileConflict("Unowned or user-modified file", path, context));
           else if (context.profile().overwritePolicy() == OverwritePolicy.REFUSE && (!files.containsKey(path) || !ExportText.hash(files.get(path)).equals(current)))
-            diagnostics.add(error(ExportDiagnostic.Code.EXPORT_FILE_CONFLICT, "Profile refuses replacement/removal: " + path, context));
+            diagnostics.add(fileConflict("Profile refuses replacement/removal", path, context));
         } else {
+          if(!Files.isWritable(targetResolver.existingParent(file)))throw new java.io.IOException("Target parent is read-only: "+file);
           expected.put(path, "");
           if (obsolete.contains(path)) obsolete.remove(path);
         }
       }
+    } catch (java.util.concurrent.CancellationException cancelled) {
+      throw cancelled;
     } catch (Exception failure) {
       diagnostics.add(error(ExportDiagnostic.Code.EXPORT_FILE_CONFLICT, failure.getMessage(), context));
     }
     if (changes.isEmpty() && obsolete.isEmpty())
       diagnostics.add(error(ExportDiagnostic.Code.EXPORT_INVALID_RECIPE, "No saved changes or explicit copy selected", context));
     diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING, ExportDiagnostic.Code.EXPORT_RUNTIME_UNVERIFIED, "Dry Run/file generation does not validate loading in Minecraft. Other scripts and datapack priorities may change the result.", List.of(), context.profile().preferredFormat(), "Review and run an isolated runtime integration test before installing into a real instance"));
+    final long problems=diagnostics.stream().filter(diagnostic->diagnostic.level()==ExportDiagnostic.Level.ERROR).count();
+    if(problems==0)logger.info("Export plan validated: {} recipes, {} files, root {}",planned.size(),files.size(),context.profile().targetDirectory());
+    else logger.warn("Export plan blocked: {} errors for {} recipes",problems,planned.size());
     return new ExportPlan(request, planned, files, expected, obsolete, diagnostics);
   }
 
   private ExportDiagnostic error(final ExportDiagnostic.Code code, final String message, final ExportContext context) {
     return new ExportDiagnostic(ExportDiagnostic.Level.ERROR, code, message, List.of(), context.profile().preferredFormat(), "Resolve diagnostics and rebuild the preview");
+  }
+
+  private ExportDiagnostic fileConflict(final String reason,final String path,final ExportContext context) {
+    return new ExportDiagnostic(ExportDiagnostic.Level.ERROR,ExportDiagnostic.Code.EXPORT_FILE_CONFLICT,
+        reason+": "+path,List.of(),context.profile().preferredFormat(),"Choose a new target or review ownership and overwrite policy",path);
   }
 }

@@ -13,6 +13,25 @@ public final class RecipeExportService implements AutoCloseable {
     public RecipeExportService(final ExportPlanner planner,final ExportFileWriter writer,final ExportMetadataStore metadata){this.planner=planner;this.writer=writer;this.metadata=metadata;}
     public CompletableFuture<ExportWorkspace> workspace(final Path project){return CompletableFuture.supplyAsync(()->{try{return metadata.load(project);}catch(java.io.IOException e){throw new CompletionException(e);}},worker);}
     public CompletableFuture<Void> saveProfile(final Path project,final ExportProfile profile){return CompletableFuture.runAsync(()->{try{metadata.saveProfile(project,profile);}catch(java.io.IOException e){throw new CompletionException(e);}},worker);}
+    public CompletableFuture<Void> selectProfile(final Path project,final String id){
+        logger.debug("Export profile selected: {}",id);
+        return CompletableFuture.runAsync(()->{try{metadata.selectProfile(project,id);}catch(java.io.IOException e){throw new CompletionException(e);}},worker);
+    }
+    public CompletableFuture<Void> deleteProfile(final Path project,final String id){
+        return CompletableFuture.runAsync(()->{try{metadata.deleteProfile(project,id);}catch(java.io.IOException e){throw new CompletionException(e);}},worker);
+    }
+    public CompletableFuture<ExportTargetResolver.Inspection> inspectTarget(final ExportProfile profile,
+            final dev.recipeeditor.recipeengine.editor.RecipeChange change,final ExportFormat format,final boolean dataJson) {
+        return CompletableFuture.supplyAsync(()->{
+            final var inspected=new ExportTargetResolver().inspect(profile,change,format,dataJson);
+            logger.debug("Export target resolved: {} {} {}",change.id(),inspected.state(),inspected.path());
+            return inspected;
+        },worker);
+    }
+    public CompletableFuture<List<String>> targetFolders(final ExportProfile profile,final ExportFormat format,
+            final boolean dataJson,final Path gameDirectory) {
+        return CompletableFuture.supplyAsync(()->new ExportTargetResolver().suggestions(profile,format,dataJson,gameDirectory),worker);
+    }
     public CompletableFuture<ExportPlan> dryRun(final ExportRequest request){return CompletableFuture.supplyAsync(()->planner.plan(request),worker);}
     public ExportOperation export(final ExportPlan preview,final Consumer<ExportProgress> progress) {
         final var control=new ExportControl();
