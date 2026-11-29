@@ -1,5 +1,7 @@
 # Changelog
 
+## 1.8.0-alpha — Unreleased
+
 ## 1.7.0-alpha — Unreleased
 
 ### Changed
