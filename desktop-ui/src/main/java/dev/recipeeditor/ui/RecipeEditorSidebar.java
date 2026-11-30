@@ -22,8 +22,9 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     private final EditorTasks tasks;
     private final RecipeEditSession session;
     private final RecipeLayoutResolver layoutResolver=new RecipeLayoutResolver();
-    private final RecipeFormService forms=new RecipeFormService();
-    private final VanillaRecipeConversion conversion=new VanillaRecipeConversion();
+    private final RecipeFormService forms;
+    private final VanillaRecipeConversion conversion;
+    private final boolean componentStack;
     private final org.slf4j.Logger logger=org.slf4j.LoggerFactory.getLogger(RecipeEditorSidebar.class);
     private final TextureResourceService textures=new TextureResourceService();
     private final TextArea raw=new TextArea(),diff=new TextArea();
@@ -51,6 +52,11 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     private Runnable cancelled=()->{};
     private String language=Locale.getDefault().getLanguage().equals("ru")?"ru_ru":"en_us";
     RecipeEditorSidebar(final DiscoveryResult discovery,final RecipeEditorService editor,final EditorTasks tasks,final RecipeEditSession session,final boolean creating, final dev.recipeeditor.integrations.api.IntegrationContext integration) {
+        final var schema=new dev.recipeeditor.integrations.MinecraftCompatibilityRegistry().find(integration.minecraftVersion())
+            .map(dev.recipeeditor.integrations.RecipeFormatAdapter::vanillaSchema).orElse(VanillaStackFormat.LEGACY_STACK);
+        forms=new RecipeFormService(schema);
+        conversion=new VanillaRecipeConversion(schema);
+        componentStack=schema.componentStack();
         this.integration=integration;
         this.discovery=discovery; this.editor=editor; this.tasks=tasks; this.session=session; this.creating=creating;
         getStyleClass().add("workspace-view");
@@ -339,11 +345,12 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
         final String type=forms.type(raw.getText());
         final var fields=forms.fields(raw.getText());
         String initial=fields.getOrDefault("result","");
-        final var output=RecipeSlotContent.parse(initial);
-        if(type.equals("minecraft:stonecutting")&&output.id()!=null)initial="{\"item\":\""+output.id()+"\",\"count\":"+fields.getOrDefault("count","1")+"}";
+        final var output=RecipeSlotContent.parseResult(initial);
+        if(componentStack&&output.id()!=null)initial="{\"item\":\""+output.id()+"\",\"count\":"+output.amount()+"}";
+        else if(type.equals("minecraft:stonecutting")&&output.id()!=null)initial="{\"item\":\""+output.id()+"\",\"count\":"+fields.getOrDefault("count","1")+"}";
         final boolean cooking=new CookingRecipeLayoutProvider().find(type).isPresent();
         final boolean objectOutput=initial.stripLeading().startsWith("{");
-        new IngredientPicker(getScene().getWindow(),discovery,ResourceKind.ITEM,false,!cooking||objectOutput,initial,language)
+        new IngredientPicker(getScene().getWindow(),discovery,ResourceKind.ITEM,false,componentStack||!cooking||objectOutput,initial,language)
                 .showAndWait().ifPresent(value->patch(text->forms.replaceResult(text,value.id(),value.amount())));
     }
     private void restoreDraft(final Deque<String> from,final Deque<String> to) {
@@ -448,8 +455,10 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     static HBox typeSelector(final String current, final String language,
                             final dev.recipeeditor.integrations.api.IntegrationContext context,
                             final java.util.function.Consumer<String> change) {
-        if(!context.minecraftVersion().equals("1.20.1") || context.loader()!=dev.recipeeditor.core.importing.ModLoaderType.FORGE)return null;
-        final var targets=new VanillaRecipeConversion().targets(current);
+        final var format = new dev.recipeeditor.integrations.MinecraftCompatibilityRegistry()
+                .find(context.minecraftVersion()).filter(dev.recipeeditor.integrations.RecipeFormatAdapter::editingSupported);
+        if (format.isEmpty()) return null;
+        final var targets = new VanillaRecipeConversion(format.get().vanillaSchema()).targets(current);
         if(targets.isEmpty())return null;
         final var picker=new ComboBox<String>();
         picker.setId("recipe-type-selector");

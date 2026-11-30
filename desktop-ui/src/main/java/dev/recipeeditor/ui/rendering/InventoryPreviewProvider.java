@@ -189,7 +189,7 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     }
     private Context context(final RegistryIndex index){Context result=contexts.get(index);if(result==null){result=new Context(index);contexts.put(index,result);while(contexts.size()>2)contexts.pollFirstEntry();frames.clear();}if(result.changed()){cache.clear();frames.clear();notifyViews();}return result;}
     private ItemPreviewCache.Key nativeCacheKey(final ItemPreviewRequest request,final String context){return new ItemPreviewCache.Key(request.resourceId(),ResourceKind.ITEM,request.variant(),digest(request.nbt()),"1.20.1","native-client-session:"+context,request.size(),"inventory-renderer-1");}
-    private ItemPreviewCache.Key cacheKey(final PendingKey key,final Context context,final String runtime){return new ItemPreviewCache.Key(key.id().toString(),key.kind(),key.variant(),digest(key.nbt()),"1.20.1",context.id+":"+context.original+":"+context.materialKeys.getOrDefault(key.id(),"")+":"+runtime,key.size(),"inventory-renderer-1");}
+    private ItemPreviewCache.Key cacheKey(final PendingKey key,final Context context,final String runtime){return new ItemPreviewCache.Key(key.id().toString(),key.kind(),key.variant(),digest(key.nbt()),"static",context.id+":"+context.original+":"+context.materialKeys.getOrDefault(key.id(),"")+":"+runtime,key.size(),"inventory-renderer-1");}
     private Optional<ItemPreviewCache.Key> capturedKey(final PendingKey key,final Context context) {
         final var sources=context.registry.find(key.id()).stream().filter(entry->entry.kind()==key.kind())
                 .flatMap(entry->entry.sources().stream()).filter(source->source.type()==SourceType.RUNTIME

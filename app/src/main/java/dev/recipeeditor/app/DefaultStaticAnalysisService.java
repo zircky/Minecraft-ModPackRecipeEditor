@@ -40,6 +40,9 @@ public final class DefaultStaticAnalysisService implements StaticAnalysisService
         logger.info("Indexing started for {}",pack.selectedDirectory().getFileName());
         report(progress,"Indexing modpack...",0);
         final var selected = compatibility.find(pack.minecraftVersion().value());
+        logger.debug("Recipe format for Minecraft {} / {}: {}",pack.minecraftVersion().value(),pack.loader().type(),
+            selected.map(adapter->adapter.generation()+" · "+adapter.vanillaSchema()+" · "+adapter.layout().recipesDirectory())
+                .orElse("UNKNOWN"));
         if (selected.isEmpty())
             diagnostics.add(new ImportDiagnostic(ScanStatus.WARNING, "Version", "No matching recipe format. Only resources will be indexed."));
         else if (!selected.orElseThrow().editingSupported())
@@ -81,6 +84,11 @@ public final class DefaultStaticAnalysisService implements StaticAnalysisService
         final var result=new DiscoveryResult(pack.selectedDirectory(),registry,index,diagnostics,elapsed,installedMods);
         report(progress,"Completed.",1);
         logger.info("Indexed {}: {} resources, {} recipes, {} conflicts in {} ms",pack.selectedDirectory(),resources.size(),recipes.size(),index.conflicts().size(),elapsed);
+        final var statuses=new EnumMap<RecipeParseStatus,Long>(RecipeParseStatus.class);
+        recipes.forEach(recipe->statuses.merge(recipe.status(),1L,Long::sum));
+        logger.info("Recipe catalog prepared: parsed={}, partial={}, unsupported={}, invalid={}",
+            statuses.getOrDefault(RecipeParseStatus.PARSED,0L),statuses.getOrDefault(RecipeParseStatus.PARTIALLY_PARSED,0L),
+            statuses.getOrDefault(RecipeParseStatus.UNSUPPORTED,0L),statuses.getOrDefault(RecipeParseStatus.INVALID,0L));
         return result;
     }
     private void report(final Consumer<ImportProgress> consumer,final String stage,final double fraction) {

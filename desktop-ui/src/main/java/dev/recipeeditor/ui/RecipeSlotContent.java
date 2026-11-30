@@ -14,6 +14,21 @@ public record RecipeSlotContent(Kind kind, ResourceLocation id, long amount, Lis
         try { return read(JSON.readTree(json),0); }
         catch(Exception error){return new RecipeSlotContent(Kind.UNKNOWN,null,0,List.of(),RecipeSlotState.INVALID);}
     }
+    static RecipeSlotContent parseResult(final String json) {
+        if(json.isBlank())return parse(json);
+        try {
+            final var node=JSON.readTree(json);
+            if(node.isObject()&&node.path("id").isTextual()&&!node.has("item")) {
+                final long count=node.path("count").asLong(1);
+                if(count<1)throw new IllegalArgumentException("Positive amount required");
+                return new RecipeSlotContent(Kind.ITEM,ResourceLocation.parse(node.path("id").asText()),
+                    count,List.of(),RecipeSlotState.FILLED);
+            }
+        } catch(Exception invalid) {
+            return new RecipeSlotContent(Kind.UNKNOWN,null,0,List.of(),RecipeSlotState.INVALID);
+        }
+        return parse(json);
+    }
     private static RecipeSlotContent read(final com.fasterxml.jackson.databind.JsonNode node,final int depth) {
         if(depth>16)throw new IllegalArgumentException("Ingredient depth limit");
         if(node.isArray()) {

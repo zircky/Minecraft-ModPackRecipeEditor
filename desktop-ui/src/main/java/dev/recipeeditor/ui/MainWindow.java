@@ -70,7 +70,7 @@ public final class MainWindow {
   private ResourceBrowserView resources;
   private MaterialsBrowserView materials;
   private RecipeBrowserView recipes;
-  private StaticRecipeCatalogView staticRecipes;
+  private boolean authoringSupported;
   private final MinecraftCompatibilityRegistry compatibility = new MinecraftCompatibilityRegistry();
   private Stage stage;
   private boolean closed, busy;
@@ -288,7 +288,7 @@ public final class MainWindow {
         return;
       }
       if (section == NavigationSection.RECIPES) {
-        workspace.setCenter(recipes == null ? staticRecipes : recipes);
+        workspace.setCenter(recipes);
         return;
       }
       final var kind = switch (section) {
@@ -373,7 +373,7 @@ public final class MainWindow {
       resources = null;
       materials = null;
       recipes = null;
-      staticRecipes = null;
+      authoringSupported = false;
       editor = null;
       appliedRuntime=null;
       projectFile = null;
@@ -401,26 +401,13 @@ public final class MainWindow {
         return;
       }
       final var version = imported.modpack().minecraftVersion().value();
-      final var editableFormat = compatibility.find(version).filter(RecipeFormatAdapter::editingSupported);
-      if (editableFormat.isEmpty()) {
-        discovered = result;
-        resources = createResources(result);
-        materials = new MaterialsBrowserView(result, textures, this::forForm);
-        staticRecipes = new StaticRecipeCatalogView(result.recipes());
-        runtime.selectModpack(imported.modpack());
-        runtime.addDiagnostic(new ResourceBrowserViewModel(result.registry()).modAudit(result.installedMods()));
-        setBusy(false);
-        select(NavigationSection.RECIPES);
-        status.setText("Minecraft " + version + " · " + result.recipes().recipes().size()
-                + " static recipes · no verified editor for this format"
-                + (pendingProject == null ? "" : " · saved project changes were not applied"));
-        return;
-      }
+      final var format = compatibility.find(version);
+      final boolean editable=format.map(RecipeFormatAdapter::editingSupported).orElse(false);
       editorTasks.submit(() -> {
-        final var prepared = editorFactory.apply(result, editableFormat.orElseThrow());
-        if (pendingProject != null)
+        final var prepared = editorFactory.apply(result, format.orElseGet(dev.recipeeditor.integrations.Minecraft1201Integration::new));
+        if (editable && pendingProject != null)
           prepared.restore(pendingProject.materialize(prepared.validator(), pendingProjectFile));
-        else if (restoreChanges != null) {
+        else if (editable && restoreChanges != null) {
           prepared.restore(restoreChanges);
           prepared.markPersisted(persistedChanges);
         }
@@ -431,6 +418,7 @@ public final class MainWindow {
         if (recipes != null) recipes.close();
         discovered = result;
         editor = prepared;
+        authoringSupported = editable;
         appliedRuntime=null;
         if (pendingProject != null) {
           projectFile = pendingProjectFile;
@@ -440,6 +428,7 @@ public final class MainWindow {
         resources = createResources(result);
         materials = new MaterialsBrowserView(result, textures, this::forForm);
         recipes = new RecipeBrowserView(result, editor, editorTasks, this::openExport, dev.recipeeditor.integrations.api.IntegrationContext.from(imported.modpack()));
+        org.slf4j.LoggerFactory.getLogger(MainWindow.class).debug("Shared recipe browser opened for Minecraft {} with authoring={}",version,editable);
         recipeStatus.textProperty().unbind();
         recipeStatus.textProperty().bind(recipes.statusSummaryProperty());
         final var recipeTip=new Tooltip();
@@ -499,9 +488,9 @@ public final class MainWindow {
 
   private void setBusy(final boolean value) {
     busy = value;
-    exportButton.setDisable(value || editor == null);
+    exportButton.setDisable(value || editor == null || !authoringSupported);
     openProjectButton.setDisable(value);
-    saveProjectButton.setDisable(value || editor == null);
+    saveProjectButton.setDisable(value || editor == null || !authoringSupported);
     importButton.setDisable(value);
     indexButton.setDisable(value || imported == null);
     diagnosticsButton.setDisable(value || imported == null);
@@ -562,8 +551,8 @@ public final class MainWindow {
 
   private void updateProjectState() {
     if (recipes != null) recipes.projectFile(projectFile);
-    saveProjectButton.setDisable(busy || editor == null);
-    exportButton.setDisable(busy || editor == null);
+    saveProjectButton.setDisable(busy || editor == null || !authoringSupported);
+    exportButton.setDisable(busy || editor == null || !authoringSupported);
     if (editor != null)
       project.setText((projectFile == null ? "Unsaved project" : projectFile.getFileName().toString()) + (editor.dirty() ? " *" : "") + " · " + editor.conflicts().size() + " conflicts");
   }
@@ -585,7 +574,7 @@ public final class MainWindow {
   }
 
   private void saveProject(final Runnable after) {
-    if (editor == null || projectSaving) return;
+    if (editor == null || projectSaving || !authoringSupported) return;
     Path target = projectFile;
     if (target == null) {
       final var chooser = new FileChooser();
@@ -771,7 +760,7 @@ public final class MainWindow {
   }
 
   private void openExport(final RecipeDefinition selected, final ExportFormat format) {
-    if (editor == null || busy) return;
+    if (editor == null || busy || !authoringSupported) return;
     if (projectFile == null) {
       saveProject(() -> openExport(selected, format));
       return;

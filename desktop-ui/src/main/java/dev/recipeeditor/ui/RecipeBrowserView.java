@@ -27,6 +27,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   public void resourceNavigation(final java.util.function.BiConsumer<dev.recipeeditor.registry.ResourceKind,ResourceLocation> action){resourceNavigation=Objects.requireNonNull(action);}
   private final dev.recipeeditor.registry.TextureResourceService textures=new dev.recipeeditor.registry.TextureResourceService();
   private final dev.recipeeditor.integrations.api.IntegrationContext integration;
+  private final boolean authoringSupported;
   private final dev.recipeeditor.integrations.api.ModdedRecipeAdapterRegistry moddedAdapters=new dev.recipeeditor.integrations.ProjectRecipeAdapters().registry();
   private final RecipeTypeDisplayNameResolver typeNames=new RecipeTypeDisplayNameResolver();
   private RecipeDisplayNameResolver displayNames;
@@ -123,6 +124,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       final java.util.function.BiConsumer<RecipeDefinition, dev.recipeeditor.exporters.ExportFormat> exportRecipe,
       final dev.recipeeditor.integrations.api.IntegrationContext integration,final java.util.prefs.Preferences preferences) {
     this.integration = integration;
+    authoringSupported=new dev.recipeeditor.integrations.MinecraftCompatibilityRegistry().find(integration.minecraftVersion())
+        .map(dev.recipeeditor.integrations.RecipeFormatAdapter::editingSupported).orElse(false);
     this.exportRecipe = exportRecipe;
     editorDiscovery = result;
     displayNames=new RecipeDisplayNameResolver(result.registry(),typeNames);
@@ -794,6 +797,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
 
   private List<javafx.scene.Node> actions(final MenuButton more) {
     final var create = new Button("+ Create");
+    availability(create,authoringSupported,"No verified authoring adapter for this Minecraft release");
     create.setOnAction(e -> create());
     editButton.setOnAction(e -> selected().ifPresent(this::edit));
     duplicateButton.setOnAction(e -> selected().ifPresent(this::duplicate));
@@ -902,6 +906,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   }
 
   private void create() {
+    if(!authoringSupported)return;
     final var types = new ComboBox<String>();
     localizeTypeChoice(types);
     types.getItems().addAll(new RecipeFormService().types());
@@ -938,6 +943,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   }
 
   private boolean readOnlyModRecipe(final RecipeDefinition recipe) {
+    if(!authoringSupported)return true;
     if(recipe.status()==RecipeParseStatus.UNSUPPORTED&&!recipe.type().displayId().startsWith("gtceu:"))return true;
     if(recipe.type().displayId().startsWith("gtceu:") &&
         !new dev.recipeeditor.integrations.gregtech.GregTechIntegration().capabilities(integration).enabled("Visual Editing"))return true;
@@ -955,7 +961,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   }
 
   private boolean canDelete(final RecipeDefinition recipe) {
-    if(runtimePreparing||!editor.canChange(recipe.id()))return false;
+    if(!authoringSupported||runtimePreparing||!editor.canChange(recipe.id()))return false;
     final boolean runtimeBase=editor.authoringBases().findById(recipe.id()).stream().anyMatch(base->base.source().type()==SourceType.RUNTIME);
     if(!runtimeBase)return !readOnlyModRecipe(recipe);
     final String kubejs=integration.mods().getOrDefault("kubejs","");

@@ -57,8 +57,8 @@ public final class RecipeLayoutResolver {
             for(final String key:List.of("cookingtime","experience"))parameters.put(key.equals("cookingtime")?"Cooking time (ticks)":"Experience",fields.getOrDefault(key,recipe.properties().stream().filter(p->p.name().equals(key)).map(RecipeProperty::rawValue).findFirst().orElse("Unknown")));
         });
         final boolean dynamic=layout.get().kind()==RecipeLayoutProvider.Kind.SMITHING_TRIM;
-        var output=dynamic?RecipeSlotContent.parse(""):RecipeSlotContent.parse(fields.getOrDefault("result",""));
-        if(type.equals("minecraft:stonecutting")&&output.id()!=null) {
+        var output=dynamic?RecipeSlotContent.parse(""):RecipeSlotContent.parseResult(fields.getOrDefault("result",""));
+        if(type.equals("minecraft:stonecutting")&&fields.containsKey("count")&&output.id()!=null) {
             try{final long count=Long.parseLong(fields.getOrDefault("count","1"));output=new RecipeSlotContent(output.kind(),output.id(),count,List.of(),count>0?RecipeSlotState.FILLED:RecipeSlotState.INVALID);}catch(NumberFormatException ignored){output=new RecipeSlotContent(output.kind(),output.id(),1,List.of(),RecipeSlotState.INVALID);}
         }
         return Optional.of(new RecipeLayoutModel(type,layout.get().kind(),inputs,output,dynamic,parameters));

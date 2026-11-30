@@ -141,12 +141,15 @@ public final class ExportWizard {
         planDelay.setOnFinished(event->buildPreview(false,false));
         HBox.setHgrow(target,Priority.ALWAYS);
         final var kubeSettings=new HBox(8,new Label("KubeJS mode"),kubeJsMode);
-        kubeSettings.visibleProperty().bind(format.valueProperty().isEqualTo(ExportFormat.AUTO)
-            .or(format.valueProperty().isEqualTo(ExportFormat.KUBEJS)));
+        if (KubeJsCompatibility.supportsPlatform(modpack)) {
+            kubeSettings.visibleProperty().bind(format.valueProperty().isEqualTo(ExportFormat.AUTO)
+                .or(format.valueProperty().isEqualTo(ExportFormat.KUBEJS)));
+        } else kubeSettings.setVisible(false);
         kubeSettings.managedProperty().bind(kubeSettings.visibleProperty());
         final var advanced=new TitledPane("Advanced",new FlowPane(8,6,kubeSettings,new Label("Namespace suggestion"),namespace,version));
         advanced.setExpanded(false);
-        stageKubeJs.setVisible(modpack.mods().stream().noneMatch(mod->mod.metadata().id().equals("kubejs")));
+        stageKubeJs.setVisible(KubeJsCompatibility.supportsPlatform(modpack)
+            && modpack.mods().stream().noneMatch(mod->mod.metadata().id().equals("kubejs")));
         stageKubeJs.managedProperty().bind(stageKubeJs.visibleProperty());
         settings.getChildren().addAll(new HBox(8,new Label("Profile"),profiles,fresh,duplicateProfile,removeProfile,new Label("Name"),name),
                 new HBox(8,new Label("Root folder"),target,browse),
@@ -512,7 +515,8 @@ public final class ExportWizard {
         return switch(choice) {
             case DATAPACK -> TargetKind.DATAPACK;
             case CRAFTTWEAKER -> TargetKind.ZEN;
-            case AUTO, KUBEJS -> kubeJsMode.getValue()==KubeJsExportMode.DATA_JSON?TargetKind.DATA:TargetKind.SCRIPT;
+            case AUTO -> KubeJsCompatibility.supportsPlatform(modpack) ? kindFor(ExportFormat.KUBEJS) : TargetKind.DATAPACK;
+            case KUBEJS -> kubeJsMode.getValue()==KubeJsExportMode.DATA_JSON?TargetKind.DATA:TargetKind.SCRIPT;
         };
     }
 
