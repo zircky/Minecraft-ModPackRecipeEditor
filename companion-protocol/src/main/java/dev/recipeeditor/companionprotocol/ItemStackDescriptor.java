@@ -17,7 +17,7 @@ public record ItemStackDescriptor(String resourceId, int amount, PayloadFormat f
         return switch(format) {
             case NONE -> new ItemPreviewRequest(resourceId,size);
             case SNBT -> new ItemPreviewRequest(resourceId,size,"nbt",payload);
-            case DATA_COMPONENTS -> throw new IllegalArgumentException("Current Companion transport does not render Data Components");
+            case DATA_COMPONENTS -> new ItemPreviewRequest(resourceId, size, "components", payload);
         };
     }
 }

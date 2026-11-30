@@ -56,7 +56,16 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
                             CompletableFuture<List<ItemPreviewResponse>> future=null;
                             try{
                                 LOGGER.log(System.Logger.Level.DEBUG,"Preview request received: request={0}, session={1}, count={2}",request.requestId(),credentials.sessionId(),rows.size());
-                                future=previews.capture(List.copyOf(rows),cancelled::get);final var result=future.get(5,TimeUnit.SECONDS);
+                                final var available = previews.componentVariants() ? List.copyOf(rows)
+                                        : rows.stream().filter(row -> !row.variant().equals("components")).toList();
+                                future = available.isEmpty() ? CompletableFuture.completedFuture(List.of())
+                                        : previews.capture(available, cancelled::get);
+                                final var captured = future.get(5,TimeUnit.SECONDS);
+                                if (captured.size()!=available.size()) throw new ProtocolException("Incomplete preview response");
+                                final var images = captured.iterator();
+                                final var result = rows.stream().map(row -> !available.contains(row)
+                                        ? ItemPreviewResponse.error(row,previews.context(),"ITEMSTACK_VARIANT_UNAVAILABLE")
+                                        : images.next()).toList();
                                 if(cancelled.get())return;if(result.size()!=rows.size())throw new ProtocolException("Incomplete preview response");
                                 for(int i=0;i<rows.size();i++)if(!rows.get(i).equals(result.get(i).request()))throw new ProtocolException("Preview source mismatch");
                                 final var payload=new JsonObject();payload.add("items",ProtocolCodec.GSON.toJsonTree(result));inFlight.compareAndSet(request.requestId(),null);codec.write(output,new ProtocolMessage(MessageType.ITEM_PREVIEW_RESPONSE,request.requestId(),payload));
@@ -132,10 +141,11 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
     }
     private JsonObject capabilities(){
         final var payload=new JsonObject();
-        final var ids=new ArrayList<>(List.of("materials-v1","resource-visuals-v1"));
+        final var ids=new ArrayList<>(provider.datasetCapabilities());
         final String renderer=previews.rendererState();
         if(renderer.equals("READY")){
             ids.add("item-previews-v1");
+            if (previews.componentVariants()) ids.add("item-preview-components-v1");
             if(previews.localizedNames())ids.add("item-localization-v1");
         }
         if(provider.supportsGregTechRefresh())ids.add("gtceu-refresh-v1");

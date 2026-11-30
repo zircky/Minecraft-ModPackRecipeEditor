@@ -19,6 +19,61 @@ final class CompanionConnectionServiceTest {
             assertTrue(failure.getCause().toString().contains("does not belong to the selected Minecraft instance"));
         }
     }
+    @Test void negotiatesNeoForgeAndPreservesModernPayloadWithoutAdvertisingForgeFeatures() throws Exception {
+        final var output = com.google.gson.JsonParser.parseString("""
+                {"type":"minecraft:crafting_shapeless","ingredients":[{"tag":"minecraft:planks"}],
+                 "result":{"id":"minecraft:diamond_pickaxe","count":1,"components":{"minecraft:damage":7}}}
+                """).getAsJsonObject();
+        final var recipe = new RuntimeData.Recipe("example:pickaxe", "minecraft:crafting", "minecraft:crafting_shapeless",
+                "ShapelessRecipe", "vanilla-1.21.1", RuntimeData.Support.SUPPORTED,
+                new com.google.gson.JsonObject(), "UNKNOWN", java.util.List.of());
+        final var state = recipe.properties();
+        state.add("codecPayload", output);
+        final var observed = new RuntimeData.Recipe(recipe.id(),recipe.type(),recipe.serializer(),recipe.runtimeClass(),
+                recipe.adapter(),recipe.status(),state,recipe.sourceInformation(),recipe.diagnostics());
+        final var provider = new SnapshotProvider() {
+            public long generation() { return 1; }
+            public boolean ready() { return true; }
+            public java.util.Map<String,String> connectionMetadata() {
+                return java.util.Map.of("minecraftVersion","1.21.1","loader","NEOFORGE","loaderVersion","21.1.268",
+                        "sourceInstance",source.toString());
+            }
+            public java.util.List<String> datasetCapabilities() { return java.util.List.of("recipes-v1","tags-v1"); }
+            public CompletableFuture<RuntimeData.Snapshot> capture(final String session, final java.util.function.BooleanSupplier cancel,
+                                                                   final java.util.function.Consumer<String> progress) {
+                final var env = new RuntimeData.Environment(session,source.toString(),"1.21.1","NEOFORGE","21.1.268","0.1.0",1,
+                        java.time.Instant.now().toString());
+                return CompletableFuture.completedFuture(new RuntimeData.Snapshot(1,"sample",true,env,
+                        java.util.List.of(),java.util.List.of(),java.util.List.of(observed),java.util.List.of(),java.util.List.of()));
+            }
+        };
+        final var file = source.resolve("config/mre_companion/session.json");
+        try (var server = new ReadOnlyCompanionServer(provider); var client = new CompanionConnectionService()) {
+            server.credentials().save(file);
+            server.start();
+            final var wrong = project("1.20.1",dev.recipeeditor.core.importing.ModLoaderType.FORGE,"47.4.10");
+            final var failure = assertThrows(ExecutionException.class, () -> client.connectToProject(file, wrong).get(5,TimeUnit.SECONDS));
+            assertTrue(failure.getCause().getMessage().contains("project is 1.20.1"));
+            final var modern = project("1.21.1",dev.recipeeditor.core.importing.ModLoaderType.NEOFORGE,"21.1.268");
+            client.connectToProject(file, modern).get(5,TimeUnit.SECONDS);
+            assertFalse(client.itemPreviewsAvailable());
+            assertFalse(client.gregTechRefreshAvailable());
+            final var snapshot = client.synchronize(ignored -> {}).get(5,TimeUnit.SECONDS);
+            final var store = new RuntimeSnapshotService();
+            final var target = source.resolve("modern.mresnapshot");
+            store.save(target,snapshot);
+            client.disconnect();
+            final var loaded = store.load(target);
+            assertEquals(output, com.google.gson.JsonParser.parseString(new VanillaRuntimeDraft().copy(loaded.recipes().getFirst())));
+        }
+    }
+
+    private dev.recipeeditor.core.importing.ModpackDefinition project(final String version,
+            final dev.recipeeditor.core.importing.ModLoaderType loader, final String loaderVersion) {
+        return new dev.recipeeditor.core.importing.ModpackDefinition(source,source,"test",
+                new dev.recipeeditor.core.importing.MinecraftVersion(version,java.util.List.of()),
+                new dev.recipeeditor.core.importing.ModLoaderDefinition(loader,loaderVersion,java.util.List.of()),java.util.List.of());
+    }
     private SnapshotProvider provider(){return new SnapshotProvider(){public long generation(){return 1;}public boolean ready(){return true;}public CompletableFuture<RuntimeData.Snapshot> capture(final String session,final java.util.function.BooleanSupplier cancelled,final java.util.function.Consumer<String> progress){return CompletableFuture.completedFuture(new RuntimeFixtures().snapshot(source,session,1));}};}
     @Test void authenticatesSynchronizesAndReconnectsOverActualTcp()throws Exception {try(final var server=new ReadOnlyCompanionServer(provider());final var client=new CompanionConnectionService()){server.start();client.connect(server.credentials()).get(5,TimeUnit.SECONDS);assertEquals(CompanionConnectionStatus.CONNECTED,client.status());final var data=client.synchronize(x->{}).get(5,TimeUnit.SECONDS);assertEquals(1,data.recipes().size());assertTrue(data.complete());client.disconnect();assertEquals(CompanionConnectionStatus.DISCONNECTED,client.status());Thread.sleep(100);client.connect(server.credentials()).get(5,TimeUnit.SECONDS);assertTrue(client.synchronize(x->{}).get(5,TimeUnit.SECONDS).complete());}}
     @Test void wrongTokenFailsMutualAuthenticationWithoutSharingToken()throws Exception {try(final var server=new ReadOnlyCompanionServer(provider());final var client=new CompanionConnectionService()){server.start();final var c=server.credentials();assertThrows(ExecutionException.class,()->client.connect(new SessionCredentials(1,c.host(),c.port(),SessionCredentials.nonce(),c.sessionId())).get(5,TimeUnit.SECONDS));assertEquals(CompanionConnectionStatus.ERROR,client.status());}}

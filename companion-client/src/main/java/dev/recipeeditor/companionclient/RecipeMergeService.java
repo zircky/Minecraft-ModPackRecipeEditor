@@ -51,8 +51,26 @@ public final class RecipeMergeService {
                 if(!expected.isEmpty()&&!expected.equals(actual.get("ingredients")))return false;
             }
             if(runtime.adapter().equals("gtceu-7.1.4"))for(final var key:List.of("inputs","outputs","tickInputs","tickOutputs","duration","recipeConditions","data"))if(raw.has(key)&&actual.has(key)&&conflictingLeaves(raw.get(key),actual.get(key)))return false;
-            if(raw.has("result")&&actual.has("result")) {final var expected=raw.get("result");final var observed=actual.getAsJsonObject("result");final String item=expected.isJsonPrimitive()?expected.getAsString():expected.getAsJsonObject().get("item").getAsString();if(observed.has("item")&&!item.equals(observed.get("item").getAsString()))return false;final int count=expected.isJsonObject()&&expected.getAsJsonObject().has("count")?expected.getAsJsonObject().get("count").getAsInt():raw.has("count")?raw.get("count").getAsInt():1;if(observed.has("count")&&count!=observed.get("count").getAsInt())return false;}
+            if(raw.has("result")&&actual.has("result")&&!matchesResult(raw,actual.getAsJsonObject("result")))return false;
+            if(runtime.adapter().equals("vanilla-1.21.1")&&actual.has("codecPayload")){
+                final var encoded=actual.getAsJsonObject("codecPayload");
+                for(final var key:List.of("ingredients","ingredient","template","base","addition","experience","cookingtime","group","category","show_notification")){
+                    if(raw.has(key)&&encoded.has(key)&&conflictingLeaves(raw.get(key),encoded.get(key)))return false;
+                }
+            }
             return true;
         }catch(Exception partial){return true;}
+    }
+
+    private boolean matchesResult(final com.google.gson.JsonObject raw, final com.google.gson.JsonObject observed) {
+        final var expected = raw.get("result");
+        final var stack = expected.isJsonObject() ? expected.getAsJsonObject() : new com.google.gson.JsonObject();
+        final var expectedId = expected.isJsonPrimitive() ? expected : stack.has("id") ? stack.get("id") : stack.get("item");
+        final var actualId = observed.has("id") ? observed.get("id") : observed.get("item");
+        if (expectedId != null && actualId != null && !expectedId.equals(actualId)) return false;
+        final var count = stack.has("count") ? stack.get("count").getAsInt() : raw.has("count") ? raw.get("count").getAsInt() : 1;
+        if (observed.has("count") && count != observed.get("count").getAsInt()) return false;
+        if (observed.has("id") && !observed.has("count") && count != 1) return false;
+        return !observed.has("id") || Objects.equals(stack.get("components"), observed.get("components"));
     }
 }

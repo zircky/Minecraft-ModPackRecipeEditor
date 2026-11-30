@@ -10,12 +10,18 @@ public final class VanillaRuntimeDraft {
     private static final Set<String> COMMON = Set.of("group", "sourceJsonAvailable", "ingredients", "result");
 
     public boolean supports(final RuntimeData.Recipe recipe) {
-        if (!recipe.adapter().equals("vanilla-1.20.1") || recipe.status() != RuntimeData.Support.SUPPORTED) return false;
+        if (recipe.status() != RuntimeData.Support.SUPPORTED) return false;
         try { copy(recipe); return true; }
         catch (RuntimeException bad) { return false; }
     }
 
     public String copy(final RuntimeData.Recipe recipe) {
+        if (recipe.adapter().equals("vanilla-1.21.1")) {
+            require(recipe.status() == RuntimeData.Support.SUPPORTED && recipe.serializer().startsWith("minecraft:"));
+            final var payload = recipe.properties().getAsJsonObject("codecPayload");
+            require(payload != null && payload.has("type") && recipe.serializer().equals(payload.get("type").getAsString()));
+            return payload.toString();
+        }
         require(recipe.adapter().equals("vanilla-1.20.1") && recipe.status() == RuntimeData.Support.SUPPORTED
                 && recipe.serializer().startsWith("minecraft:"));
         final String kind = recipe.serializer().substring("minecraft:".length());

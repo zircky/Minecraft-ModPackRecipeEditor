@@ -4,6 +4,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.*;
 public interface SnapshotProvider {
     default java.util.Map<String,String> connectionMetadata() { return java.util.Map.of(); }
+    default java.util.List<String> datasetCapabilities() { return java.util.List.of("materials-v1", "resource-visuals-v1"); }
     CompletableFuture<RuntimeData.Snapshot> capture(String sessionId, BooleanSupplier cancelled, Consumer<String> progress);
     default boolean supportsGregTechRefresh() { return false; }
     default CompletableFuture<RuntimeData.Snapshot> captureGregTech(String sessionId, BooleanSupplier cancelled,

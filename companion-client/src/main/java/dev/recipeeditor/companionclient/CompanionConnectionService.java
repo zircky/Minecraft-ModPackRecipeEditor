@@ -3,6 +3,7 @@ package dev.recipeeditor.companionclient;
 import dev.recipeeditor.companionprotocol.*;
 import dev.recipeeditor.companionprotocol.ProtocolException;
 import dev.recipeeditor.companionprotocol.RuntimeData.*;
+import dev.recipeeditor.core.importing.ModpackDefinition;
 import com.google.gson.JsonObject;
 import java.nio.file.Path;
 import java.net.*;
@@ -13,8 +14,6 @@ import java.util.function.Consumer;
 
 /** All socket I/O runs on one worker. Cancellation closes the socket to release blocked reads. */
 public final class CompanionConnectionService implements AutoCloseable,ItemPreviewClient {
-    private static final List<CompanionRuntimeProfile> DEFAULT_PROFILES =
-            List.of(new CompanionRuntimeProfile("1.20.1", "FORGE", "47."));
     private final ExecutorService worker=Executors.newSingleThreadExecutor(Thread.ofVirtual().name("companion-client",0).factory());
     private final List<Consumer<CompanionConnectionStatus>> listeners=new CopyOnWriteArrayList<>();
     private final ScheduledExecutorService heartbeat=Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().name("companion-heartbeat",0).factory());
@@ -48,7 +47,7 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
         this(java.time.Duration.ofSeconds(30), runtimeProfiles);
     }
     CompanionConnectionService(final java.time.Duration keepaliveInterval) {
-        this(keepaliveInterval, DEFAULT_PROFILES);
+        this(keepaliveInterval, CompanionRuntimeProfile.supported());
     }
     private CompanionConnectionService(final java.time.Duration keepaliveInterval, final List<CompanionRuntimeProfile> runtimeProfiles){
         this.runtimeProfiles=List.copyOf(runtimeProfiles);
@@ -87,6 +86,12 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
     public CompletableFuture<Void> connect(final Path sessionFile){return connect(sessionFile,null);}
     private final java.util.concurrent.atomic.AtomicLong connectionRevision=new java.util.concurrent.atomic.AtomicLong();
     public CompletableFuture<Void> connect(final Path sessionFile,final Path expectedInstance){
+        return connect(sessionFile, expectedInstance, null);
+    }
+    public CompletableFuture<Void> connectToProject(final Path sessionFile, final ModpackDefinition project) {
+        return connect(sessionFile, project.gameDirectory(), project);
+    }
+    private CompletableFuture<Void> connect(final Path sessionFile, final Path expectedInstance, final ModpackDefinition project) {
         final long revision=connectionRevision.incrementAndGet();
         return CompletableFuture.runAsync(()->{
         try{
@@ -94,12 +99,12 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
             final var instance=file.endsWith(Path.of("config","mre_companion","session.json"))?file.getParent().getParent().getParent():null;
             if(expectedInstance!=null&&!expectedInstance.toRealPath().equals(instance))
                 throw new IOException("Companion session file does not belong to the selected Minecraft instance");
-            open(SessionCredentials.load(file),instance,revision);
+            open(SessionCredentials.load(file),instance,revision,project);
         }catch(Exception failure){failConnection(revision,failure);}
     },worker);}
     public CompletableFuture<Void> connect(final SessionCredentials session){
         final long revision=connectionRevision.incrementAndGet();
-        return CompletableFuture.runAsync(()->{try{open(session,null,revision);}catch(Exception failure){failConnection(revision,failure);}},worker);
+        return CompletableFuture.runAsync(()->{try{open(session,null,revision,null);}catch(Exception failure){failConnection(revision,failure);}},worker);
     }
     private synchronized void failConnection(final long revision,final Exception failure){
         verifyConnectionRevision(revision);previewInstance=null;cancelled=false;fail(failure);
@@ -112,7 +117,7 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
         closeSocket();pendingKeepalives.clear();cancelled=false;credentials=Objects.requireNonNull(session);previewInstance=instance;
         final var connected=new Socket();socket=connected;state(CompanionConnectionStatus.CONNECTING);return connected;
     }
-    private void open(final SessionCredentials session,final Path instance,final long revision)throws IOException {
+    private void open(final SessionCredentials session,final Path instance,final long revision,final ModpackDefinition project)throws IOException {
         final var connected=beginConnection(session,instance,revision);
         connected.connect(new InetSocketAddress(InetAddress.getByName("127.0.0.1"),session.port()),3000);connected.setSoTimeout(5000);
         final String nonce=SessionCredentials.nonce();final var hello=new JsonObject();hello.addProperty("clientNonce",nonce);final var challenge=request(MessageType.HANDSHAKE,hello,MessageType.HANDSHAKE_RESPONSE);
@@ -120,7 +125,28 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
         if(!session.sessionId().equals(ProtocolCodec.required(challenge,"sessionId"))||!session.matches(session.proof("server",nonce,server),ProtocolCodec.required(challenge,"proof")))throw new ProtocolException("Companion server authentication failed");
         final var auth=new JsonObject();auth.addProperty("proof",session.proof("client",nonce,server));final var response=request(MessageType.HANDSHAKE,auth,MessageType.HANDSHAKE_RESPONSE);
         if(!response.has("authenticated")||!response.get("authenticated").getAsBoolean())throw new ProtocolException("Authentication rejected");
+        if (project != null) verifyProject(response, project, instance);
         connected.setSoTimeout(15000);completeHandshake(session,revision,response);
+    }
+    private void verifyProject(final JsonObject response, final ModpackDefinition project, final Path instance) throws IOException {
+        final var environment = response.getAsJsonObject("environment");
+        if (environment == null || !environment.has("minecraftVersion")) {
+            if (project.minecraftVersion().value().equals("1.20.1") && project.loader().type().name().equals("FORGE")) return;
+            throw new ProtocolException("Companion did not provide a Minecraft runtime identity");
+        }
+        final String version = ProtocolCodec.required(environment, "minecraftVersion");
+        final String loader = environment.has("loader") ? ProtocolCodec.required(environment, "loader")
+                : version.equals("1.20.1") ? "FORGE" : "UNKNOWN";
+        if (!version.equals(project.minecraftVersion().value()) || !loader.equals(project.loader().type().name())) {
+            throw new ProtocolException("Companion is " + version + " / " + loader + ", project is "
+                    + project.minecraftVersion().value() + " / " + project.loader().type().name());
+        }
+        final String loaderVersion = ProtocolCodec.required(environment, "loaderVersion");
+        if (!loaderVersion.equals(project.loader().version()))
+            throw new ProtocolException("Companion loader version " + loaderVersion + " differs from project " + project.loader().version());
+        if (environment.has("sourceInstance") && !Path.of(ProtocolCodec.required(environment, "sourceInstance")).toRealPath().equals(instance)) {
+            throw new ProtocolException("Companion reports a different Minecraft instance");
+        }
     }
     private synchronized void completeHandshake(final SessionCredentials session,final long revision,final JsonObject response)throws ProtocolException {
         verifyConnectionRevision(revision);
@@ -163,7 +189,7 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
     public String capabilitySummary(){
         if(status!=CompanionConnectionStatus.CONNECTED&&status!=CompanionConnectionStatus.SYNCHRONIZING)return "Companion: "+status;
         return "Companion "+companionVersion+" · Protocol "+connectionProtocol+" · Authenticated\nMinecraft "+connectionEnvironment.getOrDefault("minecraftVersion","UNKNOWN")
-                +" · Forge "+connectionEnvironment.getOrDefault("loaderVersion","UNKNOWN")+" · "+connectionEnvironment.getOrDefault("physicalDistribution","UNKNOWN")
+                +" · "+connectionEnvironment.getOrDefault("loader", "FORGE")+" "+connectionEnvironment.getOrDefault("loaderVersion","UNKNOWN")+" · "+connectionEnvironment.getOrDefault("physicalDistribution","UNKNOWN")
                 +" / "+connectionEnvironment.getOrDefault("sessionType","UNKNOWN")+"\nBuild SHA-256: "+connectionEnvironment.getOrDefault("companionBuild","UNKNOWN")+" · Git: "+connectionEnvironment.getOrDefault("gitRevision","UNKNOWN")
                 +"\nRegistry/recipes: "+(snapshotReady?"READY":"Awaiting local world or server status")+" · Renderer: "+rendererState
                 +"\nCapabilities: "+new TreeSet<>(capabilityIds)+(lastPreviewError.isBlank()?"":"\nLast preview error: "+lastPreviewError);
@@ -190,7 +216,7 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
         return CompletableFuture.supplyAsync(()->{
             if(connectionRevision.get()!=revision||status!=CompanionConnectionStatus.ERROR||cancelled)return false;
             try{
-                open(previous,instance,revision);
+                open(previous,instance,revision,null);
                 return true;
             }catch(CancellationException superseded){
                 return false;
@@ -222,6 +248,15 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
     }
     public CompletableFuture<List<ItemPreviewResponse>> itemPreviews(final List<ItemPreviewRequest> items){
         final var requests=List.copyOf(items);if(requests.isEmpty()||requests.size()>4)return CompletableFuture.failedFuture(new IllegalArgumentException("Batch limit: 1..4"));
+        if (!capabilityIds.contains("item-preview-components-v1") && requests.stream().anyMatch(row -> row.variant().equals("components"))) {
+            final var available = requests.stream().filter(row -> !row.variant().equals("components")).toList();
+            final var pending = available.isEmpty() ? CompletableFuture.completedFuture(List.<ItemPreviewResponse>of()) : itemPreviews(available);
+            return pending.thenApply(results -> {
+                final var responses = results.iterator();
+                return requests.stream().map(row -> row.variant().equals("components")
+                        ? ItemPreviewResponse.error(row, previewContext(), "ITEMSTACK_VARIANT_UNAVAILABLE") : responses.next()).toList();
+            });
+        }
         previewRequested.addAndGet(requests.size());
         if(!itemPreviewsAvailable())return CompletableFuture.failedFuture(new PreviewBatchException(PreviewBatchException.Kind.CLIENT_UNAVAILABLE,previewUnavailableReason()));
         if(!previewSlots.tryAcquire())return CompletableFuture.failedFuture(new PreviewBatchException(PreviewBatchException.Kind.RENDERER_UNAVAILABLE,"Preview queue full"));
@@ -274,7 +309,7 @@ public final class CompanionConnectionService implements AutoCloseable,ItemPrevi
                     throw new ProtocolException("Unsupported or mismatched runtime environment");
                 final var ping=request(MessageType.PING,new JsonObject(),MessageType.PONG);if(!ping.get("ready").getAsBoolean()||ping.get("generation").getAsLong()!=environment.generation())throw new ProtocolException("Runtime reloaded during synchronization");
                 final var diagnostics=new ArrayList<String>();base.getAsJsonArray("diagnostics").forEach(d->diagnostics.add(d.getAsString()));
-                if(!materialsSupported)diagnostics.add("Companion does not support materials-v1; material catalog requires an updated Companion");
+                if(!materialsSupported)diagnostics.add("This Companion does not provide a specialized material catalog");
                 final var result=new Snapshot(materialsSupported?2:1,ProtocolCodec.required(base,"snapshotId"),true,environment,registries.records(),tags.records(),recipes.records(),mods.records(),diagnostics,materials==null?List.of():materials.records());
                 logger.info("Runtime snapshot collected: {} registry records, {} tags, {} recipes, {} mods, {} materials in {} ms",
                         result.registries().size(),result.tags().size(),result.recipes().size(),result.mods().size(),result.materials().size(),

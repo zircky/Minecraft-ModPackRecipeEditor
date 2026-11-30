@@ -15,6 +15,7 @@ final class ItemStackDescriptorTest {
         final var stack=new ItemStackDescriptor("test:charge",1,ItemStackDescriptor.PayloadFormat.DATA_COMPONENTS,
                 "{\"minecraft:damage\":2}","1.21");
         assertEquals(stack,ProtocolCodec.GSON.fromJson(ProtocolCodec.GSON.toJson(stack),ItemStackDescriptor.class));
-        assertThrows(IllegalArgumentException.class,()->stack.preview(64));
+        assertEquals(new ItemPreviewRequest("test:charge",64,"components",stack.payload()),stack.preview(64));
+        assertNotEquals(new ItemPreviewRequest("test:charge",64),stack.preview(64));
     }
 }

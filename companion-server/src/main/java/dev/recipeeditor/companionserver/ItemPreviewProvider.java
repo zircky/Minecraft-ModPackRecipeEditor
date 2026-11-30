@@ -6,6 +6,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
 /** Installed by client-only code. Dedicated servers never link Minecraft renderer classes. */
 public interface ItemPreviewProvider {
+    default boolean componentVariants() { return false; }
     boolean available();
     default String rendererState(){return available()?"READY":"UNAVAILABLE";}
     default boolean localizedNames(){return false;}

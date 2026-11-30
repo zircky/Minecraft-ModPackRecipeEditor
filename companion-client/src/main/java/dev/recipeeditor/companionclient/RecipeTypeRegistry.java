@@ -26,8 +26,8 @@ public final class RecipeTypeRegistry {
         snapshot.mods().forEach(mod -> installed.put(mod.id(), mod.version()));
         snapshot.registries().stream().filter(row -> row.kind() == Kind.RECIPE_TYPE)
                 .forEach(row -> types.computeIfAbsent(row.id(), ignored -> new Evidence()).registered = true);
-        final boolean vanillaTarget = snapshot.environment().minecraftVersion().equals("1.20.1")
-                && snapshot.environment().loader().equals("FORGE") && snapshot.environment().loaderVersion().startsWith("47.");
+        final boolean vanillaTarget = CompanionRuntimeProfile.supported().stream()
+                .anyMatch(profile -> profile.matches(snapshot.environment()));
         final var drafts = new VanillaRuntimeDraft();
         for (final Recipe recipe : snapshot.recipes()) {
             if (recipe.type().equals("UNKNOWN")) continue;
