@@ -1,10 +1,12 @@
 package dev.recipeeditor.integrations;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import dev.recipeeditor.recipeengine.editor.VanillaStackFormat;
 import dev.recipeeditor.recipeengine.*;
 import java.util.Set;
 public final class CookingRecipeParser extends AbstractVanillaRecipeParser {
-    public CookingRecipeParser() { super(Set.of("smelting","blasting","smoking","campfire_cooking"),Set.of("ingredient","result","experience","cookingtime")); }
+    public CookingRecipeParser() { this(VanillaStackFormat.LEGACY_STACK); }
+    public CookingRecipeParser(final VanillaStackFormat schema) { super(schema,Set.of("smelting","blasting","smoking","campfire_cooking"),Set.of("ingredient","result","experience","cookingtime")); }
     @Override protected void parseBody(final JsonNode json,final Draft draft,final RecipeParseContext context) {
         draft.inputs.add(ingredient(json.path("ingredient"),draft));
         draft.outputs.add(output(json.path("result"),true,false,draft));

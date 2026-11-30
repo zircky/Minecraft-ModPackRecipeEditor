@@ -9,7 +9,7 @@ import java.util.*;
 import java.util.regex.Pattern;
 
 public final class ExportTargetResolver {
-    private static final Pattern RECIPE_DIRECTORY=Pattern.compile("(?:^|/)data/[^/]+/recipes(?:/.*)?$");
+    private static final Pattern RECIPE_DIRECTORY=Pattern.compile("(?:^|/)data/[^/]+/recipes?(?:/.*)?$");
     public enum State { READY, FILE_EXISTS, FORMAT_UNRESOLVED, INVALID_FILENAME, INVALID_DIRECTORY, OUTSIDE_ROOT,
         READ_ONLY, FORMAT_MISMATCH, RECIPE_ID_CONFLICT }
 
@@ -211,7 +211,7 @@ public final class ExportTargetResolver {
     private void verifyIdentity(final String minecraftVersion, final ResourceLocation id, final String path) {
         final String identity=new RecipeDataPathResolver().resolve(minecraftVersion,id);
         if(path.equals(identity)||path.endsWith("/"+identity))return;
-        final var matcher=Pattern.compile("(?:^|/)data/([a-z0-9_.-]+)/recipes/([a-z0-9/._-]+)\\.json$").matcher(path);
+        final var matcher=Pattern.compile("(?:^|/)data/([a-z0-9_.-]+)/recipes?/([a-z0-9/._-]+)\\.json$").matcher(path);
         final String proposed=matcher.find()?matcher.group(1)+":"+matcher.group(2):"unrecognized recipe path";
         throw new InvalidTarget(State.RECIPE_ID_CONFLICT,"Original recipe ID "+id+" would become "+proposed
             +". Keep "+identity+" to replace the original; changing its ID requires an explicit recipe change.");

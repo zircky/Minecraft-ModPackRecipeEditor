@@ -14,7 +14,13 @@ public final class ExportValidator {
     public List<ExportDiagnostic> check(final RecipeChange change,final ExportContext context,final boolean copy) {
         final var diagnostics=new ArrayList<ExportDiagnostic>();
         try {
-            ExportPaths.relative("data/"+change.id().namespace()+"/recipes/"+change.id().path()+".json");
+            final var adapter=new dev.recipeeditor.integrations.MinecraftCompatibilityRegistry()
+                .find(context.modpack().minecraftVersion().value()).filter(value->value.datapackFormat()>0);
+            final var selected=adapter.filter(value->value.vanillaSchema().componentStack());
+            final var recipeValidator=selected.map(value->new RecipeValidator(value.parsers(),
+                new dev.recipeeditor.registry.RegistryIndex(List.of()),value.layout())).orElse(recipes);
+            ExportPaths.relative(adapter.map(value->value.layout().recipePath(change.id()))
+                .orElse("data/"+change.id().namespace()+"/recipes/"+change.id().path()+".json"));
             if(context.blockedIds().contains(change.id()))throw new IllegalArgumentException("Saved source change is quarantined; resolve it before export");
             if(!copy && change.type()==RecipeChangeType.CREATE&&!context.originals().findById(change.id()).isEmpty())throw new IllegalArgumentException("CREATE ID now collides with an original recipe");
             if(change.type()!=RecipeChangeType.CREATE) {
@@ -24,7 +30,7 @@ public final class ExportValidator {
             }
             for(final var definition:change.replacement()) {
                 if(!definition.id().equals(change.id()))throw new IllegalArgumentException("Recipe ID mismatch");
-                final var parsed=recipes.validate(change.id(),definition.rawJson(),definition.source());
+                final var parsed=recipeValidator.validate(change.id(),definition.rawJson(),definition.source());
                 if(!parsed.valid())throw new IllegalArgumentException("Recipe is invalid: "+parsed.issues());
             }
         }catch(Exception error){if(error instanceof java.util.concurrent.CancellationException cancelled)throw cancelled;diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.ERROR,ExportDiagnostic.Code.EXPORT_SOURCE_CONFLICT,error.getMessage(),List.of(change.id()),context.profile().preferredFormat(),"Validate recipe and re-open project / resolve source conflicts"));}

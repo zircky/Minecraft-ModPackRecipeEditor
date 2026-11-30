@@ -10,7 +10,7 @@ final class MinecraftCompatibilityRegistryTest {
     @ParameterizedTest
     @CsvSource({"1.7.10,LEGACY,false", "1.11.2,LEGACY,false", "1.12.2,EARLY_JSON,false",
             "1.13,DATAPACK,false", "1.16.5,DATAPACK,false", "1.20.1,DATAPACK,true",
-            "1.21.1,MODERN_DATAPACK,false"})
+            "1.21.1,MODERN_DATAPACK,true"})
     void selectsDiscoveryGenerationSeparatelyFromEditing(final String version,
             final RecipeFormatAdapter.Generation generation, final boolean editable) {
         final var selected = new MinecraftCompatibilityRegistry().find(version).orElseThrow();

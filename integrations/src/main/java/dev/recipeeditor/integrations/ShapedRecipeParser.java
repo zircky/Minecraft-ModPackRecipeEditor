@@ -1,10 +1,12 @@
 package dev.recipeeditor.integrations;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import dev.recipeeditor.recipeengine.editor.VanillaStackFormat;
 import dev.recipeeditor.recipeengine.*;
 import java.util.*;
 public final class ShapedRecipeParser extends AbstractVanillaRecipeParser {
-    public ShapedRecipeParser() { super(Set.of("crafting_shaped"),Set.of("pattern","key","result")); }
+    public ShapedRecipeParser() { this(VanillaStackFormat.LEGACY_STACK); }
+    public ShapedRecipeParser(final VanillaStackFormat schema) { super(schema,Set.of("crafting_shaped"),Set.of("pattern","key","result")); }
     @Override protected void parseBody(final JsonNode json,final Draft draft,final RecipeParseContext context) {
         final var pattern=json.path("pattern"); final var keys=json.path("key");
         if (!pattern.isArray() || pattern.isEmpty() || pattern.size()>3 || !keys.isObject()) throw new IllegalArgumentException("Invalid shaped pattern/key");

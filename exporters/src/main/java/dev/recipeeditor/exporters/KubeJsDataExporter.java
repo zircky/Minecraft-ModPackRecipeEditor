@@ -8,7 +8,7 @@ public final class KubeJsDataExporter implements RecipeExporter {
     @Override public ExportFormat format(){return ExportFormat.KUBEJS;}
     @Override public ExportCapability checkCapability(final RecipeChange change,final ExportContext context){
         if(context.stagingKubeJs()&&!context.hasKubeJs())return ExportCapability.unsupported("Choose KubeJS JavaScript to prepare for a future KubeJS installation");
-        final String version=new KubeJsCompatibility().check(context);if(!version.isEmpty())return ExportCapability.unsupported(version);
+        final String version=KubeJsCompatibility.check(context);if(!version.isEmpty())return ExportCapability.unsupported(version);
         if(change.type()==RecipeChangeType.DELETE)return ExportCapability.unsupported("KUBEJS_DATA cannot delete recipes with ordinary JSON. Choose JAVASCRIPT, or explicitly select AUTO/COMBINED.");
         final String error=new VanillaExportSupport().checkKubeJs(change,context);
         if(!error.isEmpty())return ExportCapability.unsupported(error+"; KUBEJS_DATA supports only checked Vanilla JSON serializers, not programmatic/custom GT recipes");

@@ -1,11 +1,18 @@
 package dev.recipeeditor.exporters;
 
+import dev.recipeeditor.core.importing.ModpackDefinition;
 import dev.recipeeditor.core.importing.ModLoaderType;
 import java.util.Set;
 
-final class KubeJsCompatibility {
-    String check(final ExportContext context){
-        if(!context.modpack().minecraftVersion().value().equals("1.20.1")||context.modpack().loader().type()!=ModLoaderType.FORGE)return "KubeJS adapter requires Minecraft 1.20.1 Forge";
+public final class KubeJsCompatibility {
+    private KubeJsCompatibility() { }
+
+    public static boolean supportsPlatform(final ModpackDefinition modpack) {
+        return modpack.minecraftVersion().value().equals("1.20.1") && modpack.loader().type()==ModLoaderType.FORGE;
+    }
+
+    static String check(final ExportContext context){
+        if(!supportsPlatform(context.modpack()))return "KubeJS adapter requires Minecraft 1.20.1 Forge";
         final String version=context.kubeJsVersion();
         if(!context.stagingKubeJs()&&!context.hasKubeJs())
             return "KubeJS export requires KubeJS. The required mod is not installed in the current modpack.";

@@ -13,7 +13,13 @@ final class VanillaExportSupport {
     }
     String checkKubeJs(final RecipeChange change,final ExportContext context){return check(change,context,true);}
     private String check(final RecipeChange change,final ExportContext context,final boolean opaqueRootFields) {
-        if(!context.modpack().minecraftVersion().value().equals("1.20.1") || context.modpack().loader().type()!=ModLoaderType.FORGE) return "Only Minecraft 1.20.1 + Forge is verified for this export adapter";
+        final String version=context.modpack().minecraftVersion().value();
+        final var adapter=new dev.recipeeditor.integrations.MinecraftCompatibilityRegistry().find(version)
+            .filter(value->value.datapackFormat()>0).orElse(null);
+        final boolean modern=adapter!=null&&adapter.vanillaSchema().componentStack();
+        if(adapter==null || (modern?opaqueRootFields:context.modpack().loader().type()!=ModLoaderType.FORGE))
+            return "This Minecraft version/loader has no verified serializer for this export adapter";
+        final var parser=modern?new RecipeValidator(adapter.parsers(),new dev.recipeeditor.registry.RegistryIndex(List.of()),adapter.layout()):validator;
         final var definitions=context.definitions(change); if(definitions.isEmpty())return "Original recipe type is unavailable";
         for(final var recipe:definitions) {
             final var type=recipe.type().location();
@@ -24,13 +30,13 @@ final class VanillaExportSupport {
             try{json=new ExportText().json(recipe.rawJson());}catch(RuntimeException invalid){return "Invalid JSON: "+invalid.getMessage();}
             if(!json.isObject() || !json.path("type").isTextual() || !json.path("type").asText().equals(recipe.type().rawId()))
                 return "Recipe type metadata does not match serializer type in JSON";
-            if(Set.of("smelting","blasting","smoking","campfire_cooking").contains(type.get().path()) && !json.path("result").isTextual())
+            if(!modern&&Set.of("smelting","blasting","smoking","campfire_cooking").contains(type.get().path()) && !json.path("result").isTextual())
                 return "Minecraft 1.20.1 cooking result must be an item ID string";
             if(json.path("result").asText().equals("minecraft:air") || json.path("result").path("item").asText().equals("minecraft:air"))
                 return "Vanilla output cannot be minecraft:air";
             if(opaqueRootFields){final String compatibility=checkRootExtensions(recipe,json,type.get().path());if(!compatibility.isEmpty())return compatibility;}
             else {
-                final var parsed=validator.validate(recipe.id(),recipe.rawJson(),recipe.source());
+                final var parsed=parser.validate(recipe.id(),recipe.rawJson(),recipe.source());
                 if(!parsed.valid() || parsed.recipe().status()!=RecipeParseStatus.PARSED)
                     return "Only fully parsed Vanilla recipes are supported; invalid properties/custom ingredients need an adapter";
             }

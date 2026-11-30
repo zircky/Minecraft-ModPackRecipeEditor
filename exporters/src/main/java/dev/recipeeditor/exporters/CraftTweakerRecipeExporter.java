@@ -6,6 +6,9 @@ public final class CraftTweakerRecipeExporter implements RecipeExporter {
     @Override public ExportFormat format(){return ExportFormat.CRAFTTWEAKER;}
     private String manager(final String serializer){return switch(serializer){case "minecraft:crafting_shaped","minecraft:crafting_shapeless"->"minecraft:crafting";case "minecraft:smithing_transform","minecraft:smithing_trim"->"minecraft:smithing";default->serializer;};}
     @Override public ExportCapability checkCapability(final RecipeChange change,final ExportContext context) {
+        if (!context.modpack().minecraftVersion().value().equals("1.20.1")
+                || context.modpack().loader().type()!=dev.recipeeditor.core.importing.ModLoaderType.FORGE)
+            return ExportCapability.unsupported("CraftTweaker adapter requires Minecraft 1.20.1 Forge");
         if(!context.modVersion("crafttweaker").equals("14.0.57"))return ExportCapability.unsupported("CraftTweaker API is pinned to 14.0.57 for Forge 1.20.1; installed="+context.modVersion("crafttweaker"));
         final String error=new VanillaExportSupport().check(change,context);if(!error.isEmpty())return ExportCapability.unsupported(error);
         if(change.type()!=RecipeChangeType.DELETE&&!change.id().namespace().equals("crafttweaker"))return ExportCapability.unsupported("CraftTweaker addJsonRecipe creates IDs in crafttweaker namespace. Arbitrary namespace cannot be preserved; use Datapack/KubeJS.");

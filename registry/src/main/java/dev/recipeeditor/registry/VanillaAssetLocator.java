@@ -11,6 +11,7 @@ import java.util.*;
 
 /** Offline, version-scoped lookup of exact client artifacts; never searches a disk or downloads assets. */
 public final class VanillaAssetLocator {
+    private static final Set<String> SUPPORTED_RELEASES=Set.of("1.20.1","1.21.1");
     public record Archive(Path boundary,Path file) { }
     public record Result(List<Archive> archives,List<ResourceDocument> languages,List<ImportDiagnostic> diagnostics) {
         public Result { archives=List.copyOf(archives);languages=List.copyOf(languages);diagnostics=List.copyOf(diagnostics); }
@@ -25,20 +26,22 @@ public final class VanillaAssetLocator {
     public Result find(final ModpackDefinition pack){return find(pack.selectedDirectory(),pack.gameDirectory(),pack.minecraftVersion().value());}
     public Set<Path> approvedArchives(final Path selected) throws IOException {
         final var game=Files.isDirectory(selected.resolve("minecraft"))?selected.resolve("minecraft"):Files.isDirectory(selected.resolve(".minecraft"))?selected.resolve(".minecraft"):selected;
-        // The pipeline is explicitly limited to 1.20.1; do not accept another instance version.
+        String version="1.20.1";
         if(Files.isRegularFile(selected.resolve("mmc-pack.json"))) {
             final var components=json(selected,selected.resolve("mmc-pack.json"),2*1024*1024).path("components");
-            boolean matching=false;
-            for(final var component:components)if(component.path("uid").asText().equals("net.minecraft"))matching=component.path("version").asText().equals("1.20.1");
-            if(!matching)return Set.of();
+            final var releases=new HashSet<String>();
+            for(final var component:components)if(component.path("uid").asText().equals("net.minecraft"))
+                releases.add(component.path("version").asText());
+            if(releases.size()!=1)return Set.of();
+            version=releases.iterator().next();
         }
         final var result=new HashSet<Path>();
-        for(final var archive:find(selected,game,"1.20.1").archives())result.add(archive.file().toRealPath());
+        for(final var archive:find(selected,game,version).archives())result.add(archive.file().toRealPath());
         return Set.copyOf(result);
     }
     private Result find(final Path selected,final Path game,final String version) {
         final var archives=new ArrayList<Archive>();final var languages=new ArrayList<ResourceDocument>();final var diagnostics=new ArrayList<ImportDiagnostic>();
-        if(!version.equals("1.20.1"))return new Result(archives,languages,diagnostics);
+        if(!SUPPORTED_RELEASES.contains(version))return new Result(archives,languages,diagnostics);
         final var roots=new LinkedHashSet<Path>();
         if(Files.isRegularFile(selected.resolve("mmc-pack.json"))) {
             final var parent=selected.toAbsolutePath().normalize().getParent();
@@ -77,7 +80,7 @@ public final class VanillaAssetLocator {
                 languageObjects(directory,manifest.path("assetIndex"),languages);
             }catch(IOException|IllegalArgumentException invalid){warn(diagnostics,metadata,invalid.getMessage());}
         }
-        if(archives.isEmpty())warn(diagnostics,selected,"Vanilla assets unavailable: no verified local Minecraft 1.20.1 client JAR found in supported instance/Prism locations");
+        if(archives.isEmpty())warn(diagnostics,selected,"Vanilla assets unavailable: no verified local Minecraft "+version+" client JAR found in supported instance/Prism locations");
         return new Result(archives,languages,diagnostics);
     }
     private void languageObjects(final Path launcher,final JsonNode descriptor,final List<ResourceDocument> documents) throws IOException {

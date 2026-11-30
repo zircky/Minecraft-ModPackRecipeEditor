@@ -9,6 +9,9 @@ import java.util.*;
 /** JSON-tree patches preserve unedited fields, including nested custom payloads. No recipe is exported here. */
 public final class RecipeFormService {
     private final ObjectMapper mapper=new ObjectMapper();
+    private final VanillaStackFormat schema;
+    public RecipeFormService() { this(VanillaStackFormat.LEGACY_STACK); }
+    public RecipeFormService(final VanillaStackFormat schema) { this.schema=Objects.requireNonNull(schema); }
     private final Set<String> supported=Set.of("crafting_shaped","crafting_shapeless","smelting","blasting","smoking","campfire_cooking","stonecutting","smithing_transform","smithing_trim");
     public List<String> types() { return supported.stream().sorted().map(type->"minecraft:"+type).toList(); }
     public String type(final String raw) { return ResourceLocation.parse(object(raw).path("type").asText()).toString(); }
@@ -44,17 +47,20 @@ public final class RecipeFormService {
         if(count<1) throw new IllegalArgumentException("Positive output count required");
         final var root=object(raw); final String type=ResourceLocation.parse(type(raw)).path();
         if(type.equals("smithing_trim")) throw new IllegalArgumentException("Trim output is dynamic");
-        if(Set.of("smelting","blasting","smoking","campfire_cooking").contains(type) && !root.path("result").isObject()) {
+        if(!schema.componentStack() && Set.of("smelting","blasting","smoking","campfire_cooking").contains(type) && !root.path("result").isObject()) {
             if(count!=1)throw new IllegalArgumentException("Minecraft 1.20.1 cooking recipes produce one item");
             root.put("result",item.toString());
         }
-        else if(type.equals("stonecutting")) { root.put("result",item.toString()); root.put("count",count); }
+        else if(!schema.componentStack()&&type.equals("stonecutting")) { root.put("result",item.toString()); root.put("count",count); }
         else {
             final var previous=root.get("result");
             final ObjectNode output=previous!=null&&previous.isObject()?((ObjectNode)previous).deepCopy():mapper.createObjectNode();
-            if(replaceVariant&&previous!=null&&previous.isObject()&&!previous.path("item").asText().equals(item.toString()))
-                output.remove(List.of("nbt","nbtSnbt","components"));
-            output.put("item",item.toString()); output.put("count",count); root.set("result",output);
+            if(replaceVariant&&previous!=null&&previous.isObject()&&!previous.path(schema.resultId()).asText().equals(item.toString())) {
+                if(schema.componentStack()&&output.has("components")&&!output.path("components").isEmpty())
+                    throw new IllegalArgumentException("Remove the old item's components explicitly in Raw JSON before replacing this item");
+                if(!schema.componentStack())output.remove(List.of("nbt","nbtSnbt","components"));
+            }
+            output.put(schema.resultId(),item.toString()); output.put("count",count); root.set("result",output);
         }
         return formatNode(root);
     }

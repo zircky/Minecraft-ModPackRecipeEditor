@@ -15,11 +15,12 @@ public final class MinecraftCompatibilityRegistry {
     public MinecraftCompatibilityRegistry() {
         this(List.of(
                 new Minecraft1201Integration(),
+                new Minecraft1211Integration(),
                 new DiscoveryFormat(LEGACY, version -> inSeries(version, 7, 11), ResourceLayout.noRecipeFiles()),
                 new DiscoveryFormat(EARLY_JSON, version -> inSeries(version, 12, 12), new ResourceLayout("assets", "recipes")),
                 new DiscoveryFormat(DATAPACK, version -> !version.equals("1.20.1") && inSeries(version, 13, 20),
                         new ResourceLayout("data", "recipes")),
-                new DiscoveryFormat(MODERN_DATAPACK, version -> inSeries(version, 21, 9999),
+                new DiscoveryFormat(MODERN_DATAPACK, version -> !version.equals("1.21.1") && inSeries(version, 21, 9999),
                         new ResourceLayout("data", "recipe"))));
     }
 

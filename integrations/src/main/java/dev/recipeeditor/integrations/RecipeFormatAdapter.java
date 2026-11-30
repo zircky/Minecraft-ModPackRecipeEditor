@@ -1,6 +1,7 @@
 package dev.recipeeditor.integrations;
 
 import dev.recipeeditor.recipeengine.RecipeParser;
+import dev.recipeeditor.recipeengine.editor.VanillaStackFormat;
 import dev.recipeeditor.registry.ResourceLayout;
 import java.util.List;
 
@@ -12,4 +13,6 @@ public interface RecipeFormatAdapter {
     ResourceLayout layout();
     default List<RecipeParser> parsers() { return List.of(); }
     default boolean editingSupported() { return false; }
+    default VanillaStackFormat vanillaSchema() { return VanillaStackFormat.LEGACY_STACK; }
+    default int datapackFormat() { return 0; }
 }

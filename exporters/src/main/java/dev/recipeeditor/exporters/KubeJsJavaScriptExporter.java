@@ -7,7 +7,7 @@ import java.util.*;
 public final class KubeJsJavaScriptExporter implements RecipeExporter {
     @Override public ExportFormat format(){return ExportFormat.KUBEJS;}
     @Override public ExportCapability checkCapability(final RecipeChange change,final ExportContext context){
-        final String version=new KubeJsCompatibility().check(context);if(!version.isEmpty())return ExportCapability.unsupported(version);
+        final String version=KubeJsCompatibility.check(context);if(!version.isEmpty())return ExportCapability.unsupported(version);
         final String error=new VanillaExportSupport().checkKubeJs(change,context);
         if(error.isEmpty())return ExportCapability.supported("JavaScript: exact-ID remove for UPDATE/DELETE; lossless event.custom(JSON).id for Vanilla serializers. Other scripts can override/remove the result.");
         if(new Gtceu714Adapter().recognizes(change,context))return new Gtceu714Adapter().check(change,context);

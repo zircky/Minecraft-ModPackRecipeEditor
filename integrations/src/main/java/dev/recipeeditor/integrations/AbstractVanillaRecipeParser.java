@@ -4,13 +4,17 @@ import com.fasterxml.jackson.databind.JsonNode;
 import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.core.importing.*;
 import dev.recipeeditor.recipeengine.*;
+import dev.recipeeditor.recipeengine.editor.VanillaStackFormat;
 import dev.recipeeditor.registry.ResourceJsonReader;
 import java.util.*;
 
 abstract class AbstractVanillaRecipeParser implements RecipeParser {
     private final Set<String> types;
     private final Set<String> fields;
-    protected AbstractVanillaRecipeParser(final Set<String> types,final Set<String> fields) { this.types=Set.copyOf(types); this.fields=Set.copyOf(fields); }
+    protected final VanillaStackFormat schema;
+    protected AbstractVanillaRecipeParser(final VanillaStackFormat schema,final Set<String> types,final Set<String> fields) {
+        this.schema=schema;this.types=Set.copyOf(types);this.fields=Set.copyOf(fields);
+    }
     @Override public final boolean supports(final ResourceLocation type) { return type.namespace().equals("minecraft") && types.contains(type.path()); }
     @Override public final RecipeParseResult parse(final RecipeParseContext context) {
         final var draft=new Draft(); final var diagnostics=new ArrayList<ImportDiagnostic>();
@@ -54,11 +58,15 @@ abstract class AbstractVanillaRecipeParser implements RecipeParser {
         return value.has("item")?new IngredientDefinition.Item(id):new IngredientDefinition.Tag(id);
     }
     protected final RecipeOutput.Fixed output(final JsonNode value,final boolean stringAllowed,final boolean copiesBase,final Draft draft) {
-        if (value.isTextual() && stringAllowed) return new RecipeOutput.Fixed(ResourceLocation.parse(value.asText()),1,copiesBase,value.toString());
-        if (!value.isObject() || !value.path("item").isTextual()) throw new IllegalArgumentException("Result requires item object");
+        if (value.isTextual() && stringAllowed && !schema.componentStack()) return new RecipeOutput.Fixed(ResourceLocation.parse(value.asText()),1,copiesBase,value.toString());
+        final String id=schema.resultId();
+        if (!value.isObject() || !value.path(id).isTextual()) throw new IllegalArgumentException("Result requires "+id+" in a stack object");
+        if(schema.componentStack()&&value.has("components")&&!value.path("components").isObject())
+            throw new IllegalArgumentException("Stack components must be an object");
         final int count=value.has("count")?positiveInteger(value.path("count"),"result count"):1;
-        final var names=value.fieldNames(); while(names.hasNext()) if (!Set.of("item","count").contains(names.next())) draft.partial=true;
-        return new RecipeOutput.Fixed(ResourceLocation.parse(value.path("item").asText()),count,copiesBase,value.toString());
+        final var known=schema.componentStack()?Set.of(id,"count","components"):Set.of(id,"count");
+        final var names=value.fieldNames(); while(names.hasNext()) if (!known.contains(names.next())) draft.partial=true;
+        return new RecipeOutput.Fixed(ResourceLocation.parse(value.path(id).asText()),count,copiesBase,value.toString());
     }
     protected final int positiveInteger(final JsonNode value,final String name) {
         if (!value.isIntegralNumber() || !value.canConvertToInt() || value.intValue()<1) throw new IllegalArgumentException("Invalid "+name);

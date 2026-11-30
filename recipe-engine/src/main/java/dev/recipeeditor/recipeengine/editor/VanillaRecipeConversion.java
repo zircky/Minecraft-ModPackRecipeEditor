@@ -17,7 +17,10 @@ public final class VanillaRecipeConversion {
     private static final String STONECUTTING = "minecraft:stonecutting";
     private static final Set<String> COOKING = Set.of("minecraft:smelting", "minecraft:blasting",
             "minecraft:smoking", "minecraft:campfire_cooking");
-    private final RecipeFormService forms = new RecipeFormService();
+    private final RecipeFormService forms;
+    private final VanillaStackFormat schema;
+    public VanillaRecipeConversion() { this(VanillaStackFormat.LEGACY_STACK); }
+    public VanillaRecipeConversion(final VanillaStackFormat schema) { this.schema=schema; forms=new RecipeFormService(schema); }
 
     public List<String> targets(final String type) {
         if (!supported(type)) return List.of();
@@ -50,11 +53,11 @@ public final class VanillaRecipeConversion {
         final var root = readObject(raw);
         final var unmapped = new ArrayList<String>();
         final var output = root.path("result");
-        final var item = ResourceLocation.parse(output.isTextual() ? output.asText() : output.path("item").asText());
+        final var item = ResourceLocation.parse(output.isTextual() ? output.asText() : output.path(schema.resultId()).asText());
         final int count = output.isObject() ? output.path("count").asInt(1) : root.path("count").asInt(1);
-        if (!crafting(target) && output.isObject() && output.size() > (output.has("count") ? 2 : 1))
+        if (!schema.componentStack() && !crafting(target) && output.isObject() && output.size() > (output.has("count") ? 2 : 1))
             throw new IllegalArgumentException("The target cannot encode this output's extra metadata");
-        if (COOKING.contains(target) && count != 1)
+        if (!schema.componentStack() && COOKING.contains(target) && count != 1)
             throw new IllegalArgumentException("Cooking produces one item. Set the output count to 1 before converting.");
         root.put("type", target);
         root.remove(List.of("key", "pattern", "ingredients", "ingredient", "count"));
@@ -81,7 +84,7 @@ public final class VanillaRecipeConversion {
             converted = forms.patch(converted, "ingredient", inputs.get(keep));
             for (int index = 0; index < inputs.size(); index++)
                 if (index != keep) unmapped.add("Input " + (index + 1) + " · " + inputs.get(index));
-            if (COOKING.contains(target)) return new Preview(forms.patch(converted, "result", '"' + item.toString() + '"'), unmapped);
+            if (!schema.componentStack() && COOKING.contains(target)) return new Preview(forms.patch(converted, "result", '"' + item.toString() + '"'), unmapped);
         }
         return new Preview(forms.result(converted, item, count), unmapped);
     }

@@ -8,7 +8,7 @@ final class ExportPaths {
     private static final Pattern DEVICE=Pattern.compile("CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]");
     private static final Pattern INVALID_WINDOWS_CHARACTER=Pattern.compile("[<>\"|?*\\x00-\\x1f]");
     private static final Pattern GENERATED=Pattern.compile("recipe_editor_([a-z0-9]{8,32})(?:_generated\\.(?:js|zs))?");
-    private static final Pattern RECIPE_DATA=Pattern.compile("(?:.*/)?data/[a-z0-9_.-]+/recipes/[a-z0-9/._-]+\\.json");
+    private static final Pattern RECIPE_DATA=Pattern.compile("(?:.*/)?data/[a-z0-9_.-]+/recipes?/[a-z0-9/._-]+\\.json");
     private ExportPaths(){}
     static String relative(final String value) {
         if(value.isBlank()||value.startsWith("/")||value.contains("\\")||value.contains(":"))throw new IllegalArgumentException("Unsafe output path: "+value);

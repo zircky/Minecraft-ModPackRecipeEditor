@@ -1,10 +1,12 @@
 package dev.recipeeditor.integrations;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import dev.recipeeditor.recipeengine.editor.VanillaStackFormat;
 import dev.recipeeditor.recipeengine.*;
 import java.util.Set;
 public final class ShapelessRecipeParser extends AbstractVanillaRecipeParser {
-    public ShapelessRecipeParser() { super(Set.of("crafting_shapeless"),Set.of("ingredients","result")); }
+    public ShapelessRecipeParser() { this(VanillaStackFormat.LEGACY_STACK); }
+    public ShapelessRecipeParser(final VanillaStackFormat schema) { super(schema,Set.of("crafting_shapeless"),Set.of("ingredients","result")); }
     @Override protected void parseBody(final JsonNode json,final Draft draft,final RecipeParseContext context) {
         final var ingredients=json.path("ingredients");
         if (!ingredients.isArray() || ingredients.isEmpty() || ingredients.size()>9) throw new IllegalArgumentException("Shapeless requires 1..9 ingredients");
