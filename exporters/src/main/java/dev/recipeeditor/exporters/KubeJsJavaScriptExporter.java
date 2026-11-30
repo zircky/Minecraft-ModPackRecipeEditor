@@ -28,7 +28,8 @@ public final class KubeJsJavaScriptExporter implements RecipeExporter {
             if(!checkCapability(change,context).supported())throw new IllegalArgumentException("Unsupported KubeJS JavaScript operation: "+change.id());
             if(change.type()!=RecipeChangeType.DELETE&&new Gtceu714Adapter().recognizes(change,context)){
                 final var model=new dev.recipeeditor.integrations.gregtech.GregTechRecipeMapper().map(change.replacement().getFirst());
-                script.append(new dev.recipeeditor.integrations.gregtech.GregTechRecipeExporter().generate(model,change.id().toString(),change.type()!=RecipeChangeType.CREATE));continue;
+                script.append(new dev.recipeeditor.integrations.gregtech.GregTechRecipeExporter().generate(model,change.id().toString(),
+                    change.type()!=RecipeChangeType.CREATE,new Gtceu714Adapter().modernSchema(context)));continue;
             }
             if(change.type()!=RecipeChangeType.CREATE)script.append("  event.remove({id: ").append(text.quote(change.id().toString())).append("});\n");
             if(change.type()!=RecipeChangeType.DELETE)script.append("  event.custom(JSON.parse(").append(text.quote(change.replacement().getFirst().rawJson())).append(")).id(").append(text.quote(change.id().toString())).append(");\n");

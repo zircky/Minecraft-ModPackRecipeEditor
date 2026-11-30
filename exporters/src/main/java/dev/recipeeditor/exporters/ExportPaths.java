@@ -54,6 +54,19 @@ final class ExportPaths {
         if(!Files.isDirectory(real)||!Files.isWritable(real))throw new IOException("Output directory is not writable: "+chosen);
         return real;
     }
+    static void requireSourceConsent(final ExportContext context,final Path root,final Collection<String> targets)throws IOException {
+        if(context.allowSourceDirectory()&&!context.stagingKubeJs())return;
+        final var selected=context.modpack().selectedDirectory().toRealPath();
+        final var game=context.modpack().gameDirectory().toRealPath();
+        final String message=context.stagingKubeJs()?"KubeJS staging must stay outside the imported modpack":
+            "Writing into imported modpack requires explicit consent";
+        if(root.startsWith(selected)||root.startsWith(game))throw new IOException(message);
+        for(final String target:targets) {
+            final var destination=inside(root,target);
+            if(destination.startsWith(selected)||destination.startsWith(game))
+                throw new IOException(message+": "+destination);
+        }
+    }
     static String hash(final Path file) throws IOException {
         if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)||Files.size(file)>48L*1024*1024)throw new IOException("Output is not a bounded regular file: "+file);
         try(final var input=Files.newInputStream(file)){return ExportText.hash(dev.recipeeditor.core.io.SafeFiles.read(input,48*1024*1024));}

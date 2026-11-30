@@ -35,11 +35,11 @@ public final class ExportFileWriter {
     if (!plan.valid()) throw new IOException("Export preview has errors");
     final var context=plan.request().context();
     final var root = ExportPaths.root(context.profile().targetDirectory());
-    if ((root.startsWith(context.modpack().selectedDirectory().toRealPath())||root.startsWith(context.modpack().gameDirectory().toRealPath()))
-            && !context.allowSourceDirectory())
-      throw new IOException("Source-directory consent required");
     plan.files().keySet().forEach(path -> ExportPaths.managed(plan.request().context().profile().id(), path));
     plan.obsoleteFiles().forEach(path -> ExportPaths.managed(plan.request().context().profile().id(), path));
+    final var targets=new HashSet<>(plan.files().keySet());
+    targets.addAll(plan.obsoleteFiles());
+    ExportPaths.requireSourceConsent(context,root,targets);
     final var lock = ExportPaths.inside(root, ".recipe-editor-export.lock");
     try (final var channel = FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS); final var held = channel.tryLock()) {
       if (held == null) throw new IOException("Another export holds the target lock");

@@ -8,9 +8,13 @@ public final class GregTechRecipeExporter implements IntegrationRecipeExporter<G
     private final Set<String> machines = Set.of("gtceu:assembler", "gtceu:macerator", "gtceu:chemical_reactor");
     public boolean supportsMachine(final String type) { return machines.contains(type); }
     public List<String> unsupported(final GregTechRecipeDefinition recipe) {
+        return unsupported(recipe,false);
+    }
+    public List<String> unsupported(final GregTechRecipeDefinition recipe,final boolean modernSchema) {
         final var errors = new ArrayList<String>();
         new GregTechRecipeValidator().validate(recipe).stream().filter(i -> i.severity() == ValidationIssue.Severity.ERROR).forEach(i -> errors.add(i.message()));
-        if (!supportsMachine(recipe.recipeType().toString())) errors.add("Machine type has no verified export profile: " + recipe.recipeType());
+        if (!supportsMachine(recipe.recipeType().toString())&&!(modernSchema&&recipe.recipeType().toString().equals("gtceu:autoclave")))
+            errors.add("Machine type has no verified export profile: " + recipe.recipeType());
         final String prefix=recipe.recipeType().path()+"/";
         if(recipe.id().namespace().equals("minecraft") || !recipe.id().path().startsWith(prefix) || recipe.id().path().length()==prefix.length()) errors.add("GT KubeJS requires exact ID namespace:"+prefix+"name (namespace must not be minecraft); arbitrary ID rewrite is forbidden");
         final var root = new GregTechRecipeMapper().object(recipe.rawJson());
@@ -35,19 +39,29 @@ public final class GregTechRecipeExporter implements IntegrationRecipeExporter<G
         if (recipe.contents().stream().noneMatch(c -> c.role().equals("outputs") || c.role().equals("tickOutputs"))) errors.add("No serializable outputs");
         // Arbitrary condition/data codecs can carry script callbacks or unknown semantics.
         // Keep their bytes in the model/editor, and require a verified codec profile for export.
-        if (root.has("recipeConditions") && !root.get("recipeConditions").isEmpty()) errors.add("Condition codec is not export-verified");
+        if (root.has("recipeConditions")&&!root.get("recipeConditions").isEmpty()) {
+            for(final var condition:root.get("recipeConditions")) {
+                if(!modernSchema||!condition.isObject()||condition.size()!=2
+                        ||!"cleanroom".equals(condition.path("type").asText())
+                        ||!"cleanroom".equals(condition.path("cleanroom").asText()))
+                    errors.add("Condition codec is not export-verified: "+condition);
+            }
+        }
         if (root.has("data") && !root.get("data").isEmpty()) errors.add("Additional NBT/research data is not export-verified");
         return List.copyOf(errors);
     }
     @Override public String generate(final GregTechRecipeDefinition recipe, final String id, final boolean replace) {
-        final var errors = unsupported(recipe); if (!errors.isEmpty()) throw new IllegalArgumentException(errors.toString());
+        return generate(recipe,id,replace,false);
+    }
+    public String generate(final GregTechRecipeDefinition recipe, final String id, final boolean replace,final boolean modernSchema) {
+        final var errors = unsupported(recipe,modernSchema); if (!errors.isEmpty()) throw new IllegalArgumentException(errors.toString());
         final var target=dev.recipeeditor.core.ResourceLocation.parse(id);
         if(!target.equals(recipe.id())) throw new IllegalArgumentException("Model/target ID mismatch");
         final String builderId=target.namespace()+":"+target.path().substring(recipe.recipeType().path().length()+1);
         final var encoded = new GregTechRecipeMapper().object(recipe.rawJson()).deepCopy();
         // 7.1.4 EnergyStack(long) means (voltage, amperage=1). Its codec can emit a long,
         // whereas the pinned KubeJS component's legacy reader expects an object.
-        for(final String role:List.of("tickInputs","tickOutputs")) encoded.path(role).path("eu").forEach(content->{
+        if(!modernSchema)for(final String role:List.of("tickInputs","tickOutputs")) encoded.path(role).path("eu").forEach(content->{
             final var value=content.path("content");
             if(value.isIntegralNumber()) {
                 final var energy=new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode();

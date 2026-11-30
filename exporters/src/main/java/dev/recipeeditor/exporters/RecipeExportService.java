@@ -28,6 +28,10 @@ public final class RecipeExportService implements AutoCloseable {
             return inspected;
         },worker);
     }
+    public CompletableFuture<ExportTargetResolver.Inspection> inspectTarget(final ExportRequest request,
+            final dev.recipeeditor.recipeengine.editor.RecipeChange change) {
+        return CompletableFuture.supplyAsync(()->planner.inspectTarget(request,change),worker);
+    }
     public CompletableFuture<List<String>> targetFolders(final ExportProfile profile,final ExportFormat format,
             final boolean dataJson,final Path gameDirectory) {
         return CompletableFuture.supplyAsync(()->new ExportTargetResolver().suggestions(profile,format,dataJson,gameDirectory),worker);
@@ -38,7 +42,7 @@ public final class RecipeExportService implements AutoCloseable {
         final var future=CompletableFuture.supplyAsync(()-> {
             final long started=System.nanoTime();
             logger.info("Export started: {} changes, {} files, strategies {}",preview.recipes().size(),preview.files().size(),
-                    preview.recipes().stream().map(PlannedRecipe::format).collect(java.util.stream.Collectors.toSet()));
+                    preview.recipes().stream().flatMap(row->row.resolvedFormat().stream()).collect(java.util.stream.Collectors.toSet()));
             final var diagnostics=new ArrayList<ExportDiagnostic>();
             try {
                 control.check();progress.accept(new ExportProgress("Revalidating preview and sources",0.05,false));

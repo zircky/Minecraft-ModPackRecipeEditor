@@ -29,7 +29,7 @@ final class ExportArtifacts {
         }
         if(!diagnostics.isEmpty()&&diagnostics.stream().anyMatch(d->d.level()==ExportDiagnostic.Level.ERROR))return;
         for(final var adapter:adapters) {
-            final var rows=recipes.stream().filter(row->row.format()==adapter.format()&&!row.targetFiles().isEmpty()).toList();
+            final var rows=recipes.stream().filter(row->!row.targetFiles().isEmpty()&&row.resolvedFormat().orElse(null)==adapter.format()).toList();
             if(rows.isEmpty())continue;
             try {
                 route(adapter,rows,context,files);

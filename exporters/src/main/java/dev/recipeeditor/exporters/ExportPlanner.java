@@ -18,14 +18,14 @@ import java.util.*;
 public final class ExportPlanner {
   private final List<RecipeExporter> exporters;
   private final ExportValidator validator;
-  private final ExportCapabilityResolver capabilities;
+  private final ExportFormatResolver formats;
   private final ExportTargetResolver targetResolver=new ExportTargetResolver();
   private final org.slf4j.Logger logger=org.slf4j.LoggerFactory.getLogger(ExportPlanner.class);
 
   public ExportPlanner(final List<RecipeExporter> exporters, final ExportValidator validator) {
     this.exporters = List.copyOf(exporters);
     this.validator = validator;
-    this.capabilities = new ExportCapabilityResolver(exporters);
+    this.formats = new ExportFormatResolver(exporters);
     if (exporters.stream().map(RecipeExporter::format).distinct().count() != exporters.size())
       throw new IllegalArgumentException("Duplicate exporter format");
   }
@@ -64,49 +64,46 @@ public final class ExportPlanner {
     for (final var change : changes.values()) {
       SafeFiles.checkCancelled();
       diagnostics.addAll(validator.check(change, context, copies.contains(change.id())));
-      final var resolved = new EnumMap<ExportFormat, ExportCapability>(ExportFormat.class);
-      exporters.forEach(exporter -> resolved.put(exporter.format(), capabilities.resolve(change, context, exporter.format())));
-      final var supported = exporters.stream().map(RecipeExporter::format).filter(format -> resolved.get(format).supported()).toList();
-      final var override=context.profile().targets().overrides().get(change.id());
-      final var preferred=override!=null&&override.format()!=ExportFormat.AUTO?override.format():context.profile().preferredFormat();
-      ExportFormat choice = request.choices().getOrDefault(change.id(), preferred);
-      if (choice == ExportFormat.AUTO) {
-        // Defaults are preferences, while all supported alternatives remain visible and selectable.
-        choice = supported.contains(ExportFormat.DATAPACK) ? ExportFormat.DATAPACK : supported.contains(ExportFormat.KUBEJS) ? ExportFormat.KUBEJS : supported.stream().findFirst().orElse(ExportFormat.AUTO);
-      }
-      final var capability = resolved.containsKey(choice) ? resolved.get(choice) : ExportCapability.unsupported("No compatible exporter. " + exporters.stream().map(e -> e.format() + ": " + resolved.get(e.format()).reason()).collect(java.util.stream.Collectors.joining("; ")));
-      final var kubePlan = choice == ExportFormat.KUBEJS ? new KubeJsRecipeExporter().plan(change, context) : null;
-      final String mode = kubePlan == null ? choice.name() : kubePlan.mechanism().name();
+      final var resolution=formats.resolve(change,request);
+      final var requested=resolution.requested();
+      final var resolved=resolution.resolved();
       List<String> targets=List.of();
-      if(capability.supported())try {
-        targets=List.of(targetResolver.resolve(context.profile(),change,choice,
-            mode.equals(KubeJsRecipePlan.Mechanism.KUBEJS_DATA.name())));
-      } catch(IllegalArgumentException invalid) {
-        diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.ERROR,ExportDiagnostic.Code.EXPORT_FILE_CONFLICT,
-            invalid.getMessage(),List.of(change.id()),choice,"Correct the target folder or filename"));
-      }
-      planned.add(new PlannedRecipe(change, choice, capability, supported, new ExportSourceMapping().resolve(change, context.originals(), context.projectFile(), context.blockedIds().contains(change.id())), mode, targets));
-      if (!capability.supported() && (choice == ExportFormat.KUBEJS || choice == ExportFormat.CRAFTTWEAKER || choice == ExportFormat.AUTO)) {
-        final var candidates = choice == ExportFormat.AUTO ? List.of(ExportFormat.KUBEJS, ExportFormat.CRAFTTWEAKER) : List.of(choice);
-        for (final var candidate : candidates) {
-          final String mod = candidate == ExportFormat.KUBEJS ? "kubejs" : "crafttweaker";
-          if (context.modVersion(mod).equals("UNKNOWN"))
-            diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.ERROR, ExportDiagnostic.Code.EXPORT_MISSING_DEPENDENCY, "Dependency absent or version unconfirmed: " + mod, List.of(change.id()), candidate, "Import a compatible instance with confirmed dependency metadata"));
-          else if (candidate == ExportFormat.KUBEJS ? !new KubeJsCompatibility().check(context).isEmpty() : !context.modVersion(mod).equals("14.0.57"))
-            diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.ERROR, ExportDiagnostic.Code.EXPORT_VERSION_MISMATCH, "Unverified " + mod + " API version/environment: " + context.modVersion(mod), List.of(change.id()), candidate, "Use a verified adapter/version"));
+      if(resolved.isPresent()) {
+        final var choice=resolved.orElseThrow();
+        try {
+          targets=List.of(targetResolver.resolve(context.profile(),change,choice,
+              resolution.mechanism().equals(KubeJsRecipePlan.Mechanism.KUBEJS_DATA.name())));
+        } catch(IllegalArgumentException invalid) {
+          final var code=invalid instanceof ExportTargetResolver.InvalidTarget failure
+              ? switch(failure.state()) {
+                case INVALID_FILENAME, FORMAT_MISMATCH -> ExportDiagnostic.Code.INVALID_FILE_NAME;
+                case RECIPE_ID_CONFLICT -> ExportDiagnostic.Code.RECIPE_ID_CONFLICT;
+                default -> ExportDiagnostic.Code.INVALID_TARGET_FOLDER;
+              }
+              :ExportDiagnostic.Code.INVALID_TARGET_FOLDER;
+          diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.ERROR,code,invalid.getMessage(),
+              List.of(change.id()),choice,"Correct the target folder or filename"));
         }
+      } else {
+        diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.ERROR,resolutionError(resolution),
+            resolution.capability().reason(),List.of(change.id()),requested,
+            resolution.alternatives().isEmpty()?"Review the recipe properties, original definition and installed dependencies"
+                :"Select one of the supported formats: "+resolution.alternatives()));
       }
-      if (!capability.supported())
-        diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.ERROR, ExportDiagnostic.Code.EXPORT_UNSUPPORTED_RECIPE_TYPE, capability.reason(), List.of(change.id()), choice, "Choose a supported format/version or adapter; this recipe is not silently skipped"));
-      if (context.profile().preferredFormat() == ExportFormat.AUTO && supported.size() > 1)
-        diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.INFO, ExportDiagnostic.Code.EXPORT_AMBIGUOUS_CHOICE, "AUTO preference selected " + choice + "; alternatives=" + supported, List.of(change.id()), choice, "Review/choose format per recipe in the preview"));
+      planned.add(new PlannedRecipe(change,requested,resolved,resolution.capability(),resolution.alternatives(),
+          new ExportSourceMapping().resolve(change,context.originals(),context.projectFile(),context.blockedIds().contains(change.id())),
+          resolution.mechanism(),targets));
+      if(requested==ExportFormat.AUTO&&resolved.isPresent()&&resolution.alternatives().size()>1)
+        diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.INFO,ExportDiagnostic.Code.EXPORT_AMBIGUOUS_CHOICE,
+            "AUTO selected "+resolution.mechanism(),List.of(change.id()),resolved.orElseThrow(),
+            "Choose another supported format in Export Plan if needed"));
     }
     if (changes.size() > 10000 || changes.values().stream().flatMap(c -> c.replacement().stream()).mapToLong(r -> r.rawJson().getBytes(java.nio.charset.StandardCharsets.UTF_8).length).sum() > 16L * 1024 * 1024) {
       diagnostics.add(error(ExportDiagnostic.Code.EXPORT_INVALID_RECIPE, "Export input batch exceeds 10000 recipes / 16 MiB JSON; use a smaller profile selection", context));
       return new ExportPlan(request, planned, Map.of(), Map.of(), Set.of(), diagnostics);
     }
     if (planned.stream().filter(row -> row.change().metadata().containsKey(RecipeMigrationLink.PEER))
-            .anyMatch(row -> row.format()!=ExportFormat.KUBEJS || !row.capability().supported()
+            .anyMatch(row -> row.resolvedFormat().orElse(null)!=ExportFormat.KUBEJS || !row.capability().supported()
                     || !row.exportMode().equals(KubeJsRecipePlan.Mechanism.KUBEJS_JAVASCRIPT.name()))) {
       diagnostics.add(error(ExportDiagnostic.Code.EXPORT_INVALID_RECIPE,
               "Both changes in a machine replacement require the verified KubeJS JavaScript exporter",context));
@@ -121,9 +118,6 @@ public final class ExportPlanner {
     final var obsolete = new TreeSet<String>();
     try {
       final var target = ExportPaths.root(context.profile().targetDirectory());
-      final var source = context.modpack().selectedDirectory().toRealPath();
-      if ((target.startsWith(source)||target.startsWith(context.modpack().gameDirectory().toRealPath())) && !context.allowSourceDirectory())
-        throw new java.io.IOException("Writing into imported modpack requires explicit consent in this export session");
       final var previous = context.previousManifests().stream().filter(m -> m.profileId().equals(context.profile().id()) && m.targetDirectory().toAbsolutePath().normalize().equals(target)).reduce((a, b) -> b);
       final var owned = previous.map(ExportManifest::fileHashes).orElse(Map.of());
       owned.keySet().forEach(path -> ExportPaths.managed(context.profile().id(), path));
@@ -134,6 +128,7 @@ public final class ExportPlanner {
       obsolete.removeAll(files.keySet());
       final var touched = new TreeSet<>(files.keySet());
       touched.addAll(obsolete);
+      ExportPaths.requireSourceConsent(context,target,touched);
       artifacts.verifyTree(touched);
       for (final var path : touched) {
         SafeFiles.checkCancelled();
@@ -158,6 +153,9 @@ public final class ExportPlanner {
     }
     if (changes.isEmpty() && obsolete.isEmpty())
       diagnostics.add(error(ExportDiagnostic.Code.EXPORT_INVALID_RECIPE, "No saved changes or explicit copy selected", context));
+    if(context.stagingKubeJs())diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING,
+        ExportDiagnostic.Code.EXPORT_MISSING_DEPENDENCY,"Staging only. Install the verified KubeJS "+context.kubeJsVersion()
+            +" in the destination instance before loading scripts.",List.of(),ExportFormat.KUBEJS,"Test in an isolated instance with that dependency"));
     diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING, ExportDiagnostic.Code.EXPORT_RUNTIME_UNVERIFIED, "Dry Run/file generation does not validate loading in Minecraft. Other scripts and datapack priorities may change the result.", List.of(), context.profile().preferredFormat(), "Review and run an isolated runtime integration test before installing into a real instance"));
     final long problems=diagnostics.stream().filter(diagnostic->diagnostic.level()==ExportDiagnostic.Level.ERROR).count();
     if(problems==0)logger.info("Export plan validated: {} recipes, {} files, root {}",planned.size(),files.size(),context.profile().targetDirectory());
@@ -170,7 +168,28 @@ public final class ExportPlanner {
   }
 
   private ExportDiagnostic fileConflict(final String reason,final String path,final ExportContext context) {
-    return new ExportDiagnostic(ExportDiagnostic.Level.ERROR,ExportDiagnostic.Code.EXPORT_FILE_CONFLICT,
+    return new ExportDiagnostic(ExportDiagnostic.Level.ERROR,ExportDiagnostic.Code.FILE_ALREADY_EXISTS,
         reason+": "+path,List.of(),context.profile().preferredFormat(),"Choose a new target or review ownership and overwrite policy",path);
+  }
+
+  ExportTargetResolver.Inspection inspectTarget(final ExportRequest request,final RecipeChange change) {
+    final var resolution=formats.resolve(change,request);
+    if(resolution.resolved().isEmpty())
+      return new ExportTargetResolver.Inspection(ExportTargetResolver.State.FORMAT_UNRESOLVED,null,resolution.capability().reason());
+    return targetResolver.inspect(request.context().profile(),change,resolution.resolved().orElseThrow(),
+        resolution.mechanism().equals(KubeJsRecipePlan.Mechanism.KUBEJS_DATA.name()));
+  }
+
+  private ExportDiagnostic.Code resolutionError(final ExportFormatResolver.Resolution result) {
+    final String reason=result.capability().reason();
+    if(reason.contains("required mod is not installed"))return ExportDiagnostic.Code.KUBEJS_NOT_INSTALLED;
+    if(reason.contains("No verified GTCEu")||reason.contains("schema not confirmed")||reason.contains("Unsupported or missing KubeJS"))
+      return ExportDiagnostic.Code.KUBEJS_INTEGRATION_UNAVAILABLE;
+    if(reason.contains("Unverified property")||reason.contains("not export-verified"))
+      return ExportDiagnostic.Code.UNSUPPORTED_RECIPE_PROPERTY;
+    if(reason.contains("quarantined")||reason.contains("Original recipe definitions are missing"))
+      return ExportDiagnostic.Code.EXPORT_SOURCE_CONFLICT;
+    return result.requested()==ExportFormat.AUTO?ExportDiagnostic.Code.EXPORT_FORMAT_UNRESOLVED:
+        ExportDiagnostic.Code.EXPORT_UNSUPPORTED_RECIPE_TYPE;
   }
 }

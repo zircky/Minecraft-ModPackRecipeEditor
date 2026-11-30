@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
 
 public final class ExportTargetResolver {
     private static final Pattern RECIPE_DIRECTORY=Pattern.compile("(?:^|/)data/[^/]+/recipes(?:/.*)?$");
-    public enum State { READY, FILE_EXISTS, INVALID_FILENAME, INVALID_DIRECTORY, OUTSIDE_ROOT,
+    public enum State { READY, FILE_EXISTS, FORMAT_UNRESOLVED, INVALID_FILENAME, INVALID_DIRECTORY, OUTSIDE_ROOT,
         READ_ONLY, FORMAT_MISMATCH, RECIPE_ID_CONFLICT }
 
     public record Inspection(State state, Path path, String detail) {}
@@ -22,6 +22,7 @@ public final class ExportTargetResolver {
             super(message);
             this.state=state;
         }
+        State state() {return state;}
     }
 
     public String extension(final ExportFormat format, final boolean dataJson) {
