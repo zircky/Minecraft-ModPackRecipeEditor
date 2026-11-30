@@ -19,7 +19,7 @@ final class StatusBadge extends Label {
             case "SUPPORTED", "PARSED", "CREATED", "READY" -> "positive";
             case "PARTIALLY_SUPPORTED", "PARTIALLY_PARSED" -> "partial";
             case "UNSUPPORTED", "INVALID", "DELETED", "INVALID_FILENAME", "INVALID_DIRECTORY", "OUTSIDE_ROOT",
-                 "READ_ONLY", "FORMAT_MISMATCH", "RECIPE_ID_CONFLICT", "BLOCKED" -> "negative";
+                 "READ_ONLY", "FORMAT_MISMATCH", "FORMAT_UNRESOLVED", "RECIPE_ID_CONFLICT", "BLOCKED" -> "negative";
             case "MODIFIED" -> "modified";
             case "MIXED" -> "mixed";
             case "CONFLICT", "SOURCE CONFLICT", "FILE_EXISTS" -> "conflict";

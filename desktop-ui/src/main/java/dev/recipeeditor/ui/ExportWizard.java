@@ -40,13 +40,13 @@ public final class ExportWizard {
     private final ComboBox<KubeJsExportMode> kubeJsMode=new ComboBox<>(FXCollections.observableArrayList(KubeJsExportMode.values()));
     private final ComboBox<OverwritePolicy> overwrite = new ComboBox<>(FXCollections.observableArrayList(OverwritePolicy.values()));
     private final CheckBox sourceConsent = new CheckBox("Allow writing into the imported modpack for this export"), reviewed = new CheckBox("I reviewed generated files, replacements and removals");
+    private final CheckBox stageKubeJs = new CheckBox("Prepare scripts for a future KubeJS installation (staging only)");
     private final TableView<RecipeChange> changes = new TableView<>();
     private final TableView<PlannedRecipe> planned = new TableView<>();
-    private final ListView<String> files = new ListView<>();
-    private final TextArea content = area(), diagnostics = area();
+    private final TextArea diagnostics = area();
     private final TextArea provenanceDetails=area();
     private final ExportSourceMapping sourceMapping=new ExportSourceMapping();
-    private final Label counts = new Label(), status = new Label("Select saved changes, then build a preview. Unsaved edits are excluded.");
+    private final Label counts = new Label(), status = new Label("Select saved changes to prepare the export plan.");
     private final NotificationBanner notifications=new NotificationBanner();
     private final Button dryRun = new Button("Dry Run"), preview = new Button("Preview"), export = new Button("Export"), cancel = new Button("Cancel"), saveProfile = new Button("Save Profile");
     private final MenuButton open = new MenuButton("Open export folder");
@@ -68,10 +68,16 @@ public final class ExportWizard {
     private final Map<ResourceLocation,ExportTargetOverride> overrides=new HashMap<>();
     private Set<ResourceLocation> blockedRows=Set.of();
     private Set<String> conflictedTargets=Set.of();
+    private Map<ResourceLocation,PlannedRecipe> plannedById=Map.of();
+    private Map<ResourceLocation,List<ExportDiagnostic>> recipeDiagnostics=Map.of();
+    private boolean globallyBlocked;
     private final javafx.beans.property.BooleanProperty planReady=new javafx.beans.property.SimpleBooleanProperty();
     private final ExportTargetResolver resolver=new ExportTargetResolver();
     private final ExportTargetFields targetFields=new ExportTargetFields();
     private final PauseTransition foldersDelay=new PauseTransition(Duration.millis(280));
+    private final PauseTransition planDelay=new PauseTransition(Duration.millis(350));
+    private java.util.concurrent.CompletableFuture<ExportPlan> pendingPlan;
+    private long planRevision;
     private SuggestionsKey requestedFolders;
     private final ExportTargetPreview targetPreview;
     private final Label destination = new Label();
@@ -85,6 +91,11 @@ public final class ExportWizard {
     private boolean busy, loading;
     private final VBox settings = new VBox(8);
     private final TabPane tabs = new TabPane();
+    private RecipeDisplayNameResolver displayNames=new RecipeDisplayNameResolver(
+        new dev.recipeeditor.registry.RegistryIndex(List.of()),new RecipeTypeDisplayNameResolver());
+    private DiscoveryResult discovery;
+    private dev.recipeeditor.registry.TextureResourceService textures;
+    private String language=Locale.getDefault().getLanguage().equals("ru")?"ru_ru":"en_us";
 
     public ExportWizard(final Window owner, final RecipeExportService service, final ModpackDefinition modpack,
             final RecipeIndex originals, final RecipeChangeSet saved, final Path project, final Set<ResourceLocation> blocked,
@@ -102,7 +113,7 @@ public final class ExportWizard {
         updateVersion();
         this.blocked=Set.copyOf(blocked); this.workspace=workspace; this.copies=List.copyOf(copies); this.openDirectory=openDirectory;
         this.gregTechSchemas=Map.copyOf(gregTechSchemas);
-        targetPreview=new ExportTargetPreview(service,this::probe);
+        targetPreview=new ExportTargetPreview();
         stage.initOwner(owner); stage.initModality(Modality.WINDOW_MODAL); stage.setTitle("Recipe Export Wizard — saved project changes");
         kubeJsMode.setValue(KubeJsExportMode.AUTO);format.setValue(initialFormat); overwrite.setValue(OverwritePolicy.REFUSE);
         profiles.setCellFactory(list -> profileCell()); profiles.setButtonCell(profileCell());
@@ -127,12 +138,21 @@ public final class ExportWizard {
         targetFields.extension(resolver.extension(targetKind.getValue().format,targetKind.getValue().json));
         targetFields.onChange(this::targetEdited);
         foldersDelay.setOnFinished(event->refreshSuggestions());
+        planDelay.setOnFinished(event->buildPreview(false,false));
         HBox.setHgrow(target,Priority.ALWAYS);
+        final var kubeSettings=new HBox(8,new Label("KubeJS mode"),kubeJsMode);
+        kubeSettings.visibleProperty().bind(format.valueProperty().isEqualTo(ExportFormat.AUTO)
+            .or(format.valueProperty().isEqualTo(ExportFormat.KUBEJS)));
+        kubeSettings.managedProperty().bind(kubeSettings.visibleProperty());
+        final var advanced=new TitledPane("Advanced",new FlowPane(8,6,kubeSettings,new Label("Namespace suggestion"),namespace,version));
+        advanced.setExpanded(false);
+        stageKubeJs.setVisible(modpack.mods().stream().noneMatch(mod->mod.metadata().id().equals("kubejs")));
+        stageKubeJs.managedProperty().bind(stageKubeJs.visibleProperty());
         settings.getChildren().addAll(new HBox(8,new Label("Profile"),profiles,fresh,duplicateProfile,removeProfile,new Label("Name"),name),
                 new HBox(8,new Label("Root folder"),target,browse),
-                new FlowPane(8,6,new Label("Format"),format,new Label("KubeJS mode"),kubeJsMode,new Label("Overwrite"),overwrite),
-                new FlowPane(8,6,new Label("Target defaults"),targetKind,new Label("Datapack namespace"),namespace,version),
-                targetFields,targetPreview,destination,sourceConsent);
+                new FlowPane(8,6,new Label("Export format"),format,new Label("Overwrite"),overwrite),
+                new HBox(8,new Label("Target defaults for"),targetKind),
+                targetFields,targetPreview,destination,sourceConsent,stageKubeJs,advanced);
         name.textProperty().addListener((o,a,b)->invalidate());
         target.textProperty().addListener((o,a,b)->{invalidate();rescheduleFolders();});
         namespace.textProperty().addListener((o,a,b)->{invalidate();rescheduleFolders();});
@@ -140,23 +160,24 @@ public final class ExportWizard {
         format.valueProperty().addListener((o,a,b)->{if(!loading&&b!=null)targetKind.setValue(kindFor(b));invalidate();});
         overwrite.valueProperty().addListener((o,a,b)->invalidate());
         sourceConsent.selectedProperty().addListener((o,a,b)->invalidate());
+        stageKubeJs.selectedProperty().addListener((o,a,b)->invalidate());
         kubeJsMode.valueProperty().addListener((o,a,b)->{
             if(!loading&&(format.getValue()==ExportFormat.KUBEJS||format.getValue()==ExportFormat.AUTO))targetKind.setValue(kindFor(format.getValue()));
             invalidate();
         });
-        tabs.getTabs().addAll(tab("Changes",changeSelection(selection)),tab("Plan / format choice",planTable()),tab("Generated files",filePreview()),tab("Diagnostics",diagnostics));
+        tabs.getTabs().addAll(tab("Changes",changeSelection(selection)),tab("Export Plan",planTable()),tab("Diagnostics",diagnostics));
         tabs.getTabs().add(tab("Sources / provenance",provenanceDetails));
         changes.getSelectionModel().selectedItemProperty().addListener((o,a,b)->{
             provenanceDetails.setText(b==null?"Select a change to inspect all definitions":provenance(b).describe());
-            targetPreview.refresh();
+            showTarget();
         });
         planned.getSelectionModel().selectedItemProperty().addListener((o,a,b)->{
             if(b!=null)provenanceDetails.setText(b.provenance().describe());
-            targetPreview.refresh();
+            showTarget();
         });
-        tabs.getSelectionModel().selectedIndexProperty().addListener((o,a,b)->targetPreview.refresh());
+        tabs.getSelectionModel().selectedIndexProperty().addListener((o,a,b)->showTarget());
         if(changes.getSelectionModel().getSelectedItem()!=null)provenanceDetails.setText(provenance(changes.getSelectionModel().getSelectedItem()).describe());
-        dryRun.setOnAction(e->buildPreview(false)); preview.setOnAction(e->buildPreview(true)); export.setOnAction(e->apply());
+        dryRun.setOnAction(e->buildPreview(true,false)); preview.setOnAction(e->buildPreview(true,true)); export.setOnAction(e->apply());
         saveProfile.setOnAction(e->saveProfile()); open.setDisable(true);
         cancel.setOnAction(e->{if(operation!=null) {if(operation.cancel()) status.setText("Cancellation requested before file application");} else if(!busy) stage.close();});
         reviewed.selectedProperty().addListener((o,a,b)->updateButtons()); progress.setMaxWidth(Double.MAX_VALUE);
@@ -166,14 +187,22 @@ public final class ExportWizard {
         final var root = new BorderPane(tabs,settings,null,bottom,null); root.getStyleClass().add("workspace-view"); BorderPane.setMargin(tabs,new Insets(12,0,12,0));
         final var scene = new Scene(root,1120,780); new UiTheme().apply(scene); stage.setScene(scene);
         stage.setOnCloseRequest(e->{if(busy) {e.consume(); if(operation!=null&&!operation.applying()) operation.cancel(); status.setText("Wait for the active operation to finish; cancellation is disabled during file application.");}});
-        stage.setOnHidden(event->{targetPreview.stop();foldersDelay.stop();requestedFolders=null;});
+        stage.setOnHidden(event->{cancelPlan();foldersDelay.stop();requestedFolders=null;});
         stage.setMinWidth(900); stage.setMinHeight(600);
         workspace.profiles().stream().filter(profile->profile.id().equals(workspace.selectedProfileId()))
             .findFirst().ifPresent(profile->selectLoaded(profile,initialFormat));
         updateDestination();
         updateButtons();
     }
-    public void show() { stage.show(); targetPreview.refresh();foldersDelay.playFromStart(); }
+    ExportWizard presentation(final DiscoveryResult discovery,final RecipeDisplayNameResolver displayNames,
+                              final String language,final dev.recipeeditor.registry.TextureResourceService textures) {
+        this.discovery=discovery;
+        this.displayNames=displayNames;
+        this.language=language;
+        this.textures=textures;
+        return this;
+    }
+    public void show() { stage.show(); invalidate();foldersDelay.playFromStart(); }
     private VBox changeSelection(final Set<ResourceLocation> selection) {
         final var rows = FXCollections.observableArrayList(saved.changes().values()); final var visible = new FilteredList<>(rows);
         changes.setItems(visible); changes.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
@@ -202,15 +231,14 @@ public final class ExportWizard {
     private String sourceMods(final RecipeChange c) {return mods(c).isEmpty()?"UNKNOWN":String.join(", ",mods(c));}
     private String recipeTypes(final RecipeChange c) {return definitions(c).stream().map(r->r.type().displayId()).distinct().collect(Collectors.joining(", "));}
     private void updateCounts() {final var selected=changes.getSelectionModel().getSelectedItems(); counts.setText("Created: "+selected.stream().filter(c->c.type()==RecipeChangeType.CREATE).count()+"   Modified: "+selected.stream().filter(c->c.type()==RecipeChangeType.UPDATE).count()+"   Deleted: "+selected.stream().filter(c->c.type()==RecipeChangeType.DELETE).count()+"   Explicit unchanged copies: "+copies.size());}
-    private SplitPane filePreview() {files.getSelectionModel().selectedItemProperty().addListener((o,a,b)->{content.setText(plan==null||b==null?"":plan.files().getOrDefault(b,"This previously generated file will be removed after its ownership hash is rechecked."));content.positionCaret(0);}); return new SplitPane(files,content);}
     private VBox planTable() {
         planned.setId("export-plan-table");
         planned.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
-        planned.getColumns().add(column("Result",this::resultName,138));
+        planned.getColumns().add(resultColumn());
         planned.getColumns().add(column("Recipe ID",p->p.change().id().toString(),200));
         planned.getColumns().add(column("Change",p->p.change().type().name(),80));
-        planned.getColumns().add(column("Format",this::formatName,132));
-        final var targetColumn=column("Target File",(PlannedRecipe row)->String.join("; ",row.targetFiles()),307);
+        planned.getColumns().add(column("Format",ExportWizard::formatName,132));
+        final var targetColumn=column("Target File",(PlannedRecipe row)->row.targetFiles().isEmpty()?"Unavailable":String.join("; ",row.targetFiles()),307);
         targetColumn.setCellFactory(view->new TableCell<>() {
             private final Tooltip targetTip=new Tooltip();
             {
@@ -222,7 +250,8 @@ public final class ExportWizard {
             @Override protected void updateItem(final String value,final boolean empty) {
                 super.updateItem(value,empty);
                 setText(empty?null:value);
-                targetTip.setText(value);
+                final var row=getIndex()>=0&&getIndex()<planned.getItems().size()?planned.getItems().get(getIndex()):null;
+                targetTip.setText(row==null?value:value+"\n"+details(row));
                 setTooltip(empty||value==null?null:targetTip);
             }
         });
@@ -232,11 +261,22 @@ public final class ExportWizard {
             ()->rowStatus(value.getValue()),planReady));
         plannedStatus.setCellFactory(view->new TableCell<>() {
             private final StatusBadge badge=new StatusBadge();
+            {
+                setOnMouseClicked(event->{
+                    if(event.getClickCount()==2&&getTableRow()!=null&&getTableRow().getItem()!=null
+                        &&Set.of("BLOCKED","CONFLICT").contains(rowStatus(getTableRow().getItem()))) {
+                        final var selected=getTableRow().getItem();
+                        tabs.getSelectionModel().select(2);
+                        final int offset=diagnostics.getText().indexOf(selected.change().id().toString());
+                        if(offset>=0)diagnostics.positionCaret(offset);
+                    }
+                });
+            }
             @Override protected void updateItem(final String value,final boolean empty) {
                 super.updateItem(value,empty);
                 if(empty||value==null){setGraphic(null);return;}
                 final var row=getIndex()>=0&&getIndex()<planned.getItems().size()?planned.getItems().get(getIndex()):null;
-                badge.update("Export status",value,row==null?"":row.capability().reason());
+                badge.update("Export status",value,row==null?"":details(row));
                 setGraphic(badge);
             }
         });
@@ -254,26 +294,54 @@ public final class ExportWizard {
         return new VBox(6,new HBox(8,edit,reset),planned);
     }
 
-    private String resultName(final PlannedRecipe row) {
-        return definitions(row.change()).stream().flatMap(recipe->recipe.outputs().stream())
-            .filter(RecipeOutput.Fixed.class::isInstance).map(RecipeOutput.Fixed.class::cast)
-            .map(output->output.id().toString()).distinct().limit(2).collect(Collectors.joining(", "));
+    private TableColumn<PlannedRecipe,PlannedRecipe> resultColumn() {
+        final var column=new TableColumn<PlannedRecipe,PlannedRecipe>("Result");
+        column.setPrefWidth(155);
+        column.setCellValueFactory(value->new javafx.beans.property.ReadOnlyObjectWrapper<>(value.getValue()));
+        column.setCellFactory(view->new TableCell<>() {
+            private final Label name=new Label();
+            @Override protected void updateItem(final PlannedRecipe row,final boolean empty) {
+                super.updateItem(row,empty);
+                setGraphic(null);
+                if(empty||row==null)return;
+                final var recipes=definitions(row.change());
+                if(recipes.isEmpty()){name.setText("Unknown result");setGraphic(name);return;}
+                final var display=displayNames.resolve(recipes.getFirst(),language);
+                name.setText(display.name());
+                setGraphic(name);
+                if(discovery==null||display.previewOutput().isEmpty())return;
+                final var output=display.previewOutput().orElseThrow();
+                discovery.registry().find(output.id()).stream().filter(entry->entry.kind()==output.kind()).findFirst().ifPresent(entry->{
+                    final var label=new Label(display.name());
+                    final var picture=new ResourcePreview(entry,discovery,textures,24,()->getItem()==row,ignored->{},output.nbt(),false);
+                    picture.localize(label,language,"");
+                    setGraphic(new HBox(6,picture,label));
+                });
+            }
+        });
+        return column;
     }
 
-    private String formatName(final PlannedRecipe row) {
+    private String details(final PlannedRecipe row) {
+        final String formats="Requested: "+row.requestedFormat()+" · Resolved: "+formatName(row);
+        final var issues=recipeDiagnostics.getOrDefault(row.change().id(),List.of());
+        return formats+"\n"+(issues.isEmpty()?row.capability().reason():describe(issues));
+    }
+
+    static String formatName(final PlannedRecipe row) {
         return switch(row.exportMode()) {
             case "KUBEJS_DATA" -> "KubeJS JSON";
             case "KUBEJS_JAVASCRIPT" -> "KubeJS JavaScript";
             case "DATAPACK" -> "Datapack JSON";
             case "CRAFTTWEAKER" -> "CraftTweaker";
-            default -> row.format().name();
+            default -> row.resolvedFormat().map(Enum::name).orElse("Unresolved");
         };
     }
 
     private String rowStatus(final PlannedRecipe row) {
         if(plan==null)return "PENDING";
         if(row.targetFiles().stream().anyMatch(conflictedTargets::contains))return "CONFLICT";
-        if(!row.capability().supported()||row.targetFiles().isEmpty()||blockedRows.contains(row.change().id()))return "BLOCKED";
+        if(globallyBlocked||!row.capability().supported()||row.targetFiles().isEmpty()||blockedRows.contains(row.change().id()))return "BLOCKED";
         return row.targetFiles().stream().anyMatch(file->!plan.expectedHashes().getOrDefault(file,"").isEmpty())
             ?"FILE_EXISTS":"READY";
     }
@@ -298,12 +366,12 @@ public final class ExportWizard {
             final var replacement=new HashMap<>(overrides);
             final var override=overrideFor(first,formats.getValue(),fields.target(),rows.size()>1);
             replacement.put(first.change().id(),override);
-            final var kind=overrideKind(override.format(),first);
-            return new ExportTargetPreview.Probe(profile(replacement),first.change(),kind.format,kind.json);
+            return new ExportTargetPreview.Probe(request(replacement),first.change());
         });
         final Runnable selectFormat=()->{
             final var kind=overrideKind(formats.getValue(),first);
             fields.extension(resolver.extension(kind.format,kind.json));
+            updateDefaultHints(fields,kind,first.change().id());
             live.refresh();
             try {
                 final var current=profile();
@@ -333,8 +401,8 @@ public final class ExportWizard {
     }
 
     private TargetKind overrideKind(final ExportFormat choice,final PlannedRecipe row) {
-        final var format=choice==ExportFormat.AUTO?row.format():choice;
-        if(format==ExportFormat.KUBEJS&&row.format()==ExportFormat.KUBEJS)
+        final var format=choice==ExportFormat.AUTO?row.resolvedFormat().orElse(row.requestedFormat()):choice;
+        if(format==ExportFormat.KUBEJS&&row.resolvedFormat().orElse(null)==ExportFormat.KUBEJS)
             return row.exportMode().equals(KubeJsRecipePlan.Mechanism.KUBEJS_DATA.name())?TargetKind.DATA:TargetKind.SCRIPT;
         return kindFor(format);
     }
@@ -377,6 +445,7 @@ public final class ExportWizard {
         overrides.clear();
         overrides.putAll(profile.targets().overrides());
         sourceConsent.setSelected(false);
+        stageKubeJs.setSelected(false);
         targetKind.setValue(kindFor(format.getValue()));
         loading=false;
         showDefaults();
@@ -452,7 +521,7 @@ public final class ExportWizard {
         final var kind=targetKind.getValue();
         targetFields.target(defaultTarget(kind));
         targetFields.extension(resolver.extension(kind.format,kind.json));
-        targetPreview.refresh();
+        showTarget();
         foldersDelay.playFromStart();
     }
 
@@ -491,78 +560,146 @@ public final class ExportWizard {
         } catch (IllegalArgumentException invalid) {destination.setText("Choose a valid absolute root directory.");}
     }
 
-    private ExportTargetPreview.Probe probe() {
-        final var selected=planned.getSelectionModel().getSelectedItem();
-        if(tabs.getSelectionModel().getSelectedIndex()==1&&selected!=null) {
-            final var override=overrides.get(selected.change().id());
-            final var choice=override==null||override.format()==ExportFormat.AUTO?selected.format():override.format();
-            final boolean json=choice==ExportFormat.DATAPACK||choice==ExportFormat.KUBEJS
-                &&selected.exportMode().equals(KubeJsRecipePlan.Mechanism.KUBEJS_DATA.name());
-            return new ExportTargetPreview.Probe(profile(),selected.change(),choice,json);
+    private void showTarget() {
+        final var plannedSelection=planned.getSelectionModel().getSelectedItem();
+        final var selected=changes.getSelectionModel().getSelectedItem();
+        final var row=tabs.getSelectionModel().getSelectedIndex()==1?plannedSelection:
+            selected==null?plannedSelection:plannedById.get(selected.id());
+        final var id=row!=null?row.change().id():selected!=null?selected.id():null;
+        updateDefaultHints(targetFields,targetKind.getValue(),id);
+        if(plan==null)return;
+        if(row==null) {
+            targetPreview.show(globallyBlocked?"BLOCKED":"UNKNOWN",globallyBlocked
+                ? "Export plan blocked. See Diagnostics." : "Select a recipe to see its target.");
+            return;
         }
-        final var change=changes.getSelectionModel().getSelectedItem();
-        final var sample=change!=null?change:copies.isEmpty()?null:copyChange(copies.getFirst());
-        final var kind=targetKind.getValue();
-        return sample==null?null:new ExportTargetPreview.Probe(profile(),sample,kind.format,kind.json);
+        final String state=rowStatus(row);
+        if(row.targetFiles().isEmpty()){
+            final var issues=recipeDiagnostics.getOrDefault(row.change().id(),List.of());
+            final String reason=issues.isEmpty()?row.capability().reason():issues.getFirst().message();
+            targetPreview.show("BLOCKED",reason.lines().findFirst().orElse("See Diagnostics"));
+            return;
+        }
+        final var path=plan.request().context().profile().targetDirectory().resolve(row.targetFiles().getFirst()).normalize();
+        final String description=state.equals("CONFLICT")||state.equals("FILE_EXISTS")
+            ?" · Existing file · "+plan.request().context().profile().overwritePolicy()
+            :state.equals("BLOCKED")?" · See Diagnostics":" · "+formatName(row);
+        targetPreview.show(state,path+description);
     }
 
-    private RecipeChange copyChange(final RecipeDefinition copy) {
-        return new RecipeChange(copy.id(),RecipeChangeType.CREATE,List.of(),List.of(copy),java.time.Instant.EPOCH,Map.of());
+    private void updateDefaultHints(final ExportTargetFields fields,final TargetKind kind,final ResourceLocation id) {
+        try {
+            fields.defaults(id==null||kind==null?"":resolver.defaultPath(profile(),id,kind.format,kind.json));
+        } catch(IllegalArgumentException invalid){fields.defaults("");}
     }
 
-    private ExportRequest request() {final var context=new ExportContext(modpack,originals,saved,project,profile(),workspace.manifests(),blocked,sourceConsent.isSelected(),gregTechSchemas);return new ExportRequest(context,changes.getSelectionModel().getSelectedItems().stream().map(RecipeChange::id).collect(Collectors.toSet()),Map.of(),copies);}
+    private ExportRequest request(final Map<ResourceLocation,ExportTargetOverride> selectedOverrides) {
+        final var context=new ExportContext(modpack,originals,saved,project,profile(selectedOverrides),
+            workspace.manifests(),blocked,sourceConsent.isSelected(),gregTechSchemas,stageKubeJs.isSelected());
+        return new ExportRequest(context,changes.getSelectionModel().getSelectedItems().stream().map(RecipeChange::id)
+            .collect(Collectors.toSet()),Map.of(),copies);
+    }
     private record Preview(ExportPlan plan,long creates,long updates,long unchanged,long conflicts,
-                           Set<ResourceLocation> blocked,Set<String> conflictedTargets,String formats) {
+                           Set<ResourceLocation> blocked,Set<String> conflictedTargets,String formats,
+                           Map<ResourceLocation,List<ExportDiagnostic>> recipeDiagnostics,boolean globallyBlocked) {
         private Preview(final ExportPlan plan) {
             this(plan,plan.newFileCount(),plan.updatedFileCount(),plan.unchangedFileCount(),
                 plan.diagnostics().stream().filter(d->d.level()==ExportDiagnostic.Level.ERROR
-                    &&d.code()==ExportDiagnostic.Code.EXPORT_FILE_CONFLICT).count(),
+                    &&conflict(d)).count(),
                 plan.diagnostics().stream().filter(d->d.level()==ExportDiagnostic.Level.ERROR)
                     .flatMap(d->d.recipeIds().stream()).collect(Collectors.toUnmodifiableSet()),
                 plan.diagnostics().stream().filter(d->d.level()==ExportDiagnostic.Level.ERROR
-                    &&d.code()==ExportDiagnostic.Code.EXPORT_FILE_CONFLICT)
+                    &&conflict(d))
                     .map(ExportDiagnostic::target).filter(path->!path.isEmpty()).collect(Collectors.toUnmodifiableSet()),
-                plan.recipes().stream().collect(Collectors.groupingBy(PlannedRecipe::exportMode,TreeMap::new,Collectors.counting())).toString());
+                plan.recipes().stream().filter(row->row.resolvedFormat().isPresent())
+                    .collect(Collectors.groupingBy(ExportWizard::formatName,TreeMap::new,Collectors.counting()))
+                    .entrySet().stream().map(entry->entry.getKey()+" ("+entry.getValue()+")").collect(Collectors.joining(", ")),
+                plan.diagnostics().stream().flatMap(diagnostic->diagnostic.recipeIds().stream().map(id->Map.entry(id,diagnostic)))
+                    .collect(Collectors.groupingBy(Map.Entry::getKey,Collectors.mapping(Map.Entry::getValue,Collectors.toList()))),
+                plan.diagnostics().stream().anyMatch(diagnostic->diagnostic.level()==ExportDiagnostic.Level.ERROR
+                    &&diagnostic.recipeIds().isEmpty()&&diagnostic.target().isEmpty()));
+        }
+        private static boolean conflict(final ExportDiagnostic diagnostic) {
+            return diagnostic.code()==ExportDiagnostic.Code.EXPORT_FILE_CONFLICT
+                ||diagnostic.code()==ExportDiagnostic.Code.FILE_ALREADY_EXISTS;
         }
     }
 
     private Preview lastPreview;
 
-    private void buildPreview(final boolean showFiles) {
+    private void buildPreview(final boolean manual,final boolean showFiles) {
+        if(busy)return;
+        cancelPlan();
+        final long revision=planRevision;
         try {
-            final var request=request();
-            setBusy(true);
-            status.setText("Validating saved changes and generating preview…");
-            progress.setProgress(-1);
-            service.dryRun(request).thenApply(Preview::new).whenComplete((result,error)->Platform.runLater(()->{
-                setBusy(false);
+            final var request=request(overrides);
+            if(manual){setBusy(true);progress.setProgress(-1);}
+            status.setText("Checking the export plan…");
+            pendingPlan=service.dryRun(request);
+            pendingPlan.thenApply(Preview::new).whenComplete((result,error)->Platform.runLater(()->{
+                if(revision!=planRevision)return;
+                pendingPlan=null;
+                if(manual)setBusy(false);
                 progress.setProgress(0);
-                if(error!=null){failed(error);return;}
-                showPlan(result,showFiles);
+                if(error!=null){previewFailed(error,manual);return;}
+                showPlan(result,manual);
+                if(showFiles&&!result.plan().files().isEmpty())
+                    new ExportPreviewDialog(stage,result.plan(),planned.getSelectionModel().getSelectedItem()).show();
             }));
-        }catch(RuntimeException invalid){failed(invalid);}
+        }catch(RuntimeException invalid){previewFailed(invalid,manual);}
     }
 
-    private void showPlan(final Preview preview,final boolean showFiles) {
+    private void previewFailed(final Throwable error,final boolean manual) {
+        plan=null;
+        planReady.set(false);
+        reviewed.setSelected(false);
+        if(manual){failed(error);return;}
+        targetPreview.show("BLOCKED",Objects.toString(error.getMessage(),"Invalid export settings"));
+        status.setText("Export settings need attention.");
+        updateButtons();
+    }
+
+    private void cancelPlan() {
+        planDelay.stop();
+        planRevision++;
+        if(pendingPlan!=null){pendingPlan.cancel(false);pendingPlan=null;}
+    }
+
+    private void showPlan(final Preview preview,final boolean manual) {
+        final var before=plan;
         lastPreview=preview;
         plan=preview.plan();
+        if(before==null||!before.request().equals(plan.request())||!before.files().equals(plan.files())
+            ||!before.expectedHashes().equals(plan.expectedHashes())||!before.obsoleteFiles().equals(plan.obsoleteFiles()))
+            reviewed.setSelected(false);
         blockedRows=preview.blocked();
         conflictedTargets=preview.conflictedTargets();
-        reviewed.setSelected(false);
+        recipeDiagnostics=preview.recipeDiagnostics();
+        globallyBlocked=preview.globallyBlocked();
+        plannedById=plan.recipes().stream().collect(Collectors.toMap(row->row.change().id(),row->row));
+        final var oldSelection=planned.getSelectionModel().getSelectedItems().stream()
+            .map(row->row.change().id()).collect(Collectors.toSet());
         planReady.set(true);
         planned.getItems().setAll(plan.recipes());
-        planned.getSelectionModel().selectFirst();
-        files.getItems().setAll(plan.files().keySet());
-        files.getItems().addAll(plan.obsoleteFiles().stream().sorted().toList());
-        files.getSelectionModel().selectFirst();
-        if(files.getItems().isEmpty())content.setText("No generated files. See Diagnostics.");
-        diagnostics.setText(describe(plan.diagnostics())+"\n\nValidated file hashes:\n"+plan.expectedHashes()+"\n\nRemovals:\n"+plan.obsoleteFiles());
+        planned.getSelectionModel().clearSelection();
+        for(int index=0;index<planned.getItems().size();index++)
+            if(oldSelection.contains(planned.getItems().get(index).change().id()))planned.getSelectionModel().select(index);
+        if(planned.getSelectionModel().isEmpty())planned.getSelectionModel().selectFirst();
+        final String unresolved=plan.recipes().stream().filter(row->row.resolvedFormat().isEmpty())
+            .map(row->row.change().id()+" · Requested: "+row.requestedFormat()+" · Resolved: Unresolved")
+            .collect(Collectors.joining("\n"));
+        diagnostics.setText((unresolved.isEmpty()?"":unresolved+"\n\n")+describe(plan.diagnostics())
+            +"\n\nValidated paths:\n"+String.join("\n",plan.expectedHashes().keySet())+"\n\nRemovals:\n"+plan.obsoleteFiles());
         final long blockedCount=plan.recipes().stream().filter(row->Set.of("BLOCKED","CONFLICT").contains(rowStatus(row))).count();
-        status.setText(plan.recipes().size()+" recipes · "+preview.creates()+" new · "+preview.updates()+" to update · "
-            +preview.unchanged()+" unchanged · "+plan.obsoleteFiles().size()+" to remove · "+preview.conflicts()+" conflicts · "
-            +blockedCount+" blocked\n"+preview.formats()+" · "+plan.request().context().profile().overwritePolicy()
+        final long updates=plan.recipes().stream().filter(row->row.change().type()==RecipeChangeType.UPDATE).count();
+        status.setText(plan.recipes().size()+" recipes · "+updates+" updates · "+plan.files().size()+" target files · "
+            +preview.creates()+" new · "+preview.updates()+" replaced · "+preview.unchanged()+" unchanged · "
+            +plan.obsoleteFiles().size()+" to remove · "+preview.conflicts()+" conflicts · "+blockedCount+" blocked\n"
+            +(preview.formats().isEmpty()?"No resolved formats":preview.formats())+" · Overwrite: "+plan.request().context().profile().overwritePolicy()
+            +(plan.request().context().stagingKubeJs()?" · Staging only. KubeJS installation required.":"")
             +(plan.valid()?" · Review generated files before Export.":" · Resolve errors in Diagnostics."));
-        tabs.getSelectionModel().select(showFiles?2:1);
+        if(manual)tabs.getSelectionModel().select(1);
+        showTarget();
         updateButtons();
     }
 
@@ -591,7 +728,7 @@ public final class ExportWizard {
         operation.result().whenComplete((result,error)->Platform.runLater(()->{operation=null;if(error!=null){setBusy(false);failed(error);return;}diagnostics.appendText("\n\nRESULT: "+result.status()+"\n"+describe(result.diagnostics()));status.setText(result.status()==ExportResult.Status.SUCCESS
             ?"Export completed · "+lastPreview.plan().recipes().size()+" recipes · "+lastPreview.creates()+" files created · "
                 +lastPreview.updates()+" updated · "+lastPreview.unchanged()+" unchanged"
-            :result.status()+" — see Diagnostics for the write or recovery report.");progress.setProgress(result.status()==ExportResult.Status.SUCCESS?1:0);open.setDisable(result.status()!=ExportResult.Status.SUCCESS);reviewed.setSelected(false);export.setDisable(true);tabs.getSelectionModel().select(3);
+            :result.status()+" — see Diagnostics for the write or recovery report.");progress.setProgress(result.status()==ExportResult.Status.SUCCESS?1:0);open.setDisable(result.status()!=ExportResult.Status.SUCCESS);reviewed.setSelected(false);export.setDisable(true);tabs.getSelectionModel().select(2);
             if(result.status()==ExportResult.Status.SUCCESS)showResultDirectories(lastPreview.plan());
             // Ownership information must be refreshed before the next export in this window.
             notifications.show(result.status()==ExportResult.Status.SUCCESS?NotificationBanner.Kind.SUCCESS:result.status()==ExportResult.Status.CANCELLED?NotificationBanner.Kind.INFO:NotificationBanner.Kind.ERROR,status.getText());
@@ -611,18 +748,20 @@ public final class ExportWizard {
     private String describe(final List<ExportDiagnostic> entries) {return entries.stream().map(d->d.level()+" "+d.code()+" "+d.recipeIds()+" ["+d.format()+"]\n"+d.message()+"\nAction: "+d.suggestedAction()).collect(Collectors.joining("\n\n"));}
     private void invalidate() {
         if(loading)return;
+        cancelPlan();
         plan=null;
         planReady.set(false);
         reviewed.setSelected(false);
         open.setDisable(true);
-        status.setText("Settings or selection changed. Rebuild Preview before Export.");
+        status.setText("Checking the export plan…");
         updateDestination();
-        targetPreview.refresh();
+        targetPreview.show("PENDING","Checking target path…");
+        if(stage.isShowing()&&!busy)planDelay.playFromStart();
         updateButtons();
     }
     private void setBusy(final boolean value) {busy=value;settings.setDisable(value);tabs.getTabs().getFirst().getContent().setDisable(value);planned.setDisable(value);updateButtons();}
     private void updateButtons() {dryRun.setDisable(busy);preview.setDisable(busy);saveProfile.setDisable(busy);removeProfile.setDisable(busy||profiles.getValue()==null);duplicateProfile.setDisable(busy);export.setDisable(busy||plan==null||!plan.valid()||!reviewed.isSelected());reviewed.setDisable(busy||plan==null);cancel.setDisable(busy&&operation==null);}
-    private void failed(final Throwable error) {Throwable root=error;while(root.getCause()!=null)root=root.getCause();status.setText("Export operation failed: "+root.getMessage());diagnostics.setText(root.toString());notifications.show(NotificationBanner.Kind.ERROR,"Export operation failed. Review Diagnostics before retrying.");tabs.getSelectionModel().select(3);}
+    private void failed(final Throwable error) {Throwable root=error;while(root.getCause()!=null)root=root.getCause();status.setText("Export operation failed: "+root.getMessage());diagnostics.setText(root.toString());notifications.show(NotificationBanner.Kind.ERROR,"Export operation failed. Review Diagnostics before retrying.");tabs.getSelectionModel().select(2);}
     private <T> TableColumn<T,String> column(final String title,final java.util.function.Function<T,String> text,final int width) {final var c=new TableColumn<T,String>(title);c.setCellValueFactory(value->new ReadOnlyStringWrapper(text.apply(value.getValue())));c.setPrefWidth(width);return c;}
     private ListCell<ExportProfile> profileCell() {return new ListCell<>() {@Override protected void updateItem(final ExportProfile p,final boolean empty){super.updateItem(p,empty);setText(empty||p==null?null:p.name());}};}
     private TextArea area() {final var result=new TextArea();result.setEditable(false);return result;}

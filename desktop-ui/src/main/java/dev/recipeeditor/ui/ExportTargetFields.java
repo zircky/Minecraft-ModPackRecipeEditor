@@ -19,13 +19,11 @@ final class ExportTargetFields extends HBox {
         super(8);
         folder.setId("export-target-folder");
         folder.setEditable(true);
-        folder.setPromptText("Format default");
         folder.setAccessibleText("Target folder relative to export root");
         folder.setMaxWidth(Double.MAX_VALUE);
         folder.setMinWidth(100);
         HBox.setHgrow(folder,Priority.ALWAYS);
         name.setId("export-file-name");
-        name.setPromptText("Format default");
         name.setAccessibleText("File name or template");
         name.setPrefColumnCount(19);
         name.setMinWidth(100);
@@ -56,6 +54,21 @@ final class ExportTargetFields extends HBox {
 
     void extension(final String value) {
         extension.setText(value);
+    }
+
+    void defaults(final String relativePath) {
+        final boolean previous=loading;
+        final String entered=folder.getEditor().getText();
+        loading=true;
+        try {
+            final int slash=relativePath.lastIndexOf('/');
+            final int extension=relativePath.lastIndexOf('.');
+            folder.setPromptText(relativePath.isEmpty()?"":slash<0?".":relativePath.substring(0,slash));
+            name.setPromptText(relativePath.substring(slash+1,extension>slash?extension:relativePath.length()));
+            if(!entered.equals(folder.getEditor().getText()))folder.getEditor().setText(entered);
+        } finally {
+            loading=previous;
+        }
     }
 
     void suggestions(final List<String> values) {

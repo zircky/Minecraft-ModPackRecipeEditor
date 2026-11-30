@@ -31,6 +31,10 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   private final RecipeTypeDisplayNameResolver typeNames=new RecipeTypeDisplayNameResolver();
   private RecipeDisplayNameResolver displayNames;
   private final Map<RecipeDefinition,RecipeDisplayNameResolver.Display> displayCache=new IdentityHashMap<>();
+
+  ExportWizard exportPresentation(final ExportWizard wizard,final dev.recipeeditor.registry.TextureResourceService textures) {
+    return wizard.presentation(editorDiscovery,displayNames,language.getValue(),textures);
+  }
   private final ComboBox<String> language=new ComboBox<>();
   private Set<ResourceLocation> runtimeIds = Set.of();
   private final TextField search = new TextField();

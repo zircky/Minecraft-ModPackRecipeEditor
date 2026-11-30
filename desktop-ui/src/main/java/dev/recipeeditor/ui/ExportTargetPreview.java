@@ -14,7 +14,7 @@ import javafx.scene.layout.Region;
 import javafx.util.Duration;
 
 final class ExportTargetPreview extends HBox {
-    record Probe(ExportProfile profile,RecipeChange change,ExportFormat format,boolean json) {}
+    record Probe(ExportRequest request,RecipeChange change) {}
 
     private final StatusBadge badge=new StatusBadge();
     private final Label path=new Label();
@@ -22,7 +22,7 @@ final class ExportTargetPreview extends HBox {
     private final PauseTransition debounce=new PauseTransition(Duration.millis(220));
     private long revision;
 
-    ExportTargetPreview(final RecipeExportService service,final Supplier<Probe> current) {
+    ExportTargetPreview() {
         super(8);
         setAlignment(javafx.geometry.Pos.TOP_LEFT);
         badge.setMinWidth(Region.USE_PREF_SIZE);
@@ -33,12 +33,17 @@ final class ExportTargetPreview extends HBox {
         path.setTooltip(tooltip);
         HBox.setHgrow(path,Priority.ALWAYS);
         getChildren().addAll(badge,path);
+        show("UNKNOWN","Select a recipe to resolve the target");
+    }
+
+    ExportTargetPreview(final RecipeExportService service,final Supplier<Probe> current) {
+        this();
         debounce.setOnFinished(event->{
             final long request=revision;
             try {
                 final var probe=current.get();
                 if(probe==null){show("UNKNOWN","Select a recipe to resolve the target");return;}
-                service.inspectTarget(probe.profile(),probe.change(),probe.format(),probe.json()).whenComplete((result,error)->
+                service.inspectTarget(probe.request(),probe.change()).whenComplete((result,error)->
                     Platform.runLater(()->{
                         if(request!=revision)return;
                         if(error!=null){show("INVALID_DIRECTORY",error.getMessage());return;}
@@ -49,7 +54,6 @@ final class ExportTargetPreview extends HBox {
                 show("INVALID_DIRECTORY",invalid.getMessage());
             }
         });
-        show("UNKNOWN","Select a recipe to resolve the target");
     }
 
     void refresh() {
@@ -63,7 +67,7 @@ final class ExportTargetPreview extends HBox {
         debounce.stop();
     }
 
-    private void show(final String state,final String text) {
+    void show(final String state,final String text) {
         badge.update("Target",state,text);
         path.setText(text);
         tooltip.setText(text);

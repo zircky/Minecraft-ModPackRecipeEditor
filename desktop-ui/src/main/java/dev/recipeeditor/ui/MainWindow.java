@@ -809,7 +809,10 @@ public final class MainWindow {
           copies.add(originals.getFirst());
         }
         final var blocked = current.conflicts().stream().map(SourceConflict::recipeId).collect(java.util.stream.Collectors.toSet());
-        new ExportWizard(stage, exports, pack, current.authoringBases(), saved, file, blocked, (ExportWorkspace) loaded[1], selected == null ? Set.of() : Set.of(selected.id()), format, copies, openDirectory,inputs.getValue()).show();
+        final var wizard=new ExportWizard(stage, exports, pack, current.authoringBases(), saved, file, blocked,
+            (ExportWorkspace) loaded[1], selected == null ? Set.of() : Set.of(selected.id()), format, copies, openDirectory,inputs.getValue());
+        if(recipes!=null)recipes.exportPresentation(wizard,textures);
+        wizard.show();
         status.setText("Export uses the project snapshot saved on disk. Unsaved edits are excluded.");
       }, failure -> {
         setBusy(false);
