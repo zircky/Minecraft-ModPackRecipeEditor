@@ -9,6 +9,19 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class ExportPlannerTest {
+    @Test void emptySelectionDoesNotValidateOrRemovePreviousFiles() throws Exception {
+        final var fixtures=new ExportFixtures(root);
+        final var previous=fixtures.plan(List.of(fixtures.create("test:old",fixtures.raw)),ExportFormat.DATAPACK);
+        final var context=fixtures.context(List.of(),List.of(),ExportFormat.AUTO,Map.of(),
+            List.of(fixtures.manifest(previous)),OverwritePolicy.OWNED_UNCHANGED);
+        final var empty=fixtures.planner.plan(fixtures.request(context));
+        assertTrue(empty.empty());
+        assertFalse(empty.valid());
+        assertTrue(empty.diagnostics().isEmpty());
+        assertTrue(empty.recipes().isEmpty());
+        assertTrue(empty.files().isEmpty());
+        assertTrue(empty.obsoleteFiles().isEmpty());
+    }
     @TempDir Path root;
     @Test void autoPrefersDatapackButExposesAlternativesAndPerRecipeChoice()throws Exception {final var f=new ExportFixtures(root);final var c=f.create("crafttweaker:new",f.raw);final var ctx=f.context(List.of(c),ExportFormat.AUTO);final var p=f.planner.plan(f.request(ctx));assertTrue(p.valid());assertEquals(ExportFormat.DATAPACK,p.recipes().getFirst().format());assertEquals(3,p.recipes().getFirst().alternatives().size());assertTrue(p.diagnostics().stream().anyMatch(d->d.code()==ExportDiagnostic.Code.EXPORT_AMBIGUOUS_CHOICE));final var manual=f.planner.plan(new ExportRequest(ctx,Set.of(c.id()),Map.of(c.id(),ExportFormat.KUBEJS),List.of()));assertTrue(manual.valid());assertEquals(ExportFormat.KUBEJS,manual.recipes().getFirst().format());}
     @Test void autoRoutesDeletionAndNeverSilentlyDropsUnsupported()throws Exception {final var f=new ExportFixtures(root);final var base=f.original("test:base",f.raw);final var c=f.change(base,RecipeChangeType.DELETE,"");final var ctx=f.context(List.of(c),List.of(base),ExportFormat.AUTO,Map.of("kubejs","2001.6.4-build.120"),List.of(),OverwritePolicy.REFUSE);final var p=f.planner.plan(f.request(ctx));assertTrue(p.valid(),p.diagnostics().toString());assertEquals(ExportFormat.KUBEJS,p.recipes().getFirst().format());final var invalid=f.plan(List.of(f.create("test:unknown","{\"type\":\"unknown:recipe\"}"),f.create("test:new",f.raw)),ExportFormat.AUTO);assertFalse(invalid.valid());assertEquals(2,invalid.recipes().size());}

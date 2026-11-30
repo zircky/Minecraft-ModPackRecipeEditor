@@ -323,6 +323,14 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     staticDraft.leaveFor(()->{closeStaticDraft();continuation.run();});
   }
 
+  boolean canSaveDraftForExport() {
+    return staticDraft != null && staticDraft.canSaveForExport();
+  }
+
+  void saveDraftForExport(final Runnable continuation) {
+    if (staticDraft != null) staticDraft.saveForExport(() -> { closeStaticDraft(); continuation.run(); });
+  }
+
   boolean undoDraft(final boolean redo) {
     if(staticDraft==null)return false;
     staticDraft.undoDraft(redo);

@@ -133,6 +133,7 @@ public final class ExportWizard {
         target.setText(modpack.gameDirectory().toAbsolutePath().normalize().toString());
         namespace.setPromptText("Suggestion only");
         namespace.setPrefColumnCount(12);
+        if (!KubeJsCompatibility.supportsPlatform(modpack)) targetKind.getItems().setAll(TargetKind.DATAPACK);
         targetKind.setValue(kindFor(initialFormat));
         targetKind.setAccessibleText("Default target format");
         targetFields.extension(resolver.extension(targetKind.getValue().format,targetKind.getValue().json));
@@ -165,7 +166,7 @@ public final class ExportWizard {
         sourceConsent.selectedProperty().addListener((o,a,b)->invalidate());
         stageKubeJs.selectedProperty().addListener((o,a,b)->invalidate());
         kubeJsMode.valueProperty().addListener((o,a,b)->{
-            if(!loading&&(format.getValue()==ExportFormat.KUBEJS||format.getValue()==ExportFormat.AUTO))targetKind.setValue(kindFor(format.getValue()));
+            if(!loading&&format.getValue()==ExportFormat.KUBEJS)targetKind.setValue(kindFor(format.getValue()));
             invalidate();
         });
         tabs.getTabs().addAll(tab("Changes",changeSelection(selection)),tab("Export Plan",planTable()),tab("Diagnostics",diagnostics));
@@ -344,9 +345,13 @@ public final class ExportWizard {
     private String rowStatus(final PlannedRecipe row) {
         if(plan==null)return "PENDING";
         if(row.targetFiles().stream().anyMatch(conflictedTargets::contains))return "CONFLICT";
-        if(globallyBlocked||!row.capability().supported()||row.targetFiles().isEmpty()||blockedRows.contains(row.change().id()))return "BLOCKED";
+        if(globallyBlocked||recipeBlocked(row))return "BLOCKED";
         return row.targetFiles().stream().anyMatch(file->!plan.expectedHashes().getOrDefault(file,"").isEmpty())
             ?"FILE_EXISTS":"READY";
+    }
+
+    private boolean recipeBlocked(final PlannedRecipe row) {
+        return !row.capability().supported()||row.targetFiles().isEmpty()||blockedRows.contains(row.change().id());
     }
 
     private void editTargets(final List<PlannedRecipe> rows) {
@@ -512,10 +517,10 @@ public final class ExportWizard {
     }
 
     private TargetKind kindFor(final ExportFormat choice) {
+        if (!KubeJsCompatibility.supportsPlatform(modpack)) return TargetKind.DATAPACK;
         return switch(choice) {
-            case DATAPACK -> TargetKind.DATAPACK;
+            case AUTO, DATAPACK -> TargetKind.DATAPACK;
             case CRAFTTWEAKER -> TargetKind.ZEN;
-            case AUTO -> KubeJsCompatibility.supportsPlatform(modpack) ? kindFor(ExportFormat.KUBEJS) : TargetKind.DATAPACK;
             case KUBEJS -> kubeJsMode.getValue()==KubeJsExportMode.DATA_JSON?TargetKind.DATA:TargetKind.SCRIPT;
         };
     }
@@ -573,8 +578,9 @@ public final class ExportWizard {
         updateDefaultHints(targetFields,targetKind.getValue(),id);
         if(plan==null)return;
         if(row==null) {
-            targetPreview.show(globallyBlocked?"BLOCKED":"UNKNOWN",globallyBlocked
-                ? "Export plan blocked. See Diagnostics." : "Select a recipe to see its target.");
+            final var reason=plan.diagnostics().stream().filter(d->d.level()==ExportDiagnostic.Level.ERROR).findFirst();
+            targetPreview.show(reason.isPresent()?"BLOCKED":"UNKNOWN",
+                reason.map(ExportDiagnostic::message).orElse("Select a recipe to see its target."));
             return;
         }
         final String state=rowStatus(row);
@@ -587,8 +593,15 @@ public final class ExportWizard {
         final var path=plan.request().context().profile().targetDirectory().resolve(row.targetFiles().getFirst()).normalize();
         final String description=state.equals("CONFLICT")||state.equals("FILE_EXISTS")
             ?" · Existing file · "+plan.request().context().profile().overwritePolicy()
-            :state.equals("BLOCKED")?" · See Diagnostics":" · "+formatName(row);
+            :state.equals("BLOCKED")?" · "+firstError(row):" · "+formatName(row);
         targetPreview.show(state,path+description);
+    }
+
+    private String firstError(final PlannedRecipe row) {
+        return java.util.stream.Stream.concat(recipeDiagnostics.getOrDefault(row.change().id(),List.of()).stream(),
+                plan.diagnostics().stream().filter(d->d.recipeIds().isEmpty()))
+            .filter(d->d.level()==ExportDiagnostic.Level.ERROR).map(ExportDiagnostic::message).findFirst()
+            .orElse(row.capability().reason());
     }
 
     private void updateDefaultHints(final ExportTargetFields fields,final TargetKind kind,final ResourceLocation id) {
@@ -634,6 +647,10 @@ public final class ExportWizard {
     private void buildPreview(final boolean manual,final boolean showFiles) {
         if(busy)return;
         cancelPlan();
+        if (changes.getSelectionModel().isEmpty() && copies.isEmpty()) {
+            showEmpty();
+            return;
+        }
         final long revision=planRevision;
         try {
             final var request=request(overrides);
@@ -657,9 +674,25 @@ public final class ExportWizard {
         plan=null;
         planReady.set(false);
         reviewed.setSelected(false);
-        if(manual){failed(error);return;}
-        targetPreview.show("BLOCKED",Objects.toString(error.getMessage(),"Invalid export settings"));
-        status.setText("Export settings need attention.");
+        Throwable cause=error;
+        while(cause.getCause()!=null) cause=cause.getCause();
+        final var message=Objects.toString(cause.getMessage(),"Invalid export settings");
+        targetPreview.show("BLOCKED",message);
+        status.setText("Export settings need attention · "+message);
+        diagnostics.setText(message);
+        if(manual)tabs.getSelectionModel().select(2);
+        updateButtons();
+    }
+
+    private void showEmpty() {
+        final boolean noChanges=saved.changes().isEmpty();
+        final String title=noChanges?"No changes to export":"No recipes selected";
+        final String detail=noChanges?"Create, modify or delete a recipe, then save the project."
+            :"Select one or more saved changes in Changes.";
+        planned.getItems().clear();
+        diagnostics.clear();
+        targetPreview.show("EMPTY",title);
+        status.setText(title+"\n"+detail);
         updateButtons();
     }
 
@@ -694,14 +727,19 @@ public final class ExportWizard {
             .collect(Collectors.joining("\n"));
         diagnostics.setText((unresolved.isEmpty()?"":unresolved+"\n\n")+describe(plan.diagnostics())
             +"\n\nValidated paths:\n"+String.join("\n",plan.expectedHashes().keySet())+"\n\nRemovals:\n"+plan.obsoleteFiles());
-        final long blockedCount=plan.recipes().stream().filter(row->Set.of("BLOCKED","CONFLICT").contains(rowStatus(row))).count();
+        final long blockedCount=plan.recipes().stream().filter(row->recipeBlocked(row)
+            ||row.targetFiles().stream().anyMatch(conflictedTargets::contains)).count();
+        final var errors=plan.diagnostics().stream().filter(d->d.level()==ExportDiagnostic.Level.ERROR).toList();
+        final long configurationErrors=errors.stream().filter(d->d.recipeIds().isEmpty()&&d.target().isEmpty()).count();
         final long updates=plan.recipes().stream().filter(row->row.change().type()==RecipeChangeType.UPDATE).count();
         status.setText(plan.recipes().size()+" recipes · "+updates+" updates · "+plan.files().size()+" target files · "
             +preview.creates()+" new · "+preview.updates()+" replaced · "+preview.unchanged()+" unchanged · "
             +plan.obsoleteFiles().size()+" to remove · "+preview.conflicts()+" conflicts · "+blockedCount+" blocked\n"
-            +(preview.formats().isEmpty()?"No resolved formats":preview.formats())+" · Overwrite: "+plan.request().context().profile().overwritePolicy()
+            +(preview.formats().isEmpty()?"":preview.formats()+" · ")+"Overwrite: "+plan.request().context().profile().overwritePolicy()
             +(plan.request().context().stagingKubeJs()?" · Staging only. KubeJS installation required.":"")
-            +(plan.valid()?" · Review generated files before Export.":" · Resolve errors in Diagnostics."));
+            +(configurationErrors==0?"":" · "+configurationErrors+" configuration error(s)")
+            +(plan.valid()?" · Review generated files before Export.":errors.isEmpty()?"":"\n"+errors.getFirst().message()
+                +(errors.size()>1?" · "+(errors.size()-1)+" more in Diagnostics":"")));
         if(manual)tabs.getSelectionModel().select(1);
         showTarget();
         updateButtons();
@@ -757,6 +795,7 @@ public final class ExportWizard {
         planReady.set(false);
         reviewed.setSelected(false);
         open.setDisable(true);
+        if(changes.getSelectionModel().isEmpty()&&copies.isEmpty()) {showEmpty();return;}
         status.setText("Checking the export plan…");
         updateDestination();
         targetPreview.show("PENDING","Checking target path…");
@@ -764,7 +803,7 @@ public final class ExportWizard {
         updateButtons();
     }
     private void setBusy(final boolean value) {busy=value;settings.setDisable(value);tabs.getTabs().getFirst().getContent().setDisable(value);planned.setDisable(value);updateButtons();}
-    private void updateButtons() {dryRun.setDisable(busy);preview.setDisable(busy);saveProfile.setDisable(busy);removeProfile.setDisable(busy||profiles.getValue()==null);duplicateProfile.setDisable(busy);export.setDisable(busy||plan==null||!plan.valid()||!reviewed.isSelected());reviewed.setDisable(busy||plan==null);cancel.setDisable(busy&&operation==null);}
+    private void updateButtons() {final boolean noInput=changes.getSelectionModel().isEmpty()&&copies.isEmpty();dryRun.setDisable(busy||noInput);preview.setDisable(busy||noInput);saveProfile.setDisable(busy);removeProfile.setDisable(busy||profiles.getValue()==null);duplicateProfile.setDisable(busy);export.setDisable(busy||plan==null||!plan.valid()||!reviewed.isSelected());reviewed.setDisable(busy||plan==null||!plan.valid());cancel.setDisable(busy&&operation==null);}
     private void failed(final Throwable error) {Throwable root=error;while(root.getCause()!=null)root=root.getCause();status.setText("Export operation failed: "+root.getMessage());diagnostics.setText(root.toString());notifications.show(NotificationBanner.Kind.ERROR,"Export operation failed. Review Diagnostics before retrying.");tabs.getSelectionModel().select(2);}
     private <T> TableColumn<T,String> column(final String title,final java.util.function.Function<T,String> text,final int width) {final var c=new TableColumn<T,String>(title);c.setCellValueFactory(value->new ReadOnlyStringWrapper(text.apply(value.getValue())));c.setPrefWidth(width);return c;}
     private ListCell<ExportProfile> profileCell() {return new ListCell<>() {@Override protected void updateItem(final ExportProfile p,final boolean empty){super.updateItem(p,empty);setText(empty||p==null?null:p.name());}};}

@@ -761,6 +761,23 @@ public final class MainWindow {
 
   private void openExport(final RecipeDefinition selected, final ExportFormat format) {
     if (editor == null || busy || !authoringSupported) return;
+    final boolean draft = recipes != null && recipes.hasUncommittedDraft();
+    if (draft || editor.dirty()) {
+      final var save = new ButtonType("Save and Export", ButtonBar.ButtonData.OK_DONE);
+      final var dialog = new UiTheme().apply(new Alert(Alert.AlertType.CONFIRMATION,
+          draft && !recipes.canSaveDraftForExport()
+              ? "Finish or correct the current recipe draft before exporting."
+              : "You have unsaved recipe changes. Save them to the project before exporting.",
+          save, ButtonType.CANCEL));
+      dialog.initOwner(stage);
+      dialog.getDialogPane().lookupButton(save).setDisable(draft && !recipes.canSaveDraftForExport());
+      if (dialog.showAndWait().orElse(ButtonType.CANCEL) == save) {
+        final Runnable persist = () -> saveProject(() -> openExport(selected,format));
+        if (draft) recipes.saveDraftForExport(persist);
+        else persist.run();
+      }
+      return;
+    }
     if (projectFile == null) {
       saveProject(() -> openExport(selected, format));
       return;
@@ -786,6 +803,7 @@ public final class MainWindow {
       editorTasks.submit(() -> ((ProjectDocument) loaded[0]).materialize(current.validator(), file), saved -> {
         setBusy(false);
         if (closed || request != generation) return;
+        org.slf4j.LoggerFactory.getLogger(MainWindow.class).debug("Loaded {} saved recipe changes for export",saved.changes().size());
         final var copies = new ArrayList<RecipeDefinition>();
         if (selected != null && !saved.changes().containsKey(selected.id())) {
           final var originals = current.originals().findById(selected.id());

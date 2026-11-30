@@ -32,6 +32,10 @@ public final class ExportPlanner {
 
   public ExportPlan plan(final ExportRequest request) {
     final var context = request.context();
+    logger.debug("Export plan input: {} saved changes, {} selected, {} copies",context.savedChanges().changes().size(),
+        request.selectedIds().size(),request.unchangedCopies().size());
+    if (request.selectedIds().isEmpty() && request.unchangedCopies().isEmpty())
+      return new ExportPlan(request,List.of(),Map.of(),Map.of(),Set.of(),List.of());
     final var diagnostics = new ArrayList<ExportDiagnostic>();
     final var planned = new ArrayList<PlannedRecipe>();
     final var files = new TreeMap<String, String>();
@@ -73,6 +77,7 @@ public final class ExportPlanner {
         try {
           targets=List.of(targetResolver.resolve(context.profile(),change,choice,
               resolution.mechanism().equals(KubeJsRecipePlan.Mechanism.KUBEJS_DATA.name())));
+          logger.debug("Export target resolved: {} → {} ({})",change.id(),targets.getFirst(),resolution.mechanism());
         } catch(IllegalArgumentException invalid) {
           final var code=invalid instanceof ExportTargetResolver.InvalidTarget failure
               ? switch(failure.state()) {
@@ -148,18 +153,23 @@ public final class ExportPlanner {
       }
     } catch (java.util.concurrent.CancellationException cancelled) {
       throw cancelled;
+    } catch (ExportPaths.SourceConsentRequired consent) {
+      diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.ERROR,ExportDiagnostic.Code.SOURCE_DIRECTORY_CONSENT_REQUIRED,
+          consent.getMessage(),List.of(),context.profile().preferredFormat(),
+          "Choose a staging folder outside the modpack or confirm writing into the imported modpack"));
     } catch (Exception failure) {
-      diagnostics.add(error(ExportDiagnostic.Code.EXPORT_FILE_CONFLICT, failure.getMessage(), context));
+      diagnostics.add(error(ExportDiagnostic.Code.INVALID_TARGET_FOLDER,
+          "Cannot validate the export destination: "+failure.getMessage(),context));
     }
-    if (changes.isEmpty() && obsolete.isEmpty())
-      diagnostics.add(error(ExportDiagnostic.Code.EXPORT_INVALID_RECIPE, "No saved changes or explicit copy selected", context));
     if(context.stagingKubeJs())diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING,
         ExportDiagnostic.Code.EXPORT_MISSING_DEPENDENCY,"Staging only. Install the verified KubeJS "+context.kubeJsVersion()
             +" in the destination instance before loading scripts.",List.of(),ExportFormat.KUBEJS,"Test in an isolated instance with that dependency"));
     diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING, ExportDiagnostic.Code.EXPORT_RUNTIME_UNVERIFIED, "Dry Run/file generation does not validate loading in Minecraft. Other scripts and datapack priorities may change the result.", List.of(), context.profile().preferredFormat(), "Review and run an isolated runtime integration test before installing into a real instance"));
     final long problems=diagnostics.stream().filter(diagnostic->diagnostic.level()==ExportDiagnostic.Level.ERROR).count();
     if(problems==0)logger.info("Export plan validated: {} recipes, {} files, root {}",planned.size(),files.size(),context.profile().targetDirectory());
-    else logger.warn("Export plan blocked: {} errors for {} recipes",problems,planned.size());
+    else logger.warn("Export plan blocked: {} errors for {} recipes: {}",problems,planned.size(),
+        diagnostics.stream().filter(d->d.level()==ExportDiagnostic.Level.ERROR).limit(5)
+            .map(d->d.code()+" "+d.recipeIds()+" "+d.message()).toList());
     return new ExportPlan(request, planned, files, expected, obsolete, diagnostics);
   }
 

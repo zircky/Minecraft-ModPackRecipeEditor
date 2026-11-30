@@ -110,9 +110,11 @@ public final class ExportTargetResolver {
                 // Editable suggestions remain available even if the root is temporarily inaccessible.
             }
         } else if(format==ExportFormat.KUBEJS&&json) {
-            suggestions.add("kubejs");
-            if(!profile.targets().namespace().isEmpty())
-                suggestions.add("kubejs/data/"+profile.targets().namespace()+"/recipes");
+            if(!profile.targets().namespace().isEmpty()) {
+                final var path=new RecipeDataPathResolver().resolve(profile.minecraftVersion(),
+                    new ResourceLocation(profile.targets().namespace(),"recipe"));
+                suggestions.add("kubejs/"+path.substring(0,path.lastIndexOf('/')));
+            }
         } else if(format==ExportFormat.CRAFTTWEAKER) {
             suggestions.add("scripts");
         } else {

@@ -10,6 +10,9 @@ final class ExportPaths {
     private static final Pattern GENERATED=Pattern.compile("recipe_editor_([a-z0-9]{8,32})(?:_generated\\.(?:js|zs))?");
     private static final Pattern RECIPE_DATA=Pattern.compile("(?:.*/)?data/[a-z0-9_.-]+/recipes?/[a-z0-9/._-]+\\.json");
     private ExportPaths(){}
+    static final class SourceConsentRequired extends IOException {
+        SourceConsentRequired(final String message) { super(message); }
+    }
     static String relative(final String value) {
         if(value.isBlank()||value.startsWith("/")||value.contains("\\")||value.contains(":"))throw new IllegalArgumentException("Unsafe output path: "+value);
         for(final String part:value.split("/",-1)) {
@@ -60,11 +63,11 @@ final class ExportPaths {
         final var game=context.modpack().gameDirectory().toRealPath();
         final String message=context.stagingKubeJs()?"KubeJS staging must stay outside the imported modpack":
             "Writing into imported modpack requires explicit consent";
-        if(root.startsWith(selected)||root.startsWith(game))throw new IOException(message);
+        if(root.startsWith(selected)||root.startsWith(game))throw new SourceConsentRequired(message);
         for(final String target:targets) {
             final var destination=inside(root,target);
             if(destination.startsWith(selected)||destination.startsWith(game))
-                throw new IOException(message+": "+destination);
+                throw new SourceConsentRequired(message+": "+destination);
         }
     }
     static String hash(final Path file) throws IOException {

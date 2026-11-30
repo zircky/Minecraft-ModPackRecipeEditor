@@ -112,6 +112,8 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     }
     boolean allowClose() { return !saving && (!(session.dirty() || !pendingAdvanced.isEmpty()) || confirmDiscard()); }
     boolean hasPendingChanges() { return saving||session.dirty()||!pendingAdvanced.isEmpty(); }
+    boolean canSaveForExport() { return !saveButton.isDisabled(); }
+    void saveForExport(final Runnable continuation) { save(continuation); }
     void leaveFor(final Runnable continuation) {
         if(saving)return;
         if(!session.dirty()&&pendingAdvanced.isEmpty()){continuation.run();return;}
