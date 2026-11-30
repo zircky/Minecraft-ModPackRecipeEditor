@@ -25,8 +25,8 @@ final class AboutDialogLayoutTest {
                 dialog.show();
                 final var pane=dialog.getDialogPane();pane.applyCss();pane.layout();
                 final var content=(Label)pane.getContent();
-                assertEquals(metadata.diagnosticSummary(),content.getText());
-                assertTrue(content.getText().endsWith("Release: NOT READY"));
+                assertEquals(metadata.diagnosticSummary()+"\nMinimum Minecraft version: 1.16",content.getText());
+                assertTrue(content.getText().contains("Release: NOT READY"));
                 assertTrue(content.getHeight()>=content.prefHeight(content.getWidth())-1,"All metadata lines must fit");
                 assertTrue(content.getBoundsInParent().getMaxY()<=pane.getHeight(),"Content must stay inside the dialog");
             } finally { dialog.close();owner.close(); }

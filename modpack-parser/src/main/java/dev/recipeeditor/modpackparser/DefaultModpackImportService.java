@@ -17,6 +17,7 @@ public final class DefaultModpackImportService implements ModpackImportService {
     private final ExecutorService executor = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("modpack-import-",0).factory());
     private final ImportLimits limits;
     private final ModScanner scanner;
+    private final MinecraftCompatibilityPolicy compatibility = new MinecraftCompatibilityPolicy();
     private final Set<ImportOperation> active = ConcurrentHashMap.newKeySet();
 
     public DefaultModpackImportService() { this(new ImportLimits()); }
@@ -57,6 +58,11 @@ public final class DefaultModpackImportService implements ModpackImportService {
         diagnostics.addAll(evidence.diagnostics());
         report(progress,"Detecting Minecraft version...",0,0,0.05);
         final var minecraft = new MinecraftVersionDetector().detect(evidence,diagnostics);
+        logger.info("Minecraft version detected: {}",minecraft.value());
+        if (compatibility.eligibility(minecraft.value()) == MinecraftCompatibilityPolicy.Eligibility.BELOW_MINIMUM_VERSION) {
+            logger.warn("Unsupported legacy Minecraft version: {}",minecraft.value());
+            throw new MinecraftCompatibilityPolicy.UnsupportedVersion(minecraft.value());
+        }
         report(progress,"Detecting mod loader...",0,0,0.1);
         final var loader = new ModLoaderDetector().detect(evidence,diagnostics);
         logger.debug("Detected Minecraft {} and loader {}",minecraft.value(),loader.type());

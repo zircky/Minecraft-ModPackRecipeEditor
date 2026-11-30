@@ -118,8 +118,7 @@ final class RecipeFormatAdapterTest {
     @CsvSource({"1.20.1,net.minecraftforge,47.4.28,FORGE,data/test/recipes/nested/sample.json,PARTIALLY_PARSED",
             "1.21.1,net.neoforged,21.1.172,NEOFORGE,data/test/recipe/nested/sample.json,PARTIALLY_PARSED",
             "1.16.5,net.minecraftforge,36.2.39,FORGE,data/test/recipes/nested/sample.json,UNSUPPORTED",
-            "1.12.2,net.minecraftforge,14.23.5.2860,FORGE,assets/test/recipes/nested/sample.json,UNSUPPORTED",
-            "1.7.10,net.minecraftforge,10.13.4.1614,FORGE,data/test/recipes/nested/sample.json,NONE"})
+            "26.3,net.fabricmc.fabric-loader,0.16.0,FABRIC,data/test/recipe/nested/sample.json,UNSUPPORTED"})
     void importsFromFilesWithoutCompanion(final String version, final String loaderUid, final String loaderVersion,
             final ModLoaderType expectedLoader, final String recipePath, final String expectedStatus) throws Exception {
         final String payload=version.equals("1.21.1")?PAYLOAD.replace("\"result\":{\"item\"", "\"result\":{\"id\""):PAYLOAD;
@@ -131,10 +130,6 @@ final class RecipeFormatAdapterTest {
             assertEquals(loaderVersion, pack.loader().version());
             final var result = analysis.start(pack, progress -> {}).result().get(20, TimeUnit.SECONDS);
             final var recipes = result.recipes().recipes().stream().filter(recipe->recipe.id().namespace().equals("test")).toList();
-            if (expectedStatus.equals("NONE")) {
-                assertTrue(recipes.isEmpty(), "Legacy code registrations must not be treated as datapack recipes");
-                return;
-            }
             assertEquals(1, recipes.size());
             final var recipe = recipes.getFirst();
             assertEquals("test:nested/sample", recipe.id().toString());
@@ -142,6 +137,18 @@ final class RecipeFormatAdapterTest {
             assertEquals(RecipeParseStatus.valueOf(expectedStatus), recipe.status());
             assertEquals(payload, recipe.rawJson());
             if (recipe.status() == RecipeParseStatus.PARTIALLY_PARSED) assertFalse(recipe.inputs().isEmpty());
+        }
+    }
+
+    @Test void rejectsImportBelowMinimumBeforeScanningMods() throws Exception {
+        createFixture(instance,"1.12.2","net.minecraftforge","14.23.5.2860","assets/test/recipes/sample.json",PAYLOAD);
+        final var stages=new java.util.concurrent.CopyOnWriteArrayList<String>();
+        try (var importer=new DefaultModpackImportService()) {
+            final var failure=assertThrows(java.util.concurrent.ExecutionException.class,()->importer
+                .start(instance,progress->stages.add(progress.stage())).result().get(15,TimeUnit.SECONDS));
+            assertInstanceOf(dev.recipeeditor.core.importing.MinecraftCompatibilityPolicy.UnsupportedVersion.class,failure.getCause());
+            assertTrue(failure.getCause().getMessage().contains("1.12.2"));
+            assertTrue(stages.stream().noneMatch(stage->stage.contains("Scanning JAR")));
         }
     }
 

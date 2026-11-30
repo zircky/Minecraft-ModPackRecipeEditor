@@ -6,7 +6,7 @@ import dev.recipeeditor.registry.ResourceLayout;
 import java.util.List;
 
 public interface RecipeFormatAdapter {
-    enum Generation { LEGACY, EARLY_JSON, DATAPACK, MODERN_DATAPACK }
+    enum Generation { DATAPACK, MODERN_DATAPACK }
 
     Generation generation();
     boolean supports(String minecraftVersion);

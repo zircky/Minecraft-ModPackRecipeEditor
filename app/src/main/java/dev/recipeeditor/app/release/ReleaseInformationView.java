@@ -43,7 +43,8 @@ public final class ReleaseInformationView {
         dialog.setTitle("About " + metadata.name());
         dialog.setHeaderText("Alpha build — stable release is NOT READY");
         dialog.setGraphic(new ImageView(icon(48)));
-        final var details=new Label(metadata.diagnosticSummary());
+        final var details=new Label(metadata.diagnosticSummary()+"\nMinimum Minecraft version: "
+            +dev.recipeeditor.core.importing.MinecraftCompatibilityPolicy.MINIMUM_RELEASE);
         details.setWrapText(true);
         details.setMinHeight(Region.USE_PREF_SIZE);
         dialog.getDialogPane().setContent(details);

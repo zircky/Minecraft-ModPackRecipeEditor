@@ -351,6 +351,12 @@ public final class MainWindow {
       if (closed || request != generation) return;
       importing = null;
       if (error != null) {
+        pendingProject = null;
+        pendingProjectFile = null;
+        if (error instanceof MinecraftCompatibilityPolicy.UnsupportedVersion unsupported) {
+          unsupportedVersion(unsupported);
+          return;
+        }
         finishError(operation.result().isCancelled(), "Import", error);
         return;
       }
@@ -360,7 +366,15 @@ public final class MainWindow {
         notifications.show(NotificationBanner.Kind.WARNING,"Minecraft version changed. Save this project before opening the installation as a new project.");
         return;
       }
-      imported = withManualMinecraftVersion(result);
+      final var resolved = withManualMinecraftVersion(result);
+      final String detected = resolved.modpack().minecraftVersion().value();
+      if (new MinecraftCompatibilityPolicy().eligibility(detected)==MinecraftCompatibilityPolicy.Eligibility.BELOW_MINIMUM_VERSION) {
+        pendingProject = null;
+        pendingProjectFile = null;
+        unsupportedVersion(new MinecraftCompatibilityPolicy.UnsupportedVersion(detected));
+        return;
+      }
+      imported = resolved;
       runtime.selectModpack(null);
       catalog.show(imported);
       if(refresh){analyze();return;}
@@ -443,8 +457,11 @@ public final class MainWindow {
         updateProjectState();
         runtime.selectModpack(imported.modpack(),openingSavedProject||projectFile!=null);
         runtime.addDiagnostic(new ResourceBrowserViewModel(result.registry()).modAudit(result.installedMods()));
-        status.setText("Completed: " + result.registry().entries().size() + " resources, " + result.recipes().recipes().size() + " recipes · " + editor.conflicts().size() + " blocked changes");
-        notifications.show(editor.conflicts().isEmpty()?NotificationBanner.Kind.SUCCESS:NotificationBanner.Kind.WARNING,status.getText());
+        final String support = editable ? "" : format.isEmpty() ? " · Resources only. Recipe format unverified"
+            : " · Static discovery only for Minecraft " + version;
+        status.setText("Completed: " + result.registry().entries().size() + " resources, " + result.recipes().recipes().size()
+            + " recipes · " + editor.conflicts().size() + " blocked changes" + support);
+        notifications.show(editable&&editor.conflicts().isEmpty()?NotificationBanner.Kind.SUCCESS:NotificationBanner.Kind.WARNING,status.getText());
       }, failure -> finishError(false, "Restore project", failure));
     }));
   }
@@ -461,7 +478,7 @@ public final class MainWindow {
     final var input = dialog.getEditor().textProperty();
     dialog.getDialogPane().lookupButton(ButtonType.OK).disableProperty()
             .bind(javafx.beans.binding.Bindings.createBooleanBinding(
-                    () -> !input.get().strip().matches("[0-9]{1,4}\\.[0-9]{1,4}(?:\\.[0-9]{1,4})?"), input));
+                    () -> new MinecraftCompatibilityPolicy().parse(input.get().strip()).isEmpty(), input));
     return dialog.showAndWait().map(String::strip).map(version -> new ModpackImportResult(
             new ModpackDefinition(pack.selectedDirectory(), pack.gameDirectory(), pack.structure(),
                     new MinecraftVersion(version, List.of("Manual selection")), pack.loader(), pack.jars()),
@@ -507,6 +524,13 @@ public final class MainWindow {
     } else {
       notifications.show(NotificationBanner.Kind.INFO,action+" cancelled");
     }
+  }
+
+  private void unsupportedVersion(final MinecraftCompatibilityPolicy.UnsupportedVersion error) {
+    setBusy(false);
+    select(NavigationSection.PROJECTS);
+    status.setText("Unsupported Minecraft version");
+    workspace.setCenter(new EmptyStateView("Unsupported Minecraft version",error.getMessage(),"Import Modpack",this::choose));
   }
 
   private void forItem(final ResourceLocation id, final boolean uses) {
