@@ -190,7 +190,12 @@ Desktop работает на JDK 21, Forge Companion — на JDK 17. Нужн�
 .\gradlew.bat buildCompanion
 ```
 
-Результат для текущей версии: `minecraft-companions/forge-1.20.1/build/libs/mre_companion-forge-1.20.1-0.1.2.jar`. Задача `stageCompanion` проверяет клиентские классы и помещает этот JAR в `build/distributions/companion` рядом с отдельной поставкой Desktop.
+Задача `stageCompanion` собирает две независимые цепочки и записывает JAR и `companion-manifest.json` с SHA‑256 в `build/distributions/companion`:
+
+- Forge 1.20.1, Companion 0.1.4, Java 17.
+- NeoForge 1.21.1 от 21.1.268, Companion 0.1.0, Java 21.
+
+В Runtime можно выбрать **Install Companion** после импорта проекта и при закрытой игре. Для сбора откройте локальный мир, нажмите **Connect**, затем **Collect All Runtime Data**. Реестры и рецепты сохраняются в снимок, а превью записываются по мере получения. Для повторного открытия сохранённого снимка доступна команда **Open Cached Snapshot**. NeoForge использует текущий язык Minecraft и универсальный сбор кастомных рецептов. Специализированный каталог материалов GregTech пока доступен в Forge 1.20.1.
 Задача выбирает установленный Java 17 toolchain и запускает отдельный Wrapper Gradle 8.8 / ForgeGradle 6.0.54.
 Первый запуск требует доступа также к Maven Forge и Minecraft libraries. Desktop использует собственный Gradle 9.2.
 Прямая сборка: перейдите в `minecraft-companions/forge-1.20.1`, установите JAVA_HOME на JDK 17 и выполните `./gradlew.bat clean build`.

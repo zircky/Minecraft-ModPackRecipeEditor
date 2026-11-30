@@ -164,7 +164,16 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     }
     private CompletableFuture<ItemPreviewCache.Image> preview(final RegistryEntry entry,final RegistryIndex index,final Path root,
             final int requestedSize,final String nbt,final boolean allowClient){
-        final int size=requestedSize<=64?64:128;final var key=new PendingKey(index,root.toAbsolutePath().normalize(),entry.kind(),entry.id(),size,nbt.isEmpty()?"default":"nbt",nbt,epoch.get(),allowClient);
+        return preview(entry,index,root,requestedSize,nbt.isEmpty()?"default":"nbt",nbt,allowClient);
+    }
+    public CompletableFuture<ItemPreviewCache.Image> previewComponents(final RegistryEntry entry,final RegistryIndex index,final Path root,
+            final int size,final String components,final boolean allowClient){
+        return preview(entry,index,root,size,"components",components,allowClient);
+    }
+    private CompletableFuture<ItemPreviewCache.Image> preview(final RegistryEntry entry,final RegistryIndex index,final Path root,
+            final int requestedSize,final String variant,final String payload,final boolean allowClient){
+        final int size=requestedSize<=64?64:128;
+        final var key=new PendingKey(index,root.toAbsolutePath().normalize(),entry.kind(),entry.id(),size,variant,payload,epoch.get(),allowClient);
         synchronized(pending){
             if(closed)return CompletableFuture.completedFuture(missing("Preview service closed"));
             Pending request=pending.get(key);if(request!=null&&request.future.isDone()){pending.remove(key,request);request=null;}if(request==null){if(pending.size()>=128)return CompletableFuture.completedFuture(missing("Preview backpressure: queue full; select item to retry"));request=new Pending(key);pending.put(key,request);}
@@ -188,7 +197,7 @@ public final class InventoryPreviewProvider implements AutoCloseable {
         }}catch(Exception failure){synchronized(pending){pending.values().forEach(p->p.future.complete(missing("Preview worker failed: "+failure.getClass().getSimpleName())));pending.clear();pumping=false;}}
     }
     private Context context(final RegistryIndex index){Context result=contexts.get(index);if(result==null){result=new Context(index);contexts.put(index,result);while(contexts.size()>2)contexts.pollFirstEntry();frames.clear();}if(result.changed()){cache.clear();frames.clear();notifyViews();}return result;}
-    private ItemPreviewCache.Key nativeCacheKey(final ItemPreviewRequest request,final String context){return new ItemPreviewCache.Key(request.resourceId(),ResourceKind.ITEM,request.variant(),digest(request.nbt()),"1.20.1","native-client-session:"+context,request.size(),"inventory-renderer-1");}
+    private ItemPreviewCache.Key nativeCacheKey(final ItemPreviewRequest request,final String context){return new ItemPreviewCache.Key(request.resourceId(),ResourceKind.ITEM,request.variant(),digest(request.nbt()),"runtime","native-client-session:"+context,request.size(),"inventory-renderer-1");}
     private ItemPreviewCache.Key cacheKey(final PendingKey key,final Context context,final String runtime){return new ItemPreviewCache.Key(key.id().toString(),key.kind(),key.variant(),digest(key.nbt()),"static",context.id+":"+context.original+":"+context.materialKeys.getOrDefault(key.id(),"")+":"+runtime,key.size(),"inventory-renderer-1");}
     private Optional<ItemPreviewCache.Key> capturedKey(final PendingKey key,final Context context) {
         final var sources=context.registry.find(key.id()).stream().filter(entry->entry.kind()==key.kind())
@@ -196,7 +205,7 @@ public final class InventoryPreviewProvider implements AutoCloseable {
                         && source.internalPath().startsWith("snapshot/")).distinct().toList();
         if(sources.size()!=1)return Optional.empty();
         final var source=sources.getFirst();
-        return Optional.of(new ItemPreviewCache.Key(key.id().toString(),key.kind(),key.variant(),digest(key.nbt()),"1.20.1",
+        return Optional.of(new ItemPreviewCache.Key(key.id().toString(),key.kind(),key.variant(),digest(key.nbt()),"runtime",
                 "snapshot-preview:"+source.container()+":"+source.internalPath()+":"+context.original,key.size(),"inventory-renderer-1"));
     }
     private void process(final List<Pending> batch){
@@ -337,6 +346,7 @@ public final class InventoryPreviewProvider implements AutoCloseable {
         final String token=canCollect()?active.previewContext():null;
         final var defaults=scope.registry().entries(ResourceKind.ITEM).stream()
                 .filter(entry->entry.confidence()==DiscoveryConfidence.CONFIRMED_BY_RUNTIME)
+                .filter(entry->!entry.id().toString().equals("minecraft:air"))
                 .map(entry->new ItemPreviewRequest(entry.id().toString(),64)).distinct().toList();
         final var items=new LinkedHashSet<>(defaults);
         recipeVariants.stream().filter(variant->scope.registry().find(ResourceLocation.parse(variant.resourceId())).stream()

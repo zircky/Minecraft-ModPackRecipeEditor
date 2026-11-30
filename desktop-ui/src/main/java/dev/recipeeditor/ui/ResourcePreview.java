@@ -37,6 +37,11 @@ final class ResourcePreview extends StackPane {
     }
     ResourcePreview(final RegistryEntry entry,final dev.recipeeditor.recipeengine.DiscoveryResult discovery,final TextureResourceService textures,
             final int size,final BooleanSupplier current,final Consumer<TextureResourceService.Preview> completed,final String nbt,final boolean allowClient){
+        this(entry,discovery,textures,size,current,completed,nbt,"",allowClient);
+    }
+    ResourcePreview(final RegistryEntry entry,final dev.recipeeditor.recipeengine.DiscoveryResult discovery,final TextureResourceService textures,
+            final int size,final BooleanSupplier current,final Consumer<TextureResourceService.Preview> completed,
+            final String nbt,final String components,final boolean allowClient){
         getProperties().put("inventory.registry.status",entry.confidence()==DiscoveryConfidence.CONFIRMED_BY_RUNTIME?"REGISTRY_CONFIRMED":"STATIC_CANDIDATE");
         final var placeholder=new Label("?");
         final var imageView=view(null,size);
@@ -51,7 +56,8 @@ final class ResourcePreview extends StackPane {
                 getProperties().remove("inventory.preview");
                 getProperties().put("inventory.preview.status","PREVIEW_REQUESTED");
             }
-            final var task=allowClient?provider.preview(entry,discovery.registry(),discovery.selectedRoot(),size,nbt)
+            final var task=!components.isEmpty()?provider.previewComponents(entry,discovery.registry(),discovery.selectedRoot(),size,components,allowClient)
+                    :allowClient?provider.preview(entry,discovery.registry(),discovery.selectedRoot(),size,nbt)
                     :provider.previewOffline(entry,discovery.registry(),discovery.selectedRoot(),size,nbt);
             inventoryTask=task;
             task.whenComplete((image,error)->Platform.runLater(()->{

@@ -59,7 +59,7 @@ public final class RecipeLayoutResolver {
         final boolean dynamic=layout.get().kind()==RecipeLayoutProvider.Kind.SMITHING_TRIM;
         var output=dynamic?RecipeSlotContent.parse(""):RecipeSlotContent.parseResult(fields.getOrDefault("result",""));
         if(type.equals("minecraft:stonecutting")&&fields.containsKey("count")&&output.id()!=null) {
-            try{final long count=Long.parseLong(fields.getOrDefault("count","1"));output=new RecipeSlotContent(output.kind(),output.id(),count,List.of(),count>0?RecipeSlotState.FILLED:RecipeSlotState.INVALID);}catch(NumberFormatException ignored){output=new RecipeSlotContent(output.kind(),output.id(),1,List.of(),RecipeSlotState.INVALID);}
+            try{final long count=Long.parseLong(fields.getOrDefault("count","1"));output=new RecipeSlotContent(output.kind(),output.id(),count,List.of(),count>0?RecipeSlotState.FILLED:RecipeSlotState.INVALID,output.nbt(),output.components());}catch(NumberFormatException ignored){output=new RecipeSlotContent(output.kind(),output.id(),1,List.of(),RecipeSlotState.INVALID);}
         }
         return Optional.of(new RecipeLayoutModel(type,layout.get().kind(),inputs,output,dynamic,parameters));
     }

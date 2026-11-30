@@ -4,11 +4,12 @@ import dev.recipeeditor.core.ResourceLocation;
 import java.util.*;
 
 /** Desktop DTO; chemical references are deliberately distinct from fluids. */
-public record RecipeSlotContent(Kind kind, ResourceLocation id, long amount, List<RecipeSlotContent> alternatives, RecipeSlotState state,String nbt) {
+public record RecipeSlotContent(Kind kind, ResourceLocation id, long amount, List<RecipeSlotContent> alternatives, RecipeSlotState state,String nbt,String components) {
     private static final com.fasterxml.jackson.databind.ObjectMapper JSON=new com.fasterxml.jackson.databind.ObjectMapper();
     public enum Kind { EMPTY, ITEM, BLOCK, FLUID, CHEMICAL, TAG, ALTERNATIVES, UNKNOWN }
     public RecipeSlotContent(final Kind kind,final ResourceLocation id,final long amount,final List<RecipeSlotContent> alternatives,final RecipeSlotState state){this(kind,id,amount,alternatives,state,"");}
-    public RecipeSlotContent { alternatives=List.copyOf(alternatives);Objects.requireNonNull(nbt);if(nbt.length()>8192)throw new IllegalArgumentException("Item NBT limit"); }
+    public RecipeSlotContent(final Kind kind,final ResourceLocation id,final long amount,final List<RecipeSlotContent> alternatives,final RecipeSlotState state,final String nbt){this(kind,id,amount,alternatives,state,nbt,"");}
+    public RecipeSlotContent { alternatives=List.copyOf(alternatives);Objects.requireNonNull(nbt);Objects.requireNonNull(components);if(nbt.length()>8192||components.length()>8192)throw new IllegalArgumentException("Item variant limit"); }
     public static RecipeSlotContent parse(final String json) {
         if(json.isBlank())return new RecipeSlotContent(Kind.EMPTY,null,0,List.of(),RecipeSlotState.EMPTY);
         try { return read(JSON.readTree(json),0); }
@@ -22,7 +23,7 @@ public record RecipeSlotContent(Kind kind, ResourceLocation id, long amount, Lis
                 final long count=node.path("count").asLong(1);
                 if(count<1)throw new IllegalArgumentException("Positive amount required");
                 return new RecipeSlotContent(Kind.ITEM,ResourceLocation.parse(node.path("id").asText()),
-                    count,List.of(),RecipeSlotState.FILLED);
+                    count,List.of(),RecipeSlotState.FILLED,"",node.path("components").isObject()?node.get("components").toString():"");
             }
         } catch(Exception invalid) {
             return new RecipeSlotContent(Kind.UNKNOWN,null,0,List.of(),RecipeSlotState.INVALID);

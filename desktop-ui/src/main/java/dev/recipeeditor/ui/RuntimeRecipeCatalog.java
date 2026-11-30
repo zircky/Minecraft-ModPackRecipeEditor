@@ -88,7 +88,7 @@ final class RuntimeRecipeCatalog {
             final Path instance, final RecipeValidator validator, final boolean gtEditing,final boolean verified753) {
         try {
             final String raw;
-            if (observed.adapter().equals("vanilla-1.20.1") && observed.status() == RuntimeData.Support.SUPPORTED) {
+            if (new VanillaRuntimeDraft().supports(observed)) {
                 raw = new VanillaRuntimeDraft().copy(observed);
             } else if (observed.adapter().equals("gtceu-7.1.4")
                     && observed.serializer().equals("gtceu:machine")
@@ -144,10 +144,10 @@ final class RuntimeRecipeCatalog {
                 outputs.add(new RecipeOutput.Dynamic("Output depends on input stacks"));
             if (state.has("result") && state.get("result").isJsonObject()) {
                 final var item = state.getAsJsonObject("result");
-                if (item.has("item") && item.has("count") && item.get("count").getAsInt() > 0
-                        && !item.get("item").getAsString().equals("minecraft:air"))
-                    outputs.add(new RecipeOutput.Fixed(ResourceLocation.parse(item.get("item").getAsString()),
-                            item.get("count").getAsInt(), false, item.toString()));
+                final var id = item.has("id") ? item.get("id") : item.get("item");
+                final var count = item.has("count") ? item.get("count").getAsInt() : 1;
+                if (id != null && count > 0 && !id.getAsString().equals("minecraft:air"))
+                    outputs.add(new RecipeOutput.Fixed(ResourceLocation.parse(id.getAsString()), count, false, item.toString()));
             }
             for (final String key : List.of("cookingTime","experience","group"))
                 if (state.has(key)) properties.add(new RecipeProperty(key,state.get(key).toString()));
@@ -164,11 +164,12 @@ final class RuntimeRecipeCatalog {
             final var descriptor=dev.recipeeditor.companionprotocol.ProtocolCodec.GSON.fromJson(properties.get("observedOutputStack"),
                     dev.recipeeditor.companionprotocol.ItemStackDescriptor.class);
             final var raw=new JsonObject();
-            raw.addProperty("item",descriptor.resourceId());raw.addProperty("count",descriptor.amount());
+            final boolean modern=descriptor.format()==dev.recipeeditor.companionprotocol.ItemStackDescriptor.PayloadFormat.DATA_COMPONENTS;
+            raw.addProperty(modern?"id":"item",descriptor.resourceId());raw.addProperty("count",descriptor.amount());
             if(descriptor.format()==dev.recipeeditor.companionprotocol.ItemStackDescriptor.PayloadFormat.SNBT)
                 raw.addProperty("nbt",descriptor.payload());
-            if(descriptor.format()==dev.recipeeditor.companionprotocol.ItemStackDescriptor.PayloadFormat.DATA_COMPONENTS)
-                raw.addProperty("components",descriptor.payload());
+            if(modern)
+                raw.add("components",com.google.gson.JsonParser.parseString(descriptor.payload()));
             final var output=new RecipeOutput.Fixed(ResourceLocation.parse(descriptor.resourceId()),descriptor.amount(),false,raw.toString());
             final var old=base.layout();
             final var machine=old.machine().map(layout->{

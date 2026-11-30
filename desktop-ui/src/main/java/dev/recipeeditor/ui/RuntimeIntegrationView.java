@@ -49,7 +49,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     private final TextField session=new TextField();
     private final Label status=new Label("DISCONNECTED"),environment=new Label("No runtime environment received"),counts=new Label("No complete snapshot"),lastSync=new Label("Last sync: not available");
     private final TextArea diagnostics=new TextArea();private final ProgressBar progress=new ProgressBar(0);
-    private final Button connect=new Button("Connect"),disconnect=new Button("Disconnect"),sync=new Button("Synchronize & Collect Previews"),cancel=new Button("Cancel Sync"),view=new Button("View Snapshot"),load=new Button("Open Snapshot");
+    private final Button connect=new Button("Connect"),disconnect=new Button("Disconnect"),sync=new Button("Collect All Runtime Data"),cancel=new Button("Cancel Sync"),view=new Button("View Snapshot"),load=new Button("Open Snapshot");
     private final TableView<RuntimeData.Registry> registries=new TableView<>();
     private final Label previewAvailability=new Label();
     private final Label snapshotStatus=new Label("Snapshot: NOT_AVAILABLE");
@@ -58,6 +58,10 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     private final RecipeTypeCatalogView recipeTypes=new RecipeTypeCatalogView();
     private final Button offline=new Button("Open Cached Snapshot");
     private final Button refreshGregTech=new Button("Refresh GregTech Data");
+    private final Button installCompanion = new Button("Install Companion");
+    private final Label bundledCompanion = new Label("Import a project to select a Companion.");
+    private final CompanionArtifacts artifacts = new CompanionArtifacts();
+    private CompanionArtifacts.Artifact selectedArtifact;
     private volatile ModpackDefinition pack;
     private long inspectionRevision;
     private CompletableFuture<?> previewRequest;
@@ -71,7 +75,8 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         this.connection=connection;this.snapshots=snapshots;this.apply=apply;this.previews=previews;getStyleClass().add("workspace-view");session.setPromptText("Minecraft config/mre_companion/session.json — token is read privately, never displayed");HBox.setHgrow(session,Priority.ALWAYS);
         final var browse=new Button("Session File…");browse.setOnAction(e->{final var chooser=new FileChooser();chooser.setTitle("Select Companion session.json in the chosen Minecraft instance");final var file=chooser.showOpenDialog(getScene().getWindow());if(file!=null)session.setText(file.toString());});
         connect.setOnAction(e->{try{busy(true);final var selected=pack;
-            connection.connect(Path.of(session.getText()),selected==null?null:selected.gameDirectory()).whenComplete((done,error)->Platform.runLater(()->{
+            final var file = Path.of(session.getText());
+            (selected == null ? connection.connect(file) : connection.connectToProject(file, selected)).whenComplete((done,error)->Platform.runLater(()->{
                 if(closed||pack!=selected)return;busy(false);if(error!=null)error(error);
             }));}catch(RuntimeException failure){busy(false);error(failure);}});
         disconnect.setOnAction(e->connection.disconnect());cancel.setOnAction(e->connection.cancelSynchronization());sync.setOnAction(e->synchronize());view.setDisable(true);view.setOnAction(e->showSnapshot());
@@ -79,8 +84,9 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         progress.setMaxWidth(Double.MAX_VALUE);diagnostics.setEditable(false);
         offline.setOnAction(event->openCached());
         refreshGregTech.setOnAction(event->refreshGregTech());
-        final var actions=new FlowPane(connect,disconnect,sync,refreshGregTech,cancel,load,offline,view);actions.getStyleClass().add("filter-row");
-        final var top=new VBox(new Label("Runtime connection · read only / localhost"),new HBox(10,session,browse),status,snapshotStatus,previewAvailability,environment,actions,progress,counts,lastSync);top.getStyleClass().add("view-header");setTop(top);
+        installCompanion.setOnAction(event -> installBundledCompanion());
+        final var actions=new FlowPane(installCompanion,connect,disconnect,sync,refreshGregTech,cancel,load,offline,view);actions.getStyleClass().add("filter-row");
+        final var top=new VBox(new Label("Runtime connection · read only / localhost"),bundledCompanion,new HBox(10,session,browse),status,snapshotStatus,previewAvailability,environment,actions,progress,counts,lastSync);top.getStyleClass().add("view-header");setTop(top);
         snapshotStatus.setWrapText(true);
         status.setWrapText(true);environment.setWrapText(true);counts.setWrapText(true);lastSync.setWrapText(true);previewAvailability.setWrapText(true);
         registries.setPlaceholder(new EmptyStateView("No runtime snapshot","Select the Companion session file, connect and synchronize with an open Minecraft world, or open a previously saved snapshot. Static project data remains available."));
@@ -312,10 +318,66 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         environment.setText("No runtime environment received");counts.setText("No complete snapshot");lastSync.setText("Last sync: not available");
         progress.setProgress(0);busy=false;
         pack=selected;
+        selectedArtifact=null;
+        if (selected != null) session.setText(selected.gameDirectory().resolve("config/mre_companion/session.json").toString());
+        resolveBundledCompanion(selected);
         recipeTypes.createWith(null);
         buttons();
         if(openCachedSnapshot&&selected!=null)openCached(true);
         else inspectSnapshot();
+    }
+
+    private void resolveBundledCompanion(final ModpackDefinition selected) {
+        bundledCompanion.setText(selected == null ? "Import a project to select a Companion."
+                : selected.minecraftVersion().value() + " / " + selected.loader().type() + " · Looking for bundled Companion…");
+        if (selected == null) return;
+        CompletableFuture.supplyAsync(() -> {
+            try { return artifacts.discover(selected); }
+            catch (IOException invalid) { throw new CompletionException(invalid); }
+        }, storage).whenComplete((found, failure) -> Platform.runLater(() -> {
+            if (closed || pack != selected) return;
+            if (failure == null) selectedArtifact = found.orElse(null);
+            bundledCompanion.setText(failure != null ? "Bundled Companion verification failed: " + failure.getCause().getMessage()
+                    : selectedArtifact == null ? "No bundled Companion for Minecraft " + selected.minecraftVersion().value() + " / " + selected.loader().type()
+                    : "Compatible Companion: " + selectedArtifact.jar().getFileName());
+            buttons();
+        }));
+    }
+
+    private void installBundledCompanion() {
+        final var selected = pack;
+        final var artifact = selectedArtifact;
+        if (selected == null || artifact == null) return;
+        final var confirmation = new Alert(Alert.AlertType.CONFIRMATION,
+                "Install " + artifact.jar().getFileName() + " into " + selected.gameDirectory().resolve("mods")
+                        + "? Close Minecraft before installing. An old Companion will be retained as a disabled backup.",
+                ButtonType.OK, ButtonType.CANCEL);
+        confirmation.setHeaderText("Confirm Minecraft is closed");
+        confirmation.initOwner(getScene().getWindow());
+        if (new UiTheme().apply(confirmation).showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
+        busy(true);
+        CompletableFuture.supplyAsync(() -> {
+            try {
+                if (minecraftRunning()) throw new IOException("Close Minecraft before installing a Companion.");
+                return artifacts.install(selected, artifact);
+            } catch (IOException failure) { throw new CompletionException(failure); }
+        }, storage).whenComplete((path, failure) -> Platform.runLater(() -> {
+            if (closed || pack != selected) return;
+            busy(false);
+            if (failure != null) error(failure);
+            else bundledCompanion.setText("Installed " + path.getFileName() + " · Start Minecraft to connect");
+        }));
+    }
+
+    private boolean minecraftRunning() {
+        try (var processes = ProcessHandle.allProcesses()) {
+            return processes.anyMatch(process -> {
+                final var command = process.info().commandLine().orElse("").toLowerCase(Locale.ROOT);
+                return command.contains("net.minecraft.client.main") || command.contains("modlauncher")
+                        || command.contains("org.prismlauncher") || command.contains("bootstraplauncher")
+                        || command.contains("net.neoforged.devlaunch");
+            });
+        }
     }
 
     private record CachedSnapshot(RuntimeData.Snapshot snapshot, Path path) {}
@@ -532,6 +594,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     }
     private void busy(final boolean value){busy=value;buttons();if(!value)startPreviewWork();}
     private void buttons(){refreshGregTech.setDisable(busy||collecting||pack==null||!connection.gregTechRefreshAvailable());
+        installCompanion.setDisable(busy||selectedArtifact==null||connection.status()!=CompanionConnectionStatus.DISCONNECTED);
         pause.setDisable(!collecting||collectionState==CollectionState.PAUSED||collectionCancelled);
         resume.setDisable(busy||reconnecting||!(collecting&&collectionPaused||!collecting&&interruptedMode!=null&&previews.canCollect()));
         stop.setDisable(collectionCancelled||!collecting&&!reconnecting&&interruptedMode==null);

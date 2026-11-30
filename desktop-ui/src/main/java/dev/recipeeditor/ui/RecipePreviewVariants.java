@@ -35,13 +35,14 @@ final class RecipePreviewVariants {
         }
     }
     private void add(final String raw,final Set<ItemPreviewRequest> result){
-        if(!raw.contains("\"nbt"))return;
-        add(RecipeSlotContent.parse(raw),result);
+        if(!raw.contains("\"nbt")&&!raw.contains("\"components"))return;
+        add(RecipeSlotContent.parseResult(raw),result);
     }
     private void add(final RecipeSlotContent slot,final Set<ItemPreviewRequest> result){
         for(final var option:slot.alternatives())add(option,result);
-        if(slot.kind()!=RecipeSlotContent.Kind.ITEM||slot.nbt().isEmpty())return;
-        try{result.add(new ItemPreviewRequest(slot.id().toString(),64,"nbt",slot.nbt()));}
+        if(slot.kind()!=RecipeSlotContent.Kind.ITEM||(slot.nbt().isEmpty()&&slot.components().isEmpty()))return;
+        try{result.add(slot.components().isEmpty()?new ItemPreviewRequest(slot.id().toString(),64,"nbt",slot.nbt())
+                :new ItemPreviewRequest(slot.id().toString(),64,"components",slot.components()));}
         catch(IllegalArgumentException unsupported){ /* The original payload remains in the recipe. */ }
     }
 }
