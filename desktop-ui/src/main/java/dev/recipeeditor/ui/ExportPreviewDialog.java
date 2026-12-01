@@ -44,8 +44,12 @@ final class ExportPreviewDialog extends Dialog<ButtonType> {
                 dialog.setTitle("Existing and generated file · "+path);
                 final var left=readOnly(error==null?existing:error.getCause()==null?error.getMessage():error.getCause().getMessage());
                 final var right=readOnly(plan.files().get(path));
-                dialog.getDialogPane().setContent(new SplitPane(new VBox(4,new Label("Existing file"),left),
-                    new VBox(4,new Label("Generated file"),right)));
+                final var rows=new TabPane();
+                rows.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
+                rows.getTabs().add(new Tab("Before and after",new SplitPane(new VBox(4,new Label("Existing file"),left),
+                    new VBox(4,new Label("Generated file"),right))));
+                if(error==null)rows.getTabs().add(new Tab("Diff",readOnly(diff(existing,plan.files().get(path)))));
+                dialog.getDialogPane().setContent(rows);
                 dialog.getDialogPane().setPrefSize(900,500);
                 dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
                 new UiTheme().apply(dialog.getDialogPane());
@@ -82,5 +86,19 @@ final class ExportPreviewDialog extends Dialog<ButtonType> {
         area.setEditable(false);
         VBox.setVgrow(area,Priority.ALWAYS);
         return area;
+    }
+
+    private String diff(final String before,final String after) {
+        if(before.equals(after))return "No changes";
+        final var old=before.lines().toList();
+        final var next=after.lines().toList();
+        int head=0,tail=0;
+        while(head<Math.min(old.size(),next.size())&&old.get(head).equals(next.get(head)))head++;
+        while(tail<Math.min(old.size(),next.size())-head
+            &&old.get(old.size()-1-tail).equals(next.get(next.size()-1-tail)))tail++;
+        final var text=new StringBuilder("Changed region at line "+(head+1)+"\n");
+        old.subList(head,old.size()-tail).forEach(line->text.append("- ").append(line).append('\n'));
+        next.subList(head,next.size()-tail).forEach(line->text.append("+ ").append(line).append('\n'));
+        return text.toString();
     }
 }

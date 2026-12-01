@@ -41,6 +41,9 @@ public final class ExportWizard {
         ExportFormat.AUTO,ExportFormat.DATAPACK,ExportFormat.KUBEJS_JSON,ExportFormat.KUBEJS_JAVASCRIPT,ExportFormat.CRAFTTWEAKER));
     private final ComboBox<KubeJsExportMode> kubeJsMode=new ComboBox<>(FXCollections.observableArrayList(KubeJsExportMode.values()));
     private final ComboBox<OverwritePolicy> overwrite = new ComboBox<>(FXCollections.observableArrayList(OverwritePolicy.values()));
+    private final ComboBox<ScriptWriteMode> scriptMode=new ComboBox<>(FXCollections.observableArrayList(ScriptWriteMode.values()));
+    private final CheckBox adoptScript=new CheckBox("Adopt existing script for this export");
+    private final HBox scriptSettings=new HBox(8,new Label("Script write mode"),scriptMode,adoptScript);
     private final CheckBox sourceConsent = new CheckBox("Allow writing into the imported modpack for this export"), reviewed = new CheckBox("I reviewed generated files, replacements and removals");
     private final CheckBox stageKubeJs = new CheckBox("Prepare files for a future KubeJS installation (staging only)");
     private final TableView<RecipeChange> changes = new TableView<>();
@@ -64,7 +67,7 @@ public final class ExportWizard {
         TargetKind(final String text,final ExportFormat format,final boolean json){this.text=text;this.format=format;this.json=json;}
         @Override public String toString(){return text;}
     }
-    private record SuggestionsKey(Path root,String profileId,String namespace,TargetKind kind) {}
+    private record SuggestionsKey(Path root,String profileId,String namespace,TargetKind kind,String folder) {}
     private final ComboBox<TargetKind> targetKind=new ComboBox<>(FXCollections.observableArrayList(TargetKind.values()));
     private final HBox mixedTargets=new HBox(8,new Label("Configure destination"),targetKind);
     private final Button migrateDatapack=new Button("Use custom_recipes and keep the previous datapack");
@@ -183,6 +186,11 @@ public final class ExportWizard {
         final var advanced=new TitledPane("Advanced",new FlowPane(8,6,kubeSettings,namespaceSettings,version));
         advanced.setExpanded(false);
         stageKubeJs.managedProperty().bind(stageKubeJs.visibleProperty());
+        scriptSettings.managedProperty().bind(scriptSettings.visibleProperty());
+        scriptMode.setId("script-write-mode");
+        scriptMode.setValue(ScriptWriteMode.PROFILE_DEFAULT);
+        scriptMode.valueProperty().addListener((o,a,b)->invalidate());
+        adoptScript.selectedProperty().addListener((o,a,b)->invalidate());
         targetReason.setWrapText(true);
         targetReason.managedProperty().bind(targetReason.visibleProperty());
         targetReason.setVisible(false);
@@ -195,7 +203,7 @@ public final class ExportWizard {
         settings.getChildren().addAll(new HBox(8,new Label("Profile"),profiles,fresh,duplicateProfile,removeProfile,new Label("Name"),name),
                 new HBox(8,new Label("Root folder"),target,browse),
                 new FlowPane(8,6,new Label("Export format"),format,new Label("Overwrite"),overwrite),
-                mixedTargets,datapackDestinationRow,targetFields,migrateDatapack,targetPreview,targetReason,resolveSource,destination,sourceConsent,stageKubeJs,advanced);
+                mixedTargets,datapackDestinationRow,targetFields,scriptSettings,migrateDatapack,targetPreview,targetReason,resolveSource,destination,sourceConsent,stageKubeJs,advanced);
         name.textProperty().addListener((o,a,b)->invalidate());
         target.textProperty().addListener((o,a,b)->{invalidate();rescheduleFolders();});
         namespace.textProperty().addListener((o,a,b)->{invalidate();rescheduleFolders();});
@@ -304,6 +312,9 @@ public final class ExportWizard {
         planned.getColumns().add(resultColumn());
         planned.getColumns().add(column("Recipe ID",p->p.change().id().toString(),200));
         planned.getColumns().add(column("Change",p->p.change().type().name(),80));
+        planned.getColumns().add(column("Script action",row->recipeDiagnostics.getOrDefault(row.change().id(),List.of()).stream()
+            .filter(diagnostic->diagnostic.code()==ExportDiagnostic.Code.KUBEJS_SCRIPT_ACTION).map(ExportDiagnostic::message)
+            .findFirst().orElse(""),125));
         planned.getColumns().add(column("Requested Format",row->row.requestedFormat().toString(),128));
         planned.getColumns().add(column("Resolved Format",ExportWizard::formatName,138));
         final var targetColumn=column("Target File",(PlannedRecipe row)->row.targetFiles().isEmpty()?"Unavailable":String.join("; ",row.targetFiles()),307);
@@ -545,6 +556,8 @@ public final class ExportWizard {
         overrides.putAll(profile.targets().overrides());
         sourceConsent.setSelected(false);
         stageKubeJs.setSelected(false);
+        scriptMode.setValue(ScriptWriteMode.PROFILE_DEFAULT);
+        adoptScript.setSelected(false);
         targetKind.setValue(kindFor(format.getValue()));
         loading=false;
         showDefaults();
@@ -625,6 +638,7 @@ public final class ExportWizard {
     private void showDefaults() {
         if(loading||targetKind.getValue()==null)return;
         final var kind=targetKind.getValue();
+        scriptSettings.setVisible(kind==TargetKind.SCRIPT||format.getValue()==ExportFormat.AUTO);
         datapackDestinationRow.setVisible(kind==TargetKind.DATAPACK);
         targetFields.configure(kind==TargetKind.DATAPACK,kind.json);
         targetFields.target(defaultTarget(kind));
@@ -639,6 +653,7 @@ public final class ExportWizard {
 
     private void targetEdited() {
         defaults.put(targetKind.getValue(),targetFields.target());
+        foldersDelay.playFromStart();
         migrateDatapack.setVisible(targetKind.getValue()==TargetKind.DATAPACK&&legacyDatapack());
         invalidate();
     }
@@ -663,9 +678,13 @@ public final class ExportWizard {
         try {
             final var current=profile();
             final var kind=targetKind.getValue();
-            final var key=new SuggestionsKey(current.targetDirectory(),profileId,namespace.getText(),kind);
+            final var key=new SuggestionsKey(current.targetDirectory(),profileId,namespace.getText(),kind,targetFields.target().folder());
             if(key.equals(requestedFolders))return;
             requestedFolders=key;
+            if(kind==TargetKind.SCRIPT)service.scriptFiles(key.root(),key.folder()).whenComplete((files,error)->Platform.runLater(()->{
+                if(error==null&&key.equals(requestedFolders))targetFields.scripts(files);
+            }));
+            else targetFields.scripts(List.of());
             service.targetFolders(current,kind.format,kind.json,modpack.gameDirectory())
                 .whenComplete((folders,error)->Platform.runLater(()->{
                     if(error==null&&key.equals(requestedFolders))targetFields.suggestions(folders);
@@ -786,7 +805,7 @@ public final class ExportWizard {
         final var context=new ExportContext(modpack,originals,saved,project,profile(selectedOverrides),
             workspace.manifests(),blocked,sourceConsent.isSelected(),gregTechSchemas,prepareKubeJs);
         return new ExportRequest(context,changes.getSelectionModel().getSelectedItems().stream().map(RecipeChange::id)
-            .collect(Collectors.toSet()),Map.of(),copies,selected);
+            .collect(Collectors.toSet()),Map.of(),copies,selected,scriptMode.getValue(),adoptScript.isSelected());
     }
     private record Preview(ExportPlan plan,long creates,long updates,long unchanged,long conflicts,
                            Set<ResourceLocation> blocked,Set<String> conflictedTargets,String formats,
@@ -964,7 +983,7 @@ public final class ExportWizard {
             &&diagnostic.code()==ExportDiagnostic.Code.FILE_ALREADY_EXISTS).map(ExportDiagnostic::target).toList();
         if(!replacements.isEmpty()) {
             final var confirmation=new Alert(Alert.AlertType.CONFIRMATION,
-                "Back up and replace the externally modified files?\n"+String.join("\n",replacements),ButtonType.YES,ButtonType.NO);
+                "Confirm the reviewed script or file changes. Existing files will be backed up.\n"+String.join("\n",replacements),ButtonType.YES,ButtonType.NO);
             confirmation.initOwner(stage);
             if(new UiTheme().apply(confirmation).showAndWait().orElse(ButtonType.NO)!=ButtonType.YES)return;
             if(plan!=lastPreview.plan())return;
