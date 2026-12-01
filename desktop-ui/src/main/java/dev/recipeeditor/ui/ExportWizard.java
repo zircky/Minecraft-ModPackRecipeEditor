@@ -400,7 +400,23 @@ public final class ExportWizard {
     private String details(final PlannedRecipe row) {
         final String formats="Requested: "+row.requestedFormat()+" · Resolved: "+formatName(row);
         final var issues=recipeDiagnostics.getOrDefault(row.change().id(),List.of());
-        return formats+"\nAvailable formats: "+row.alternatives()+"\n"+(issues.isEmpty()?row.capability().reason():describe(issues));
+        return formats+"\nAvailable formats: "+row.alternatives()+revisionDetails(row)+"\n"+(issues.isEmpty()?row.capability().reason():describe(issues));
+    }
+
+    private String revisionDetails(final PlannedRecipe row) {
+        if(plan==null||row.targetFiles().isEmpty())return "";
+        final var profile=plan.request().context().profile();
+        final String target=row.targetFiles().getFirst();
+        final String id=row.change().id().toString();
+        final String current=ExportManifest.revision(row.change());
+        return workspace.manifests().stream().filter(manifest->manifest.profileId().equals(profile.id())
+            &&manifest.targetDirectory().equals(profile.targetDirectory().normalize()))
+            .filter(manifest->manifest.revisions().getOrDefault(target,Map.of()).containsKey(id))
+            .map(manifest->{
+                final String last=manifest.revisions().get(target).get(id);
+                return "\nExport status: "+(last.equals(current)?"Exported":"Outdated")+" · "+manifest.timestamp()
+                    +"\nTarget: "+target+"\nCurrent revision: "+current+"\nLast exported revision: "+last;
+            }).findFirst().orElse("");
     }
 
     static String formatName(final PlannedRecipe row) {
@@ -822,7 +838,7 @@ public final class ExportWizard {
                 if(error!=null){previewFailed(error,manual);return;}
                 showPlan(result,manual);
                 if(showFiles&&!result.plan().files().isEmpty())
-                    new ExportPreviewDialog(stage,result.plan(),planned.getSelectionModel().getSelectedItem()).show();
+                    new ExportPreviewDialog(stage,result.plan(),planned.getSelectionModel().getSelectedItem(),service).show();
             }));
         }catch(RuntimeException invalid){previewFailed(invalid,manual);}
     }
@@ -944,6 +960,15 @@ public final class ExportWizard {
             if(!plan.request().equals(request(overrides))) {invalidate();return;}
         }catch(IllegalArgumentException invalid){invalidate();return;}
         final var lastPreview=new Preview(plan);
+        final var replacements=plan.diagnostics().stream().filter(diagnostic->diagnostic.level()==ExportDiagnostic.Level.WARNING
+            &&diagnostic.code()==ExportDiagnostic.Code.FILE_ALREADY_EXISTS).map(ExportDiagnostic::target).toList();
+        if(!replacements.isEmpty()) {
+            final var confirmation=new Alert(Alert.AlertType.CONFIRMATION,
+                "Back up and replace the externally modified files?\n"+String.join("\n",replacements),ButtonType.YES,ButtonType.NO);
+            confirmation.initOwner(stage);
+            if(new UiTheme().apply(confirmation).showAndWait().orElse(ButtonType.NO)!=ButtonType.YES)return;
+            if(plan!=lastPreview.plan())return;
+        }
         setBusy(true);operation=service.export(lastPreview.plan(),value->Platform.runLater(()->{progress.setProgress(value.fraction());status.setText(value.stage());cancel.setDisable(value.applying());}));
         operation.result().whenComplete((result,error)->Platform.runLater(()->{operation=null;if(error!=null){setBusy(false);failed(error);return;}diagnostics.appendText("\n\nRESULT: "+result.status()+"\n"+describe(result.diagnostics()));status.setText(result.status()==ExportResult.Status.SUCCESS
             ?"Export completed · "+lastPreview.plan().recipes().size()+" recipes · "+lastPreview.creates()+" files created · "

@@ -28,7 +28,19 @@ public final class ExportMetadataStore {
                 final var hashes=new TreeMap<String,String>();node.path("hashes").fields().forEachRemaining(e->{ExportPaths.managed(node.path("profile").asText(),e.getKey());if(!e.getValue().asText().matches("[a-f0-9]{64}"))throw new IllegalArgumentException("Invalid manifest hash");hashes.put(e.getKey(),e.getValue().asText());});
                 final var formats=new HashSet<ExportFormat>();node.path("formats").forEach(value->formats.add(ExportFormat.valueOf(value.asText())));final var ids=new ArrayList<String>();node.path("recipeIds").forEach(value->{dev.recipeeditor.core.ResourceLocation.parse(value.asText());ids.add(value.asText());});
                 if(hashes.size()>10000||ids.size()>10000)throw new IOException("Manifest limits exceeded");
-                manifests.add(new ExportManifest(node.path("profile").asText(),Path.of(node.path("target").asText()),formats,node.path("minecraft").asText(),Instant.parse(node.path("timestamp").asText()),hashes,ids,node.path("status").asText()));
+                final var revisions=new TreeMap<String,Map<String,String>>();
+                node.path("revisions").fields().forEachRemaining(entry->{
+                    if(!hashes.containsKey(entry.getKey()))throw new IllegalArgumentException("Revision for an unowned export path");
+                    final var members=new TreeMap<String,String>();
+                    entry.getValue().fields().forEachRemaining(member->{
+                        ResourceLocation.parse(member.getKey());
+                        if(!member.getValue().asText().matches("[a-f0-9]{64}"))throw new IllegalArgumentException("Invalid export revision");
+                        members.put(member.getKey(),member.getValue().asText());
+                    });
+                    if(members.size()>10000)throw new IllegalArgumentException("Export membership limit exceeded");
+                    revisions.put(entry.getKey(),members);
+                });
+                manifests.add(new ExportManifest(node.path("profile").asText(),Path.of(node.path("target").asText()),formats,node.path("minecraft").asText(),Instant.parse(node.path("timestamp").asText()),hashes,ids,node.path("status").asText(),revisions));
             }
             return new ExportWorkspace(profiles,manifests,payload.path("selectedProfile").asText(""));
         }catch(RuntimeException error){throw new IOException("Invalid export metadata: "+error.getMessage(),error);}
@@ -67,6 +79,13 @@ public final class ExportMetadataStore {
         for(final var profile:workspace.profiles()){final var n=profiles.addObject();n.put("id",profile.id());n.put("name",profile.name());n.put("target",profile.targetDirectory().toString());n.put("format",profile.preferredFormat().name());n.put("overwrite",profile.overwritePolicy().name());n.put("backups",profile.backups());n.put("minecraft",profile.minecraftVersion());n.put("loader",profile.loader());n.put("kubeJsMode",profile.kubeJsMode().name());writeTargets(n.putObject("targets"),profile.targets());}
         final var manifests=payload.putArray("manifests");
         for(final var manifest:workspace.manifests()){final var n=manifests.addObject();n.put("profile",manifest.profileId());n.put("target",manifest.targetDirectory().toString());n.put("minecraft",manifest.minecraftVersion());n.put("timestamp",manifest.timestamp().toString());n.put("status",manifest.status());final var formats=n.putArray("formats");manifest.formats().stream().sorted().forEach(f->formats.add(f.name()));final var hashes=n.putObject("hashes");new TreeMap<>(manifest.fileHashes()).forEach(hashes::put);final var ids=n.putArray("recipeIds");manifest.recipeIds().forEach(ids::add);}
+        for(int i=0;i<workspace.manifests().size();i++) {
+            final var revisions=((ObjectNode)manifests.get(i)).putObject("revisions");
+            new TreeMap<>(workspace.manifests().get(i).revisions()).forEach((path,members)->{
+                final var paths=revisions.putObject(path);
+                new TreeMap<>(members).forEach(paths::put);
+            });
+        }
         final var root=mapper.createObjectNode();root.put("version",1);root.put("sha256",ExportText.hash(payload.toString()));root.set("workspace",payload);
         final byte[] bytes=mapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(root);if(bytes.length>16L*1024*1024)throw new IOException("Export metadata exceeds byte limit");
         final var temp=Files.createTempFile(parent,".export-metadata-",".tmp");

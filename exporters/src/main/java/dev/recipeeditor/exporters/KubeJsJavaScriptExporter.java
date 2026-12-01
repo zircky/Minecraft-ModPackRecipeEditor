@@ -9,7 +9,7 @@ public final class KubeJsJavaScriptExporter implements RecipeExporter {
     @Override public ExportCapability checkCapability(final RecipeChange change,final ExportContext context){
         final String version=KubeJsCompatibility.check(context);if(!version.isEmpty())return ExportCapability.unsupported(version);
         final String error=new VanillaExportSupport().checkKubeJs(change,context);
-        if(error.isEmpty())return ExportCapability.supported("JavaScript: exact-ID remove for UPDATE/DELETE; lossless event.custom(JSON).id for Vanilla serializers. Other scripts can override/remove the result.");
+        if(error.isEmpty())return ExportCapability.supported("JavaScript: exact-ID removal and version-compatible Vanilla builders, with lossless JSON for fields unavailable in a builder.");
         if(new Gtceu714Adapter().recognizes(change,context))return new Gtceu714Adapter().check(change,context);
         return ExportCapability.unsupported(error);
     }
@@ -24,6 +24,8 @@ public final class KubeJsJavaScriptExporter implements RecipeExporter {
         final Comparator<RecipeChange> order=Comparator.comparingInt((RecipeChange change)->
                 change.metadata().containsKey(RecipeMigrationLink.PEER)
                         ? change.type()==RecipeChangeType.DELETE ? 0 : 2 : 1).thenComparing(change->change.id().toString());
+        final var nativeRecipe=new NativeKubeJsRecipe();
+        final boolean modern=context.modpack().minecraftVersion().value().equals("1.21.1");
         for(final var change:changes.stream().sorted(order).toList()){
             if(!checkCapability(change,context).supported())throw new IllegalArgumentException("Unsupported KubeJS JavaScript operation: "+change.id());
             if(change.type()!=RecipeChangeType.DELETE&&new Gtceu714Adapter().recognizes(change,context)){
@@ -32,7 +34,8 @@ public final class KubeJsJavaScriptExporter implements RecipeExporter {
                     change.type()!=RecipeChangeType.CREATE,new Gtceu714Adapter().modernSchema(context)));continue;
             }
             if(change.type()!=RecipeChangeType.CREATE)script.append("  event.remove({id: ").append(text.quote(change.id().toString())).append("});\n");
-            if(change.type()!=RecipeChangeType.DELETE)script.append("  event.custom(JSON.parse(").append(text.quote(change.replacement().getFirst().rawJson())).append(")).id(").append(text.quote(change.id().toString())).append(");\n");
+            if(change.type()!=RecipeChangeType.DELETE)script.append("  ").append(nativeRecipe.expression(change.replacement().getFirst(),modern))
+                .append(".id(").append(text.quote(change.id().toString())).append(");\n");
         }
         return Map.of(targetFile(context),script.append("});\n").toString());
     }

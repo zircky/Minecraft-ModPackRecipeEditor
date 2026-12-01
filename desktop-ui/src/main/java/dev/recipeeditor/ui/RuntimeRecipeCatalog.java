@@ -24,6 +24,12 @@ final class RuntimeRecipeCatalog {
 
     Catalog prepare(final RecipeMergeService.Result merge, final RuntimeData.Snapshot snapshot, final TagIndex tags,
                     final RecipeValidator validator, final IntegrationContext integration) {
+        return prepare(merge,snapshot,tags,validator,integration,new RecipeChangeSet(),null,new dev.recipeeditor.exporters.ExportWorkspace());
+    }
+
+    Catalog prepare(final RecipeMergeService.Result merge, final RuntimeData.Snapshot snapshot, final TagIndex tags,
+                    final RecipeValidator validator, final IntegrationContext integration,final RecipeChangeSet saved,
+                    final RecipeIndex previousBases,final dev.recipeeditor.exporters.ExportWorkspace exports) {
         final var evidence = new LinkedHashMap<ResourceLocation, RecipeMergeService.Entry>();
         final var visible = new ArrayList<RecipeDefinition>();
         final var bases = new ArrayList<RecipeDefinition>();
@@ -50,6 +56,9 @@ final class RuntimeRecipeCatalog {
             final var observed = entry.runtime();
             final var state=observed.properties();
             final var projected = verified(entry.id(), observed, instance, validator, gtEditing,verified753);
+              final var prior=knownOverride(entry,projected.map(RecipeDefinition::rawJson).orElseGet(()->nativeBuilderPayload(observed)),
+                  saved,previousBases,exports);
+              if(!prior.isEmpty())incompatible.remove(entry.id());
             final var metadata=presentation.getOrDefault(observed.type(),genericPresentation);
             final boolean singleStatic = entry.staticDefinitions().size() == 1 && !incompatible.contains(entry.id())
                     && !state.has("runtimeVariants") && compatibleStatic(entry,observed,state);
@@ -58,10 +67,15 @@ final class RuntimeRecipeCatalog {
                 final var visual=gregTech.project(entry.id(),observed,state,verified.source(),metadata);
                 visible.add(visual.map(view->new RecipeDefinition(verified.id(),verified.type(),verified.inputs(),view.outputs(),
                         view.layout(),view.properties(),verified.source(),verified.rawJson(),verified.status(),view.diagnostics())).orElse(verified));
-                if (entry.staticDefinitions().isEmpty()) bases.add(projected.get());
+                  if(!prior.isEmpty()) {
+                      bases.addAll(prior);
+                  } else if (entry.staticDefinitions().isEmpty()) bases.add(projected.get());
                 else if (singleStatic) bases.add(entry.staticDefinitions().getFirst());
                 else incompatible.add(entry.id());
-            } else if (gregTech.supports(observed)) {
+              } else if(!prior.isEmpty()) {
+                  bases.addAll(prior);
+                  visible.add(inspect(entry,state));
+              } else if (gregTech.supports(observed)) {
                 final var semantic=gregTech.project(entry.id(),observed,state,entry.provenance().activeDefinition().orElseThrow(),
                         metadata);
                 visible.add(semantic.orElseGet(()->singleStatic&&entry.staticDefinitions().getFirst().layout().machine().isPresent()
@@ -74,6 +88,32 @@ final class RuntimeRecipeCatalog {
         }
         return new Catalog(new RecipeIndex(visible, tags), new RecipeIndex(bases, tags), Collections.unmodifiableMap(evidence),
                 Set.copyOf(incompatible), snapshot.environment().minecraftVersion(),snapshot.snapshotId(),gtVersion);
+    }
+
+    private String nativeBuilderPayload(final RuntimeData.Recipe observed) {
+        final String vanilla=switch(observed.serializer()) {
+            case "kubejs:shaped" -> "minecraft:crafting_shaped";
+            case "kubejs:shapeless" -> "minecraft:crafting_shapeless";
+            default -> "";
+        };
+        final var payload=observed.properties().get("codecPayload");
+        if(vanilla.isEmpty()||payload==null||!payload.isJsonObject())return "";
+        final var copy=payload.getAsJsonObject().deepCopy();
+        if(!new com.google.gson.JsonPrimitive(observed.serializer()).equals(copy.get("type")))return "";
+        copy.addProperty("type",vanilla);
+        return copy.toString();
+    }
+
+    private List<RecipeDefinition> knownOverride(final RecipeMergeService.Entry entry,final String observed,
+            final RecipeChangeSet saved,final RecipeIndex previous,final dev.recipeeditor.exporters.ExportWorkspace exports) {
+        final var change=saved.changes().get(entry.id());
+        if(change==null||change.type()!=RecipeChangeType.UPDATE||previous==null||observed.isEmpty()
+                ||entry.runtime().properties().has("runtimeVariants"))return List.of();
+        final var prior=entry.staticDefinitions().isEmpty()?previous.findById(entry.id()):entry.staticDefinitions();
+        if(prior.isEmpty()||!new HashSet<>(change.originals()).equals(prior.stream().map(OriginalRecipeReference::from)
+                .collect(java.util.stream.Collectors.toSet())))return List.of();
+        final boolean same=new RecipeDiffService().compare(change.replacement().getFirst().rawJson(),observed).isEmpty();
+        return same||exports.recognizesExportedUpdate(entry.id().toString(),observed)?prior:List.of();
     }
 
     private boolean compatibleStatic(final RecipeMergeService.Entry entry,final RuntimeData.Recipe observed,final JsonObject state) {

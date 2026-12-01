@@ -8,7 +8,8 @@ import java.util.function.Consumer;
 
 /** Per-project overlay and command context. Imported definitions are never mutated. */
 public final class RecipeEditorService {
-    private final RecipeIndex originals;
+    private RecipeIndex originals;
+    private Set<java.nio.file.Path> ownedExports=Set.of();
     private RecipeIndex authoringBases;
     private RecipeIndex visibleBases;
     private Set<ResourceLocation> incompatible=Set.of();
@@ -80,7 +81,22 @@ public final class RecipeEditorService {
         if(!affected.isEmpty())history.clear();affected.forEach(this::notifyChanged);
     }
     public RecipeValidator validator() { return validator; }
-    public RecipeIndex originals() { return originals; }
+    public synchronized RecipeIndex originals() { return originals; }
+    public synchronized void excludeOwnedExports(final Set<java.nio.file.Path> paths) {
+        if(!changes.isEmpty()||!conflicts.isEmpty())throw new IllegalStateException("Export source filtering belongs before project restore");
+        ownedExports=Set.copyOf(paths);
+        if(ownedExports.isEmpty())return;
+        final var definitions=originals.recipes().stream().filter(recipe->!ownedExport(recipe.source())).toList();
+        originals=new RecipeIndex(definitions,originals.tagIndex());
+        authoringBases=originals;
+        effective.replaceBase(originals);
+    }
+
+    private boolean ownedExport(final RecipeSource source) {
+        return (source.type()==dev.recipeeditor.registry.SourceType.DATAPACK||source.type()==dev.recipeeditor.registry.SourceType.LOCAL_RESOURCE)
+            &&source.internalPath().startsWith("data/")&&!source.internalPath().contains(":")
+            &&ownedExports.contains(source.archivePath().resolve(source.internalPath()).toAbsolutePath().normalize());
+    }
     public synchronized RecipeIndex authoringBases() { return authoringBases; }
     public synchronized boolean canChange(final ResourceLocation id) {
         if(conflicts.containsKey(id)||effective.findById(id).isEmpty())return false;
@@ -216,7 +232,9 @@ public final class RecipeEditorService {
         return new RecipeChangeSet(result);
     }
 
-    private RecipeChange reconciled(final RecipeChange change) {
+    private RecipeChange reconciled(final RecipeChange original) {
+        final var retained=original.originals().stream().filter(ref->!ownedExport(ref.source())).toList();
+        final var change=!retained.isEmpty()&&retained.size()!=original.originals().size()?withReferences(original,retained):original;
         if(matchesBase(change)||change.type()==RecipeChangeType.CREATE||incompatible.contains(change.id()))return change;
         final var current=reconciliation.reconcile(change,authoringBases.findById(change.id()));
         if(current.isEmpty())return change;

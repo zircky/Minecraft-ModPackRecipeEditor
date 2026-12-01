@@ -108,7 +108,8 @@ public final class ExportPlanner {
             "AUTO selected "+resolution.mechanism(),List.of(change.id()),resolved.orElseThrow(),
             "Choose another supported format in Export Plan if needed"));
     }
-    if (changes.size() > 10000 || changes.values().stream().flatMap(c -> c.replacement().stream()).mapToLong(r -> r.rawJson().getBytes(java.nio.charset.StandardCharsets.UTF_8).length).sum() > 16L * 1024 * 1024) {
+    retainSharedScripts(request,planned,diagnostics,sourceArchives);
+    if (planned.size() > 10000 || planned.stream().flatMap(row -> row.change().replacement().stream()).mapToLong(r -> r.rawJson().getBytes(java.nio.charset.StandardCharsets.UTF_8).length).sum() > 16L * 1024 * 1024) {
       diagnostics.add(error(ExportDiagnostic.Code.EXPORT_INVALID_RECIPE, "Export input batch exceeds 10000 recipes / 16 MiB JSON; use a smaller profile selection", context));
       return new ExportPlan(request, planned, Map.of(), Map.of(), Set.of(), diagnostics);
     }
@@ -150,11 +151,10 @@ public final class ExportPlanner {
       final var owned = previous.map(ExportManifest::fileHashes).orElse(Map.of());
       owned.keySet().forEach(path -> ExportPaths.managed(context.profile().id(), path));
       artifacts.preservePackMetadata(target,owned,files);
-      if (previous.isPresent() && !new HashSet<>(previous.get().recipeIds()).equals(changes.keySet().stream().map(Object::toString).collect(java.util.stream.Collectors.toSet())))
-        diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING, ExportDiagnostic.Code.EXPORT_FILE_CONFLICT, "This profile replaces its previous export selection, including grouped scripts. Previously exported operations not selected now will be removed from generated files.", List.of(), context.profile().preferredFormat(), "Use separate profiles for independent subsets; review file contents"));
       final var activeFormats=planned.stream().filter(row->!row.targetFiles().isEmpty()).map(ExportArtifacts::concreteFormat)
           .collect(java.util.stream.Collectors.toSet());
-      owned.keySet().stream().filter(path->activeFormats.contains(ExportArtifacts.pathFormat(path))).forEach(obsolete::add);
+      if(previous.isPresent()&&previous.orElseThrow().revisions().isEmpty())
+        owned.keySet().stream().filter(path->!path.endsWith(".js")&&activeFormats.contains(ExportArtifacts.pathFormat(path))).forEach(obsolete::add);
       obsolete.removeAll(files.keySet());
       if(obsolete.removeIf(path->ExportPaths.legacyGeneratedPath(context.profile().id(),path)))
         diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING,ExportDiagnostic.Code.EXPORT_FILE_CONFLICT,
@@ -170,8 +170,13 @@ public final class ExportPlanner {
         if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
           final String current = ExportPaths.hash(file);
           expected.put(path, current);
-          if (!Objects.equals(owned.get(path), current))
-            diagnostics.add(fileConflict("Unowned or user-modified file", path, context));
+          if (!Objects.equals(owned.get(path), current)) {
+            if(owned.containsKey(path)&&files.containsKey(path)&&context.profile().overwritePolicy()==OverwritePolicy.BACKUP_AND_OVERWRITE) {
+              diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING,ExportDiagnostic.Code.FILE_ALREADY_EXISTS,
+                  "The exported file was modified outside Minecraft Recipe Editor. A backup will be retained before replacing it.",
+                  List.of(),context.profile().preferredFormat(),"Compare the existing file before confirming replacement",path));
+            } else diagnostics.add(fileConflict(owned.containsKey(path)?"The exported file was modified outside Minecraft Recipe Editor":"Unowned file", path, context));
+          }
           else if (context.profile().overwritePolicy() == OverwritePolicy.REFUSE && (!files.containsKey(path) || !ExportText.hash(files.get(path)).equals(current)))
             diagnostics.add(fileConflict("Profile refuses replacement/removal", path, context));
         } else {
@@ -203,6 +208,51 @@ public final class ExportPlanner {
         diagnostics.stream().filter(d->d.level()==ExportDiagnostic.Level.ERROR).limit(5)
             .map(d->d.code()+" "+d.recipeIds()+" "+d.message()).toList());
     return new ExportPlan(request, planned, files, expected, obsolete, diagnostics);
+  }
+
+  private void retainSharedScripts(final ExportRequest request, final List<PlannedRecipe> rows,
+          final List<ExportDiagnostic> diagnostics,final java.util.function.Supplier<Set<java.nio.file.Path>> archives) {
+    final var context=request.context();
+    final var manifest=context.previousManifest(context.profile().targetDirectory().toAbsolutePath().normalize()).orElse(null);
+    if(manifest==null)return;
+    final var groups=rows.stream().filter(row->!row.targetFiles().isEmpty()&&ExportArtifacts.concreteFormat(row)==ExportFormat.KUBEJS_JAVASCRIPT)
+        .collect(java.util.stream.Collectors.groupingBy(row->row.targetFiles().getFirst()));
+    final var selected=rows.stream().map(row->row.change().id()).collect(java.util.stream.Collectors.toSet());
+    final var capabilities=new ExportCapabilityResolver(exporters);
+    for(final var group:new TreeMap<>(groups).entrySet()) {
+      final String path=group.getKey();
+      if(!manifest.fileHashes().containsKey(path))continue;
+      final var present=group.getValue().stream().map(row->row.change().id().toString()).collect(java.util.stream.Collectors.toSet());
+      final var previous=manifest.revisions().get(path);
+      if(previous==null) {
+        if(manifest.fileHashes().keySet().stream().filter(file->file.endsWith(".js")).count()!=1
+            ||manifest.formats().stream().anyMatch(format->format!=ExportFormat.KUBEJS&&format!=ExportFormat.KUBEJS_JAVASCRIPT)
+            ||manifest.recipeIds().isEmpty()||!present.containsAll(manifest.recipeIds()))
+          diagnostics.add(fileConflict("Legacy script membership cannot be verified. Select a new target or use the original complete export selection",path,context));
+        continue;
+      }
+      for(final String member:new TreeSet<>(previous.keySet())) {
+        if(present.contains(member))continue;
+        final var id=ResourceLocation.parse(member);
+        final var change=context.savedChanges().changes().get(id);
+        final var requested=request.requestedFormat(id);
+        if(change==null||selected.contains(id)||context.blockedIds().contains(id)
+            ||requested!=ExportFormat.AUTO&&requested!=ExportFormat.KUBEJS&&requested!=ExportFormat.KUBEJS_JAVASCRIPT) {
+          diagnostics.add(fileConflict("Cannot safely retain previously exported recipe "+id+" in shared script",path,context));
+          continue;
+        }
+        final var resolved=requested==ExportFormat.KUBEJS?ExportFormat.KUBEJS:ExportFormat.KUBEJS_JAVASCRIPT;
+        final var capability=capabilities.resolve(change,context,ExportFormat.KUBEJS_JAVASCRIPT);
+        diagnostics.addAll(validator.check(change,context,false,archives));
+        if(!capability.supported()) {
+          diagnostics.add(fileConflict("Cannot retain "+id+": "+capability.reason(),path,context));
+          continue;
+        }
+        rows.add(new PlannedRecipe(change,requested,Optional.of(resolved),capability,List.of(ExportFormat.KUBEJS_JAVASCRIPT),
+            new ExportSourceMapping().resolve(change,context.originals(),context.projectFile(),false),
+            KubeJsRecipePlan.Mechanism.KUBEJS_JAVASCRIPT.name(),List.of(path)));
+      }
+    }
   }
 
   private ExportDiagnostic error(final ExportDiagnostic.Code code, final String message, final ExportContext context) {

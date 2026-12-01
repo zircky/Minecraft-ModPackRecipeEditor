@@ -15,7 +15,7 @@ public record ExportProfile(String id,String name,Path targetDirectory,ExportFor
         Objects.requireNonNull(kubeJsMode);
         Objects.requireNonNull(targets);
         if(!targetDirectory.isAbsolute())throw new IllegalArgumentException("Absolute output directory required");
-        if(overwritePolicy==OverwritePolicy.OWNED_UNCHANGED&&!backups)throw new IllegalArgumentException("Replacement requires backups");
+        if(overwritePolicy!=OverwritePolicy.REFUSE&&!backups)throw new IllegalArgumentException("Replacement requires backups");
     }
     public ExportProfile withKubeJsMode(final KubeJsExportMode mode){return new ExportProfile(id,name,targetDirectory,preferredFormat,overwritePolicy,backups,minecraftVersion,loader,mode,targets);}
 }

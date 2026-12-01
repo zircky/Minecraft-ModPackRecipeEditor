@@ -49,4 +49,44 @@ final class RuntimeOutputStackPreviewTest {
         final var requests=new RecipePreviewVariants().collect(List.of(),List.of(recipe));
         assertEquals(List.of(new ItemPreviewRequest("test:component",64,"nbt","{Damage:4}")),requests);
     }
+
+    @Test void matchingInstalledOverrideKeepsTheOriginalEditableAfterRuntimeRefresh() {
+        final var id=dev.recipeeditor.core.ResourceLocation.parse("minecraft:compass");
+        final String raw="""
+            {"type":"minecraft:crafting_shaped","pattern":["A"],"key":{"A":{"item":"minecraft:iron_ingot"}},
+             "result":{"id":"minecraft:compass","count":1}}
+            """;
+        final String exported=raw.replace("minecraft:iron_ingot","minecraft:gold_ingot");
+        final var paths=new dev.recipeeditor.integrations.Minecraft1211Integration();
+        final var tags=new TagIndex(List.of());
+        final var registry=new RegistryIndex(List.of());
+        final var validator=new RecipeValidator(paths.parsers(),registry,paths.layout());
+        final var entry="data/minecraft/recipe/compass.json";
+        final var originalSource=new dev.recipeeditor.recipeengine.RecipeSource(SourceType.VANILLA_ASSET,List.of(),
+            Path.of("vanilla.jar"),entry,"fixture");
+        final var installedSource=new dev.recipeeditor.recipeengine.RecipeSource(SourceType.DATAPACK,List.of(),
+            Path.of("installed"),entry,"fixture");
+        final var original=validator.validate(id,raw,originalSource).recipe();
+        final var previous=new RecipeIndex(List.of(original,validator.validate(id,exported,installedSource).recipe()),tags);
+        final var editor=new dev.recipeeditor.recipeengine.editor.RecipeEditorService(previous,validator);
+        editor.update(id,validator.validate(id,exported,originalSource).recipe());
+        final var state=new JsonObject();
+        state.add("codecPayload",com.google.gson.JsonParser.parseString(exported.replace("minecraft:crafting_shaped","kubejs:shaped")));
+        final var row=new RuntimeData.Recipe(id.toString(),"minecraft:crafting","kubejs:shaped","fixture",
+            "generic",RuntimeData.Support.PARTIALLY_SUPPORTED,state,"fixture",List.of());
+        final var snapshot=new RuntimeData.Snapshot(2,"test",true,new RuntimeData.Environment("test",
+            Path.of(".").toAbsolutePath().toString(),"1.21.1","NEOFORGE","21.1","0.1",0,"now"),
+            List.of(),List.of(),List.of(row),List.of(),List.of());
+        final var merge=new RecipeMergeService().merge(previous,snapshot);
+        final var catalog=new RuntimeRecipeCatalog();
+        final var integration=new IntegrationContext("1.21.1",ModLoaderType.NEOFORGE,Map.of(),Map.of());
+        assertTrue(catalog.prepare(merge,snapshot,tags,validator,integration).authorable().findById(id).isEmpty());
+        final var recovered=catalog.prepare(merge,snapshot,tags,validator,integration,editor.persistentSnapshot(),
+            editor.authoringBases(),new dev.recipeeditor.exporters.ExportWorkspace());
+        editor.applyRuntimeCatalog(registry,recovered.visible(),recovered.authorable(),recovered.incompatible(),
+            recovered.evidence().keySet(),"test reload");
+        assertTrue(editor.canChange(id));
+        assertEquals(exported,editor.snapshot().changes().get(id).replacement().getFirst().rawJson());
+        assertTrue(editor.originals().findById(id).contains(original));
+    }
 }

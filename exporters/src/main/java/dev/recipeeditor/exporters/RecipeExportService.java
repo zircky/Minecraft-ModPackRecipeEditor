@@ -37,6 +37,23 @@ public final class RecipeExportService implements AutoCloseable {
         return CompletableFuture.supplyAsync(()->new ExportTargetResolver().suggestions(profile,format,dataJson,gameDirectory),worker);
     }
     public CompletableFuture<ExportPlan> dryRun(final ExportRequest request){return CompletableFuture.supplyAsync(()->planner.plan(request),worker);}
+    public CompletableFuture<String> existingText(final ExportPlan plan,final String path) {
+        if(!plan.files().containsKey(path)||plan.expectedHashes().getOrDefault(path,"").isEmpty())
+            return CompletableFuture.failedFuture(new IllegalArgumentException("No existing target in this plan"));
+        return CompletableFuture.supplyAsync(()->{
+            try {
+                final var file=ExportPaths.inside(ExportPaths.root(plan.request().context().profile().targetDirectory()),path);
+                if(!java.nio.file.Files.isRegularFile(file,java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                    throw new java.io.IOException("Target is no longer a regular file");
+                try(final var stream=java.nio.file.Files.newInputStream(file,java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    final var bytes=dev.recipeeditor.core.io.SafeFiles.read(stream,16*1024*1024);
+                    if(!ExportText.hash(bytes).equals(plan.expectedHashes().get(path)))
+                        throw new java.io.IOException("Target changed since this preview. Rebuild the plan.");
+                    return new String(bytes,java.nio.charset.StandardCharsets.UTF_8);
+                }
+            }catch(java.io.IOException error){throw new CompletionException(error);}
+        },worker);
+    }
     public ExportOperation export(final ExportPlan preview,final Consumer<ExportProgress> progress) {
         final var control=new ExportControl();
         final var future=CompletableFuture.supplyAsync(()-> {
@@ -57,7 +74,13 @@ public final class RecipeExportService implements AutoCloseable {
                 checked.files().forEach((path,text)->hashes.put(path,ExportText.hash(text)));
                 if(hashes.size()>10000)throw new java.io.IOException("Export manifest exceeds 10000 files; use a separate export profile");
                 final boolean needsDependency=checked.diagnostics().stream().anyMatch(d->d.code()==ExportDiagnostic.Code.EXPORT_MISSING_DEPENDENCY);
-                final var manifest=new ExportManifest(context.profile().id(),root,hashes.keySet().stream().map(ExportArtifacts::pathFormat).collect(java.util.stream.Collectors.toSet()),context.modpack().minecraftVersion().value(),java.time.Instant.now(),hashes,checked.recipes().stream().map(r->r.change().id().toString()).toList(),needsDependency?"GENERATED_DEPENDENCY_REQUIRED":"GENERATED_RUNTIME_UNVERIFIED");
+                final var revisions=new TreeMap<String,Map<String,String>>();
+                context.previousManifest(root).ifPresent(previous->revisions.putAll(previous.revisions()));
+                revisions.keySet().retainAll(hashes.keySet());
+                checked.files().keySet().forEach(revisions::remove);
+                for(final var row:checked.recipes())for(final var path:row.targetFiles())
+                    revisions.computeIfAbsent(path,ignored->new TreeMap<>()).put(row.change().id().toString(),ExportManifest.revision(row.change()));
+                final var manifest=new ExportManifest(context.profile().id(),root,hashes.keySet().stream().map(ExportArtifacts::pathFormat).collect(java.util.stream.Collectors.toSet()),context.modpack().minecraftVersion().value(),java.time.Instant.now(),hashes,checked.recipes().stream().map(r->r.change().id().toString()).toList(),needsDependency?"GENERATED_DEPENDENCY_REQUIRED":"GENERATED_RUNTIME_UNVERIFIED",revisions);
                 writer.write(checked,control,progress,()->metadata.commit(context.projectFile(),context.profile(),manifest));
                 logger.info("Export finished: {} files in {} ms",checked.files().size(),TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
                 diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.INFO,ExportDiagnostic.Code.EXPORT_SUCCESS,

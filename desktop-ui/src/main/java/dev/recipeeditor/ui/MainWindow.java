@@ -417,8 +417,11 @@ public final class MainWindow {
       final var version = imported.modpack().minecraftVersion().value();
       final var format = compatibility.find(version);
       final boolean editable=format.map(RecipeFormatAdapter::editingSupported).orElse(false);
+      final var sourceProject=pendingProject==null?projectFile:pendingProjectFile;
+      final var game=imported.modpack().gameDirectory();
       editorTasks.submit(() -> {
         final var prepared = editorFactory.apply(result, format.orElseGet(dev.recipeeditor.integrations.Minecraft1201Integration::new));
+        if(editable&&sourceProject!=null)prepared.excludeOwnedExports(exportEvidence(sourceProject).verifiedJsonSources(game));
         if (editable && pendingProject != null)
           prepared.restore(pendingProject.materialize(prepared.validator(), pendingProjectFile));
         else if (editable && restoreChanges != null) {
@@ -464,6 +467,15 @@ public final class MainWindow {
         notifications.show(editable&&editor.conflicts().isEmpty()?NotificationBanner.Kind.SUCCESS:NotificationBanner.Kind.WARNING,status.getText());
       }, failure -> finishError(false, "Restore project", failure));
     }));
+  }
+
+  private ExportWorkspace exportEvidence(final Path file) {
+    if(file==null)return new ExportWorkspace();
+    try {return exports.workspace(file).join();}
+    catch(java.util.concurrent.CompletionException error) {
+      org.slf4j.LoggerFactory.getLogger(MainWindow.class).warn("Export evidence unavailable for {}",file,error);
+      return new ExportWorkspace();
+    }
   }
 
   private ModpackImportResult withManualMinecraftVersion(final ModpackImportResult result) {
@@ -723,7 +735,8 @@ public final class MainWindow {
       final var recipes = new RecipeMergeService().merge(current.originals(), snapshot);
       final long normalizationStarted=System.nanoTime();
       final var catalog=new RuntimeRecipeCatalog().prepare(recipes,snapshot,registry.runtimeTags(),current.validator(),
-          dev.recipeeditor.integrations.api.IntegrationContext.from(pack));
+          dev.recipeeditor.integrations.api.IntegrationContext.from(pack),current.persistentSnapshot(),current.authoringBases(),
+          exportEvidence(projectFile));
       performance.debug("Runtime recipe normalization and indexing: recipes={}, elapsedMs={}",snapshot.recipes().size(),
           java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-normalizationStarted));
       final String fingerprint=previewFingerprint(pack,file);

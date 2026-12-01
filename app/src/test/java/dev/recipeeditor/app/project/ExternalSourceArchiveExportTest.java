@@ -67,6 +67,13 @@ final class ExternalSourceArchiveExportTest {
                 .scan(rescanned.documents(),new ArrayList<>()).stream().filter(recipe->recipe.source().archivePath().equals(realArchive)
                     ||recipe.source().type()==SourceType.DATAPACK).toList(),new TagIndex(List.of()));
             assertEquals(2,withDatapack.findById(base.id()).size());
+            final var evidence=service.workspace(project).get(10,TimeUnit.SECONDS);
+            assertTrue(evidence.recognizesExportedUpdate(base.id().toString(),edited));
+            final var editable=new RecipeEditorService(withDatapack,validator);
+            editable.excludeOwnedExports(evidence.verifiedJsonSources(game));
+            editable.restore(saved);
+            assertTrue(editable.canChange(base.id()));
+            assertEquals(List.of(OriginalRecipeReference.from(base)),editable.snapshot().changes().get(base.id()).originals());
             final var reopened=new RecipeEditorService(withDatapack,validator);
             reopened.restore(saved);
             assertTrue(reopened.conflicts().isEmpty());
