@@ -45,15 +45,59 @@ final class ManualExportFormatSelectionTest {
         assertEquals("vanilla_changes",metadata.load(f.project).profiles().getFirst().targets().datapack().folder());
     }
 
-    @Test void prioritizesRecipeOverrideThenManualChoiceThenCompatibleProfile() throws Exception {
+    @Test void prioritizesManualChoiceThenAutoOverridesAndCompatibleProfile() throws Exception {
         final var f=new ExportFixtures(root);
         final var profile=context(f,"2101.7.2-build.381",ExportFormat.KUBEJS_JSON,Map.of(),false);
         final var id=profile.savedChanges().changes().keySet().iterator().next();
         assertEquals(ExportFormat.KUBEJS_JSON,resolved(f,profile,ExportFormat.AUTO));
         assertEquals(ExportFormat.DATAPACK,resolved(f,profile,ExportFormat.DATAPACK));
         final var overrides=Map.of(id,new ExportTargetOverride(ExportFormat.KUBEJS_JAVASCRIPT,new ExportTarget()));
-        assertEquals(ExportFormat.KUBEJS_JAVASCRIPT,resolved(f,
+        assertEquals(ExportFormat.DATAPACK,resolved(f,
             context(f,"2101.7.2-build.381",ExportFormat.KUBEJS_JSON,overrides,false),ExportFormat.DATAPACK));
+        assertEquals(ExportFormat.KUBEJS_JAVASCRIPT,resolved(f,
+            context(f,"2101.7.2-build.381",ExportFormat.KUBEJS_JSON,overrides,false),ExportFormat.AUTO));
+    }
+
+    @Test void switchingFormatsWithASavedDatapackOverrideWritesOnlyCurrentArtifacts() throws Exception {
+        final var f=new ExportFixtures(root);
+        final var id=dev.recipeeditor.core.ResourceLocation.parse("minecraft:compass");
+        final var original=context(f,"2101.7.2-build.381",ExportFormat.DATAPACK,
+            Map.of(id,new ExportTargetOverride(ExportFormat.DATAPACK,new ExportTarget("old_pack","compass"))),false);
+        final var metadata=new ExportMetadataStore();
+        metadata.saveProfile(f.project,original.profile());
+        final var restored=metadata.load(f.project).profiles().getFirst();
+        final var baseline=new ExportContext(original.modpack(),original.originals(),original.savedChanges(),f.project,
+            restored,List.of(),Set.of(),false);
+        try(var service=new RecipeExportService(f.planner)) {
+            final var pack=plan(service,baseline,id,ExportFormat.DATAPACK);
+            assertEquals(Set.of("vanilla_changes/pack.mcmeta","vanilla_changes/data/minecraft/recipe/compass.json"),pack.files().keySet());
+            assertEquals(ExportResult.Status.SUCCESS,service.export(pack,progress->{}).result().get().status());
+            final var afterPack=new ExportContext(baseline.modpack(),baseline.originals(),baseline.savedChanges(),f.project,
+                restored,metadata.load(f.project).manifests(),Set.of(),false);
+            final var js=plan(service,afterPack,id,ExportFormat.KUBEJS_JAVASCRIPT);
+            final String script="kubejs/server_scripts/custom/compass_changes.js";
+            assertEquals(Set.of(script),js.files().keySet());
+            assertTrue(js.obsoleteFiles().isEmpty());
+            final var stale=new ExportPlan(js.request(),pack.recipes(),js.files(),js.expectedHashes(),js.obsoleteFiles(),js.diagnostics());
+            assertEquals(ExportResult.Status.FAILED,service.export(stale,progress->{}).result().get().status());
+            assertFalse(Files.exists(f.target.resolve(script)));
+            assertEquals(ExportResult.Status.SUCCESS,service.export(js,progress->{}).result().get().status());
+            assertEquals(js.files().get(script),Files.readString(f.target.resolve(script)));
+            final var afterJs=new ExportContext(baseline.modpack(),baseline.originals(),baseline.savedChanges(),f.project,
+                restored,metadata.load(f.project).manifests(),Set.of(),false);
+            final var back=plan(service,afterJs,id,ExportFormat.DATAPACK);
+            assertEquals(pack.files(),back.files());
+            assertTrue(back.obsoleteFiles().isEmpty());
+            assertEquals(Set.of("kubejs/data/minecraft/recipe/compass.json"),plan(service,afterJs,id,ExportFormat.KUBEJS_JSON).files().keySet());
+        }
+    }
+
+    private ExportPlan plan(final RecipeExportService service,final ExportContext context,
+            final dev.recipeeditor.core.ResourceLocation id,final ExportFormat format) throws Exception {
+        final var plan=service.dryRun(new ExportRequest(context,Set.of(id),Map.of(),List.of(),format)).get();
+        assertTrue(plan.valid(),plan.diagnostics().toString());
+        assertEquals(format,plan.recipes().getFirst().format());
+        return plan;
     }
 
     @Test void refusesUnavailableManualFormatAndSupportsExplicitStaging() throws Exception {

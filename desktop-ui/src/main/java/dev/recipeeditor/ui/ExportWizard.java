@@ -23,6 +23,7 @@ import javafx.util.Duration;
 
 /** Presents saved changes and immutable previews; export services own all I/O. */
 public final class ExportWizard {
+    private final org.slf4j.Logger logger=org.slf4j.LoggerFactory.getLogger(ExportWizard.class);
     private final Stage stage = new Stage();
     private final RecipeExportService service;
     private final ModpackDefinition modpack;
@@ -95,6 +96,7 @@ public final class ExportWizard {
         FXCollections.observableArrayList(DatapackDestination.values()));
     private final HBox datapackDestinationRow=new HBox(8,new Label("Destination"),datapackDestination);
     private boolean refreshingDestination;
+    private Path worldRoot;
     private final Button removeProfile=new Button("Delete");
     private final Button duplicateProfile=new Button("Duplicate");
     private String profileMinecraft,profileLoader;
@@ -170,7 +172,11 @@ public final class ExportWizard {
                 .or(format.valueProperty().isEqualTo(ExportFormat.KUBEJS)));
         } else kubeSettings.setVisible(false);
         kubeSettings.managedProperty().bind(kubeSettings.visibleProperty());
-        final var advanced=new TitledPane("Advanced",new FlowPane(8,6,kubeSettings,new Label("Namespace suggestion"),namespace,version));
+        final var namespaceSettings=new HBox(8,new Label("Namespace suggestion"),namespace);
+        namespaceSettings.visibleProperty().bind(targetKind.valueProperty().isEqualTo(TargetKind.DATAPACK)
+            .or(targetKind.valueProperty().isEqualTo(TargetKind.DATA)));
+        namespaceSettings.managedProperty().bind(namespaceSettings.visibleProperty());
+        final var advanced=new TitledPane("Advanced",new FlowPane(8,6,kubeSettings,namespaceSettings,version));
         advanced.setExpanded(false);
         stageKubeJs.managedProperty().bind(stageKubeJs.visibleProperty());
         settings.getChildren().addAll(new HBox(8,new Label("Profile"),profiles,fresh,duplicateProfile,removeProfile,new Label("Name"),name),
@@ -183,11 +189,13 @@ public final class ExportWizard {
         targetKind.valueProperty().addListener((o,a,b)->showDefaults());
         format.valueProperty().addListener((o,a,b)->{
             if(!loading&&b!=null) {
+                invalidate();
+                updateFormatRoot(a,b);
                 mixedTargets.setVisible(false);
                 targetKind.setValue(kindFor(b));
                 showDefaults();
+                updateDestination();
             }
-            invalidate();
         });
         overwrite.valueProperty().addListener((o,a,b)->invalidate());
         sourceConsent.selectedProperty().addListener((o,a,b)->invalidate());
@@ -322,7 +330,8 @@ public final class ExportWizard {
         planned.getColumns().add(plannedStatus);
         final var edit=new Button("Configure selected targets");
         final var reset=new Button("Reset to profile defaults");
-        edit.disableProperty().bind(planned.getSelectionModel().selectedItemProperty().isNull());
+        edit.disableProperty().bind(planned.getSelectionModel().selectedItemProperty().isNull()
+            .or(format.valueProperty().isNotEqualTo(ExportFormat.AUTO)));
         reset.disableProperty().bind(edit.disableProperty());
         edit.setOnAction(event->editTargets(List.copyOf(planned.getSelectionModel().getSelectedItems())));
         reset.setOnAction(event->{
@@ -390,7 +399,7 @@ public final class ExportWizard {
     }
 
     private void editTargets(final List<PlannedRecipe> rows) {
-        if(busy||rows.isEmpty())return;
+        if(busy||rows.isEmpty()||format.getValue()!=ExportFormat.AUTO)return;
         final var first=rows.getFirst();
         final var dialog=new Dialog<ButtonType>();
         dialog.initOwner(stage);
@@ -482,6 +491,7 @@ public final class ExportWizard {
         name.setText(profile.name());
         target.setText(profile.targetDirectory().toString());
         profilePreference=profile.preferredFormat();
+        worldRoot=null;
         format.setValue(ExportFormat.AUTO);
         kubeJsMode.setValue(profile.kubeJsMode());
         overwrite.setValue(profile.overwritePolicy());
@@ -632,11 +642,34 @@ public final class ExportWizard {
             try {datapackDestination.setValue(direct?DatapackDestination.WORLD:DatapackDestination.STAGING);}
             finally {refreshingDestination=false;}
             if(direct) {
-                destination.setText("Direct export into the imported instance. Choose a world’s datapacks folder for world installation.");
+                destination.setText(targetKind.getValue()==TargetKind.DATAPACK
+                    ?"Direct export into the imported instance. Choose a world’s datapacks folder for world installation."
+                    :"Direct export into the imported instance. Confirm permission to write the selected files.");
             } else {
-                destination.setText("Staging directory. Install generated scripts or packs into Minecraft separately.");
+                destination.setText(switch(targetKind.getValue()) {
+                    case DATAPACK -> "Staging directory. Install the generated pack into the selected world separately.";
+                    case SCRIPT -> "Staging directory. Install the script under kubejs/server_scripts.";
+                    case DATA -> "Staging directory. Install the recipe files under kubejs/data.";
+                    case ZEN -> "Staging directory. Install the generated CraftTweaker script separately.";
+                });
             }
         } catch (IllegalArgumentException invalid) {destination.setText("Choose a valid absolute root directory.");}
+    }
+
+    private void updateFormatRoot(final ExportFormat previous,final ExportFormat selected) {
+        try {
+            final var game=modpack.gameDirectory().toAbsolutePath().normalize();
+            final var current=Path.of(target.getText()).normalize();
+            final boolean kube=selected==ExportFormat.KUBEJS_JAVASCRIPT||selected==ExportFormat.KUBEJS_JSON;
+            if(kube&&current.startsWith(game.resolve("saves"))) {
+                worldRoot=current;
+                target.setText(game.toString());
+            } else if(selected==ExportFormat.DATAPACK&&previous!=null&&worldRoot!=null&&current.equals(game)) {
+                target.setText(worldRoot.toString());
+            }
+        } catch(IllegalArgumentException invalid) {
+            // The plan reports invalid user-entered directories.
+        }
     }
 
     private void changeDatapackDestination() {
@@ -696,10 +729,13 @@ public final class ExportWizard {
     }
 
     private ExportRequest request(final Map<ResourceLocation,ExportTargetOverride> selectedOverrides) {
+        final var selected=format.getValue();
+        final boolean prepareKubeJs=stageKubeJs.isSelected()
+            &&(selected==ExportFormat.AUTO||selected==ExportFormat.KUBEJS_JAVASCRIPT);
         final var context=new ExportContext(modpack,originals,saved,project,profile(selectedOverrides),
-            workspace.manifests(),blocked,sourceConsent.isSelected(),gregTechSchemas,stageKubeJs.isSelected());
+            workspace.manifests(),blocked,sourceConsent.isSelected(),gregTechSchemas,prepareKubeJs);
         return new ExportRequest(context,changes.getSelectionModel().getSelectedItems().stream().map(RecipeChange::id)
-            .collect(Collectors.toSet()),Map.of(),copies,format.getValue());
+            .collect(Collectors.toSet()),Map.of(),copies,selected);
     }
     private record Preview(ExportPlan plan,long creates,long updates,long unchanged,long conflicts,
                            Set<ResourceLocation> blocked,Set<String> conflictedTargets,String formats,
@@ -727,8 +763,6 @@ public final class ExportWizard {
         }
     }
 
-    private Preview lastPreview;
-
     private void buildPreview(final boolean manual,final boolean showFiles) {
         if(busy)return;
         cancelPlan();
@@ -743,7 +777,10 @@ public final class ExportWizard {
             status.setText("Checking the export plan…");
             pendingPlan=service.dryRun(request);
             pendingPlan.thenApply(Preview::new).whenComplete((result,error)->Platform.runLater(()->{
-                if(revision!=planRevision)return;
+                if(revision!=planRevision) {
+                    logger.debug("Ignoring obsolete export plan revision {} (current {})",revision,planRevision);
+                    return;
+                }
                 pendingPlan=null;
                 if(manual)setBusy(false);
                 progress.setProgress(0);
@@ -789,7 +826,6 @@ public final class ExportWizard {
 
     private void showPlan(final Preview preview,final boolean manual) {
         final var before=plan;
-        lastPreview=preview;
         plan=preview.plan();
         final var kinds=plan.recipes().stream().filter(row->row.resolvedFormat().isPresent())
             .map(row->overrideKind(ExportFormat.AUTO,row)).distinct().toList();
@@ -799,6 +835,7 @@ public final class ExportWizard {
             if(mixed)targetKind.getItems().setAll(kinds);
             if(!mixed||!kinds.contains(targetKind.getValue()))targetKind.setValue(kinds.getFirst());
         }
+        updateDestination();
         if(before==null||!before.request().equals(plan.request())||!before.files().equals(plan.files())
             ||!before.expectedHashes().equals(plan.expectedHashes())||!before.obsoleteFiles().equals(plan.obsoleteFiles()))
             reviewed.setSelected(false);
@@ -860,7 +897,11 @@ public final class ExportWizard {
 
     private void apply() {
         if(plan==null||!plan.valid()||!reviewed.isSelected())return;
-        setBusy(true);operation=service.export(plan,value->Platform.runLater(()->{progress.setProgress(value.fraction());status.setText(value.stage());cancel.setDisable(value.applying());}));
+        try {
+            if(!plan.request().equals(request(overrides))) {invalidate();return;}
+        }catch(IllegalArgumentException invalid){invalidate();return;}
+        final var lastPreview=new Preview(plan);
+        setBusy(true);operation=service.export(lastPreview.plan(),value->Platform.runLater(()->{progress.setProgress(value.fraction());status.setText(value.stage());cancel.setDisable(value.applying());}));
         operation.result().whenComplete((result,error)->Platform.runLater(()->{operation=null;if(error!=null){setBusy(false);failed(error);return;}diagnostics.appendText("\n\nRESULT: "+result.status()+"\n"+describe(result.diagnostics()));status.setText(result.status()==ExportResult.Status.SUCCESS
             ?"Export completed · "+lastPreview.plan().recipes().size()+" recipes · "+lastPreview.creates()+" files created · "
                 +lastPreview.updates()+" updated · "+lastPreview.unchanged()+" unchanged"
@@ -886,10 +927,14 @@ public final class ExportWizard {
     private String describe(final List<ExportDiagnostic> entries) {return entries.stream().map(d->d.level()+" "+d.code()+" "+d.recipeIds()+" ["+d.format()+"]\n"+d.message()+"\nAction: "+d.suggestedAction()).collect(Collectors.joining("\n\n"));}
     private void invalidate() {
         if(loading)return;
+        if(plan!=null||pendingPlan!=null)logger.debug("Previous export plan invalidated; global format {}",format.getValue());
         cancelPlan();
         notifications.dismiss();
         plan=null;
         planReady.set(false);
+        planned.getItems().clear();
+        plannedById=Map.of();
+        diagnostics.clear();
         reviewed.setSelected(false);
         open.setDisable(true);
         if(changes.getSelectionModel().isEmpty()&&copies.isEmpty()) {showEmpty();return;}

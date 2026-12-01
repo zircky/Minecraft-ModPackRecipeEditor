@@ -63,7 +63,7 @@ final class SmartExportTest {
         final var override=new ExportTargetOverride(ExportFormat.KUBEJS,new ExportTarget("kubejs/server_scripts/custom","{namespace}_{recipe_path}"));
         final var context=configure(f.context(List.of(a,b),ExportFormat.DATAPACK),
             settings(new ExportTarget(),new ExportTarget("datapacks/chosen",""),Map.of(a.id(),override)),OverwritePolicy.REFUSE);
-        final var plan=f.planner.plan(f.request(context));
+        final var plan=f.planner.plan(new ExportRequest(context,context.savedChanges().changes().keySet(),Map.of(),List.of(),ExportFormat.AUTO));
         assertTrue(plan.valid(),plan.diagnostics().toString());
         assertEquals(Set.of("kubejs/server_scripts/custom/test_one.js","datapacks/chosen/pack.mcmeta",
             "datapacks/chosen/data/test/recipes/tools/two.json"),plan.files().keySet());
@@ -72,7 +72,7 @@ final class SmartExportTest {
         final String metadata="{\"pack\":{\"pack_format\":15,\"description\":\"Existing pack\"}}";
         Files.createDirectories(existing.getParent());
         Files.writeString(existing,metadata);
-        final var next=f.planner.plan(f.request(context));
+        final var next=f.planner.plan(new ExportRequest(context,context.savedChanges().changes().keySet(),Map.of(),List.of(),ExportFormat.AUTO));
         assertTrue(next.valid(),next.diagnostics().toString());
         assertFalse(next.files().containsKey("datapacks/chosen/pack.mcmeta"));
         new ExportFileWriter().write(next,new ExportControl(),p->{},()->{});
@@ -86,7 +86,7 @@ final class SmartExportTest {
         final var setting=new ExportTargetOverride(ExportFormat.DATAPACK,new ExportTarget("datapacks/chosen/data/test/recipes","first"));
         final var context=configure(f.context(List.of(a,b),ExportFormat.DATAPACK),
             settings(new ExportTarget(),new ExportTarget(),Map.of(a.id(),setting,b.id(),setting)),OverwritePolicy.REFUSE);
-        final var plan=f.planner.plan(f.request(context));
+        final var plan=f.planner.plan(new ExportRequest(context,context.savedChanges().changes().keySet(),Map.of(),List.of(),ExportFormat.AUTO));
         assertFalse(plan.valid());
         assertTrue(plan.diagnostics().stream().anyMatch(d->d.message().contains("test:second would become test:first")));
     }

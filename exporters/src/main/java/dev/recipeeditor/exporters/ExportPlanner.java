@@ -32,6 +32,7 @@ public final class ExportPlanner {
 
   public ExportPlan plan(final ExportRequest request) {
     final var context = request.context();
+    logger.debug("Export request: globalFormat={}, profileDefault={}",request.globalFormat(),context.profile().preferredFormat());
     logger.debug("Export plan input: {} saved changes, {} selected, {} copies",context.savedChanges().changes().size(),
         request.selectedIds().size(),request.unchangedCopies().size());
     if (request.selectedIds().isEmpty() && request.unchangedCopies().isEmpty())
@@ -79,7 +80,7 @@ public final class ExportPlanner {
         final var choice=resolved.orElseThrow();
         try {
           targets=List.of(targetResolver.resolve(context.profile(),change,choice,
-              resolution.mechanism().equals(KubeJsRecipePlan.Mechanism.KUBEJS_DATA.name())));
+              resolution.mechanism().equals(KubeJsRecipePlan.Mechanism.KUBEJS_DATA.name()),request.globalFormat()==ExportFormat.AUTO));
           logger.debug("Export target resolved: {} → {} ({})",change.id(),targets.getFirst(),resolution.mechanism());
         } catch(IllegalArgumentException invalid) {
           final var code=invalid instanceof ExportTargetResolver.InvalidTarget failure
@@ -140,14 +141,19 @@ public final class ExportPlanner {
         if(relative.endsWith(".js")&&!(direct?destination.startsWith(game.resolve("kubejs/server_scripts")):
             relative.startsWith("kubejs/server_scripts/")))
           diagnostics.add(error(ExportDiagnostic.Code.INVALID_TARGET_FOLDER,"Choose a folder inside kubejs/server_scripts.",context));
+        if(direct&&row.exportMode().equals(KubeJsRecipePlan.Mechanism.KUBEJS_DATA.name())
+            &&!destination.startsWith(game.resolve("kubejs/data")))
+          diagnostics.add(error(ExportDiagnostic.Code.INVALID_TARGET_FOLDER,"Choose the Minecraft game directory for direct KubeJS data export.",context));
       }
-      final var previous = context.previousManifests().stream().filter(m -> m.profileId().equals(context.profile().id()) && m.targetDirectory().toAbsolutePath().normalize().equals(target)).reduce((a, b) -> b);
+      final var previous = context.previousManifest(target);
       final var owned = previous.map(ExportManifest::fileHashes).orElse(Map.of());
       owned.keySet().forEach(path -> ExportPaths.managed(context.profile().id(), path));
       artifacts.preservePackMetadata(target,owned,files);
       if (previous.isPresent() && !new HashSet<>(previous.get().recipeIds()).equals(changes.keySet().stream().map(Object::toString).collect(java.util.stream.Collectors.toSet())))
         diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING, ExportDiagnostic.Code.EXPORT_FILE_CONFLICT, "This profile replaces its previous export selection, including grouped scripts. Previously exported operations not selected now will be removed from generated files.", List.of(), context.profile().preferredFormat(), "Use separate profiles for independent subsets; review file contents"));
-      obsolete.addAll(owned.keySet());
+      final var activeFormats=planned.stream().filter(row->!row.targetFiles().isEmpty()).map(ExportArtifacts::concreteFormat)
+          .collect(java.util.stream.Collectors.toSet());
+      owned.keySet().stream().filter(path->activeFormats.contains(ExportArtifacts.pathFormat(path))).forEach(obsolete::add);
       obsolete.removeAll(files.keySet());
       if(obsolete.removeIf(path->ExportPaths.legacyGeneratedPath(context.profile().id(),path)))
         diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING,ExportDiagnostic.Code.EXPORT_FILE_CONFLICT,
@@ -218,7 +224,7 @@ public final class ExportPlanner {
     if(resolution.resolved().isEmpty())
       return new ExportTargetResolver.Inspection(ExportTargetResolver.State.FORMAT_UNRESOLVED,null,resolution.capability().reason());
     return targetResolver.inspect(request.context().profile(),change,resolution.resolved().orElseThrow(),
-        resolution.mechanism().equals(KubeJsRecipePlan.Mechanism.KUBEJS_DATA.name()));
+        resolution.mechanism().equals(KubeJsRecipePlan.Mechanism.KUBEJS_DATA.name()),request.globalFormat()==ExportFormat.AUTO);
   }
 
   private ExportDiagnostic.Code resolutionError(final ExportFormatResolver.Resolution result) {

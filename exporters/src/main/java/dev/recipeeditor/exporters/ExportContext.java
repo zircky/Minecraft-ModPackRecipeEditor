@@ -33,5 +33,9 @@ public record ExportContext(ModpackDefinition modpack,RecipeIndex originals,Reci
         return modVersion("gtceu").equals("7.1.4")?"2001.6.4-build.120":"2001.6.5-build.26";
     }
     boolean preparesKubeJsDependency() {return stagingKubeJs&&!hasKubeJs();}
+    Optional<ExportManifest> previousManifest(final Path root) {
+        return previousManifests.stream().filter(manifest->manifest.profileId().equals(profile.id())
+            &&manifest.targetDirectory().toAbsolutePath().normalize().equals(root)).reduce((earlier,later)->later);
+    }
     public List<RecipeDefinition> definitions(final RecipeChange change) {return change.replacement().isEmpty()?originals.findById(change.id()):change.replacement();}
 }

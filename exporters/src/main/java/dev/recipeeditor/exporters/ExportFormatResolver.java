@@ -22,16 +22,13 @@ final class ExportFormatResolver {
         exporters.forEach(exporter->candidates.put(exporter.format(),capabilities.resolve(change,context,exporter.format())));
         final var options=new ArrayList<>(exporters.stream().map(RecipeExporter::format).toList());
         for(final var concrete:List.of(ExportFormat.KUBEJS_JSON,ExportFormat.KUBEJS_JAVASCRIPT)) {
-            if(capabilities.exporter(concrete)==null)continue;
+            if(candidates.containsKey(concrete)||capabilities.exporter(concrete)==null)continue;
             candidates.put(concrete,capabilities.resolve(change,context,concrete));
             options.add(concrete);
         }
         final var supported=options.stream()
             .filter(format->candidates.get(format).supported()).toList();
-        final var override=context.profile().targets().overrides().get(change.id());
-        final var perRecipe=request.choices().getOrDefault(change.id(),ExportFormat.AUTO);
-        final var requested=perRecipe!=ExportFormat.AUTO?perRecipe:
-            override!=null&&override.format()!=ExportFormat.AUTO?override.format():request.globalFormat();
+        final var requested=request.requestedFormat(change.id());
         final var preferred=context.profile().preferredFormat();
         final var alternatives=supported.stream().filter(format->format!=ExportFormat.KUBEJS
             ||!options.contains(ExportFormat.KUBEJS_JSON)).toList();

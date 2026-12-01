@@ -51,10 +51,15 @@ public final class ExportTargetResolver {
     }
 
     public String resolve(final ExportProfile profile, final RecipeChange change, final ExportFormat format, final boolean dataJson) {
+        return resolve(profile,change,format,dataJson,true);
+    }
+
+    String resolve(final ExportProfile profile, final RecipeChange change, final ExportFormat format,
+            final boolean dataJson, final boolean useOverrides) {
         final String fallback=defaultPath(profile,change.id(),format,dataJson);
         final String extension=extension(format,dataJson);
         final var defaults=profile.targets().target(format,dataJson);
-        final var override=profile.targets().overrides().get(change.id());
+        final var override=useOverrides?profile.targets().overrides().get(change.id()):null;
         final var target=override==null?defaults:override.target().over(defaults);
         String folder=target.folder().isEmpty()?fallback.substring(0,fallback.lastIndexOf('/')):folder(target.folder());
         if(extension.equals(".json")&&!target.folder().isEmpty()&&!RECIPE_DIRECTORY.matcher(folder).find()) {
@@ -73,9 +78,14 @@ public final class ExportTargetResolver {
     }
 
     public Inspection inspect(final ExportProfile profile, final RecipeChange change, final ExportFormat format, final boolean dataJson) {
+        return inspect(profile,change,format,dataJson,true);
+    }
+
+    Inspection inspect(final ExportProfile profile, final RecipeChange change, final ExportFormat format,
+            final boolean dataJson,final boolean useOverrides) {
         Path path=null;
         try {
-            final String relative=resolve(profile,change,format,dataJson);
+            final String relative=resolve(profile,change,format,dataJson,useOverrides);
             path=profile.targetDirectory().resolve(relative).normalize();
             final var root=ExportPaths.root(profile.targetDirectory());
             path=ExportPaths.inside(root,relative);

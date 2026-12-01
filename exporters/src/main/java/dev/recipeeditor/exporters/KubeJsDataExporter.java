@@ -3,9 +3,9 @@ package dev.recipeeditor.exporters;
 import dev.recipeeditor.recipeengine.editor.*;
 import java.util.*;
 
-/** KUBEJS_DATA mechanism, selected through the existing KUBEJS export format. */
+/** KubeJS data-pack recipe resources. */
 public final class KubeJsDataExporter implements RecipeExporter {
-    @Override public ExportFormat format(){return ExportFormat.KUBEJS;}
+    @Override public ExportFormat format(){return ExportFormat.KUBEJS_JSON;}
     @Override public ExportCapability checkCapability(final RecipeChange change,final ExportContext context){
         if(context.stagingKubeJs()&&!context.hasKubeJs())return ExportCapability.unsupported("Choose KubeJS JavaScript to prepare for a future KubeJS installation");
         final String version=KubeJsCompatibility.check(context);if(!version.isEmpty())return ExportCapability.unsupported(version);

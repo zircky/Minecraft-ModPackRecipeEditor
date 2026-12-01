@@ -5,7 +5,7 @@ import java.util.*;
 
 /** Version-checked KubeJS recipe events with exact-ID removal and native recipe JSON. */
 public final class KubeJsJavaScriptExporter implements RecipeExporter {
-    @Override public ExportFormat format(){return ExportFormat.KUBEJS;}
+    @Override public ExportFormat format(){return ExportFormat.KUBEJS_JAVASCRIPT;}
     @Override public ExportCapability checkCapability(final RecipeChange change,final ExportContext context){
         final String version=KubeJsCompatibility.check(context);if(!version.isEmpty())return ExportCapability.unsupported(version);
         final String error=new VanillaExportSupport().checkKubeJs(change,context);

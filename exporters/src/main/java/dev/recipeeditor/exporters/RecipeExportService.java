@@ -47,12 +47,19 @@ public final class RecipeExportService implements AutoCloseable {
             try {
                 control.check();progress.accept(new ExportProgress("Revalidating preview and sources",0.05,false));
                 final var checked=planner.plan(preview.request());
-                if(!checked.valid()||!checked.files().equals(preview.files())||!checked.expectedHashes().equals(preview.expectedHashes())||!checked.obsoleteFiles().equals(preview.obsoleteFiles()))throw new java.io.IOException("Preview is stale or invalid; rebuild it before export");
-                final var context=preview.request().context();final var hashes=new TreeMap<String,String>();preview.files().forEach((path,text)->hashes.put(path,ExportText.hash(text)));
+                if(!checked.valid()||!checked.recipes().equals(preview.recipes())||!checked.files().equals(preview.files())||!checked.expectedHashes().equals(preview.expectedHashes())||!checked.obsoleteFiles().equals(preview.obsoleteFiles()))throw new java.io.IOException("Preview is stale or invalid; rebuild it before export");
+                final var context=checked.request().context();
+                final var root=context.profile().targetDirectory().toRealPath();
+                final var hashes=new TreeMap<String,String>();
+                context.previousManifest(root).ifPresent(previous->hashes.putAll(previous.fileHashes()));
+                checked.obsoleteFiles().forEach(hashes::remove);
+                hashes.keySet().removeIf(path->ExportPaths.legacyGeneratedPath(context.profile().id(),path)&&!checked.files().containsKey(path));
+                checked.files().forEach((path,text)->hashes.put(path,ExportText.hash(text)));
+                if(hashes.size()>10000)throw new java.io.IOException("Export manifest exceeds 10000 files; use a separate export profile");
                 final boolean needsDependency=checked.diagnostics().stream().anyMatch(d->d.code()==ExportDiagnostic.Code.EXPORT_MISSING_DEPENDENCY);
-                final var manifest=new ExportManifest(context.profile().id(),context.profile().targetDirectory().toRealPath(),preview.recipes().stream().map(PlannedRecipe::format).collect(java.util.stream.Collectors.toSet()),context.modpack().minecraftVersion().value(),java.time.Instant.now(),hashes,preview.recipes().stream().map(r->r.change().id().toString()).toList(),needsDependency?"GENERATED_DEPENDENCY_REQUIRED":"GENERATED_RUNTIME_UNVERIFIED");
-                writer.write(preview,control,progress,()->metadata.commit(context.projectFile(),context.profile(),manifest));
-                logger.info("Export finished: {} files in {} ms",hashes.size(),TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
+                final var manifest=new ExportManifest(context.profile().id(),root,hashes.keySet().stream().map(ExportArtifacts::pathFormat).collect(java.util.stream.Collectors.toSet()),context.modpack().minecraftVersion().value(),java.time.Instant.now(),hashes,checked.recipes().stream().map(r->r.change().id().toString()).toList(),needsDependency?"GENERATED_DEPENDENCY_REQUIRED":"GENERATED_RUNTIME_UNVERIFIED");
+                writer.write(checked,control,progress,()->metadata.commit(context.projectFile(),context.profile(),manifest));
+                logger.info("Export finished: {} files in {} ms",checked.files().size(),TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
                 diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.INFO,ExportDiagnostic.Code.EXPORT_SUCCESS,
                     needsDependency?"GENERATED — DEPENDENCY REQUIRED":"Generated files and saved export manifest; loading in Minecraft has not been tested",
                     List.of(),context.profile().preferredFormat(),"Validate in an isolated Minecraft instance"));

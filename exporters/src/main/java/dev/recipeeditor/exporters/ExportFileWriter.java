@@ -33,6 +33,7 @@ public final class ExportFileWriter {
 
   public void write(final ExportPlan plan, final ExportControl control, final Consumer<ExportProgress> progress, final Commit commit) throws IOException {
     if (!plan.valid()) throw new IOException("Export preview has errors");
+    plan.verifyArtifactFormats();
     final var context=plan.request().context();
     final var root = ExportPaths.root(context.profile().targetDirectory());
     plan.files().keySet().forEach(path -> ExportPaths.managed(plan.request().context().profile().id(), path));

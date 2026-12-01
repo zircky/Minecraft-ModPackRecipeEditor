@@ -9,6 +9,7 @@ import java.util.stream.Collectors;
 
 /** Routes complete artifacts from the existing format adapters to validated destinations. */
 final class ExportArtifacts {
+    private final org.slf4j.Logger logger=org.slf4j.LoggerFactory.getLogger(ExportArtifacts.class);
     private final ExportCapabilityResolver adapters;
 
     ExportArtifacts(final List<RecipeExporter> adapters) {
@@ -32,7 +33,10 @@ final class ExportArtifacts {
             final var rows=recipes.stream().filter(row->!row.targetFiles().isEmpty()&&artifactFormat(row)==format).toList();
             if(rows.isEmpty())continue;
             try {
-                route(adapters.exporter(format),rows,context,files);
+                final var adapter=adapters.exporter(format);
+                if(adapter.format()!=format)throw new IllegalArgumentException("Adapter does not implement "+format);
+                logger.debug("Export adapter selected: {} for {}",adapter.getClass().getSimpleName(),format);
+                route(adapter,rows,context,files);
             } catch(java.util.concurrent.CancellationException cancelled) {
                 throw cancelled;
             } catch(RuntimeException invalid) {
@@ -43,8 +47,23 @@ final class ExportArtifacts {
 
     private ExportFormat artifactFormat(final PlannedRecipe row) {
         if(row.format()!=ExportFormat.KUBEJS)return row.format();
-        final var exact=row.targetFiles().getFirst().endsWith(".json")?ExportFormat.KUBEJS_JSON:ExportFormat.KUBEJS_JAVASCRIPT;
+        final var exact=concreteFormat(row);
         return adapters.exporter(exact)==null?row.format():exact;
+    }
+
+    static ExportFormat concreteFormat(final PlannedRecipe row) {
+        return switch(row.exportMode()) {
+            case "KUBEJS_DATA" -> ExportFormat.KUBEJS_JSON;
+            case "KUBEJS_JAVASCRIPT" -> ExportFormat.KUBEJS_JAVASCRIPT;
+            default -> row.format();
+        };
+    }
+
+    static ExportFormat pathFormat(final String path) {
+        if(path.endsWith(".js"))return ExportFormat.KUBEJS_JAVASCRIPT;
+        if(path.endsWith(".zs"))return ExportFormat.CRAFTTWEAKER;
+        if(path.startsWith("kubejs/data/")&&path.endsWith(".json"))return ExportFormat.KUBEJS_JSON;
+        return ExportFormat.DATAPACK;
     }
 
     private void route(final RecipeExporter adapter,final List<PlannedRecipe> rows,final ExportContext context,
