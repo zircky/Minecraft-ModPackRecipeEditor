@@ -29,7 +29,9 @@ public record ExportContext(ModpackDefinition modpack,RecipeIndex originals,Reci
     }
     String kubeJsVersion() {
         if(!stagingKubeJs||hasKubeJs())return modVersion("kubejs");
+        if(modpack.minecraftVersion().value().equals("1.21.1"))return "2101.7.2-build.381";
         return modVersion("gtceu").equals("7.1.4")?"2001.6.4-build.120":"2001.6.5-build.26";
     }
+    boolean preparesKubeJsDependency() {return stagingKubeJs&&!hasKubeJs();}
     public List<RecipeDefinition> definitions(final RecipeChange change) {return change.replacement().isEmpty()?originals.findById(change.id()):change.replacement();}
 }

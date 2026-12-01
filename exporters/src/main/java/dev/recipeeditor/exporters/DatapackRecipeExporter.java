@@ -11,7 +11,7 @@ public final class DatapackRecipeExporter implements RecipeExporter {
     }
     @Override public Map<String,String> generate(final List<RecipeChange> changes,final ExportContext context) {
         final var files=new TreeMap<String,String>(); if(changes.isEmpty())return files;
-        final String root="datapacks/recipe_editor_"+context.profile().id()+"/";
+        final String root=ExportTargetResolver.DEFAULT_DATAPACK+"/";
         final String version=context.modpack().minecraftVersion().value();
         final int packFormat=new dev.recipeeditor.integrations.MinecraftCompatibilityRegistry().find(version)
             .map(dev.recipeeditor.integrations.RecipeFormatAdapter::datapackFormat).filter(value->value>0).orElseThrow();

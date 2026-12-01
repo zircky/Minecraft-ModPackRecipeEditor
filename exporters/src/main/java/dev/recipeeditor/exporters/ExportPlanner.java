@@ -47,13 +47,14 @@ public final class ExportPlanner {
       else changes.put(id, change);
     }
     final var copies = new HashSet<ResourceLocation>();
+    final var sourceArchives=validator.sourceArchives(context);
     for (final var copy : request.unchangedCopies()) {
       if (changes.containsKey(copy.id()) || context.savedChanges().changes().containsKey(copy.id()) || !context.originals().findById(copy.id()).contains(copy) || !copies.add(copy.id())) {
         diagnostics.add(error(ExportDiagnostic.Code.EXPORT_INVALID_RECIPE, "Copy must be an explicit unchanged original with no saved change", context));
         continue;
       }
       try {
-        validator.verifySource(OriginalRecipeReference.from(copy), context);
+        validator.verifySource(OriginalRecipeReference.from(copy), context,sourceArchives);
       } catch (java.io.IOException failure) {
         diagnostics.add(error(ExportDiagnostic.Code.EXPORT_SOURCE_CONFLICT, failure.getMessage(), context));
       }
@@ -67,10 +68,12 @@ public final class ExportPlanner {
     }
     for (final var change : changes.values()) {
       SafeFiles.checkCancelled();
-      diagnostics.addAll(validator.check(change, context, copies.contains(change.id())));
+      diagnostics.addAll(validator.check(change,context,copies.contains(change.id()),sourceArchives));
       final var resolution=formats.resolve(change,request);
       final var requested=resolution.requested();
       final var resolved=resolution.resolved();
+      logger.debug("Export format resolved: recipe={}, requested={}, resolved={}, mechanism={}",
+          change.id(),requested,resolved,resolution.mechanism());
       List<String> targets=List.of();
       if(resolved.isPresent()) {
         final var choice=resolved.orElseThrow();
@@ -108,7 +111,7 @@ public final class ExportPlanner {
       return new ExportPlan(request, planned, Map.of(), Map.of(), Set.of(), diagnostics);
     }
     if (planned.stream().filter(row -> row.change().metadata().containsKey(RecipeMigrationLink.PEER))
-            .anyMatch(row -> row.resolvedFormat().orElse(null)!=ExportFormat.KUBEJS || !row.capability().supported()
+            .anyMatch(row -> !row.capability().supported()
                     || !row.exportMode().equals(KubeJsRecipePlan.Mechanism.KUBEJS_JAVASCRIPT.name()))) {
       diagnostics.add(error(ExportDiagnostic.Code.EXPORT_INVALID_RECIPE,
               "Both changes in a machine replacement require the verified KubeJS JavaScript exporter",context));
@@ -123,6 +126,21 @@ public final class ExportPlanner {
     final var obsolete = new TreeSet<String>();
     try {
       final var target = ExportPaths.root(context.profile().targetDirectory());
+      logger.debug("Export target directory resolved: {}",target);
+      final var game=context.modpack().gameDirectory().toRealPath();
+      final var imported=context.modpack().selectedDirectory().toRealPath();
+      for(final var row:planned) {
+        if(row.targetFiles().isEmpty())continue;
+        final String relative=row.targetFiles().getFirst();
+        final var destination=target.resolve(relative);
+        final boolean direct=destination.startsWith(imported)||destination.startsWith(game);
+        if(row.format()==ExportFormat.DATAPACK&&direct&&!worldDatapack(game,destination))
+          diagnostics.add(error(ExportDiagnostic.Code.INVALID_TARGET_FOLDER,
+              "For direct datapack installation choose an existing world’s saves/<world>/datapacks location, or use a staging directory.",context));
+        if(relative.endsWith(".js")&&!(direct?destination.startsWith(game.resolve("kubejs/server_scripts")):
+            relative.startsWith("kubejs/server_scripts/")))
+          diagnostics.add(error(ExportDiagnostic.Code.INVALID_TARGET_FOLDER,"Choose a folder inside kubejs/server_scripts.",context));
+      }
       final var previous = context.previousManifests().stream().filter(m -> m.profileId().equals(context.profile().id()) && m.targetDirectory().toAbsolutePath().normalize().equals(target)).reduce((a, b) -> b);
       final var owned = previous.map(ExportManifest::fileHashes).orElse(Map.of());
       owned.keySet().forEach(path -> ExportPaths.managed(context.profile().id(), path));
@@ -131,13 +149,17 @@ public final class ExportPlanner {
         diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING, ExportDiagnostic.Code.EXPORT_FILE_CONFLICT, "This profile replaces its previous export selection, including grouped scripts. Previously exported operations not selected now will be removed from generated files.", List.of(), context.profile().preferredFormat(), "Use separate profiles for independent subsets; review file contents"));
       obsolete.addAll(owned.keySet());
       obsolete.removeAll(files.keySet());
+      if(obsolete.removeIf(path->ExportPaths.legacyGeneratedPath(context.profile().id(),path)))
+        diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING,ExportDiagnostic.Code.EXPORT_FILE_CONFLICT,
+            "Previous files with generated names will remain at their original paths.",List.of(),context.profile().preferredFormat(),
+            "Review the old and new file locations before installing the new files"));
       final var touched = new TreeSet<>(files.keySet());
       touched.addAll(obsolete);
-      ExportPaths.requireSourceConsent(context,target,touched);
       artifacts.verifyTree(touched);
       for (final var path : touched) {
         SafeFiles.checkCancelled();
         final var file = ExportPaths.inside(target, path);
+        logger.debug("Export target path security validated: {}",file);
         if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
           final String current = ExportPaths.hash(file);
           expected.put(path, current);
@@ -151,6 +173,7 @@ public final class ExportPlanner {
           if (obsolete.contains(path)) obsolete.remove(path);
         }
       }
+      if(!touched.isEmpty())ExportPaths.requireSourceConsent(context,target,touched);
     } catch (java.util.concurrent.CancellationException cancelled) {
       throw cancelled;
     } catch (ExportPaths.SourceConsentRequired consent) {
@@ -161,8 +184,9 @@ public final class ExportPlanner {
       diagnostics.add(error(ExportDiagnostic.Code.INVALID_TARGET_FOLDER,
           "Cannot validate the export destination: "+failure.getMessage(),context));
     }
-    if(context.stagingKubeJs())diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING,
-        ExportDiagnostic.Code.EXPORT_MISSING_DEPENDENCY,"Staging only. Install the verified KubeJS "+context.kubeJsVersion()
+    if(context.preparesKubeJsDependency()&&planned.stream().anyMatch(row->
+            row.exportMode().equals(KubeJsRecipePlan.Mechanism.KUBEJS_JAVASCRIPT.name())))diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING,
+        ExportDiagnostic.Code.EXPORT_MISSING_DEPENDENCY,"GENERATED — DEPENDENCY REQUIRED. Install KubeJS "+context.kubeJsVersion()
             +" in the destination instance before loading scripts.",List.of(),ExportFormat.KUBEJS,"Test in an isolated instance with that dependency"));
     diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING, ExportDiagnostic.Code.EXPORT_RUNTIME_UNVERIFIED, "Dry Run/file generation does not validate loading in Minecraft. Other scripts and datapack priorities may change the result.", List.of(), context.profile().preferredFormat(), "Review and run an isolated runtime integration test before installing into a real instance"));
     final long problems=diagnostics.stream().filter(diagnostic->diagnostic.level()==ExportDiagnostic.Level.ERROR).count();
@@ -175,6 +199,13 @@ public final class ExportPlanner {
 
   private ExportDiagnostic error(final ExportDiagnostic.Code code, final String message, final ExportContext context) {
     return new ExportDiagnostic(ExportDiagnostic.Level.ERROR, code, message, List.of(), context.profile().preferredFormat(), "Resolve diagnostics and rebuild the preview");
+  }
+
+  private boolean worldDatapack(final java.nio.file.Path game,final java.nio.file.Path destination) {
+    final var relative=game.relativize(destination);
+    return relative.getNameCount()>=5&&relative.getName(0).toString().equals("saves")
+        &&relative.getName(2).toString().equals("datapacks")
+        &&Files.isRegularFile(game.resolve(relative.subpath(0,2)).resolve("level.dat"),LinkOption.NOFOLLOW_LINKS);
   }
 
   private ExportDiagnostic fileConflict(final String reason,final String path,final ExportContext context) {
@@ -193,7 +224,9 @@ public final class ExportPlanner {
   private ExportDiagnostic.Code resolutionError(final ExportFormatResolver.Resolution result) {
     final String reason=result.capability().reason();
     if(reason.contains("required mod is not installed"))return ExportDiagnostic.Code.KUBEJS_NOT_INSTALLED;
-    if(reason.contains("No verified GTCEu")||reason.contains("schema not confirmed")||reason.contains("Unsupported or missing KubeJS"))
+    if(reason.contains("Unsupported KubeJS version"))return ExportDiagnostic.Code.KUBEJS_VERSION_UNSUPPORTED;
+    if(reason.contains("KubeJS compatibility not verified"))return ExportDiagnostic.Code.KUBEJS_COMPATIBILITY_NOT_VERIFIED;
+    if(reason.contains("No verified KubeJS exporter")||reason.contains("No verified GTCEu")||reason.contains("schema not confirmed"))
       return ExportDiagnostic.Code.KUBEJS_INTEGRATION_UNAVAILABLE;
     if(reason.contains("Unverified property")||reason.contains("not export-verified"))
       return ExportDiagnostic.Code.UNSUPPORTED_RECIPE_PROPERTY;

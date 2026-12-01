@@ -24,6 +24,8 @@ public record ExportTargetSettings(ExportTarget kubeJs, ExportTarget dataJson, E
     public ExportTarget target(final ExportFormat format, final boolean json) {
         return switch (format) {
             case KUBEJS -> json ? dataJson : kubeJs;
+            case KUBEJS_JSON -> dataJson;
+            case KUBEJS_JAVASCRIPT -> kubeJs;
             case DATAPACK -> datapack;
             case CRAFTTWEAKER -> craftTweaker;
             default -> new ExportTarget();

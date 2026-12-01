@@ -41,7 +41,7 @@ final class SmartExportTest {
     @Test void refusesUserScriptDuringPreviewAndIfItAppearsBeforeApply() throws Exception {
         final var f=new ExportFixtures(root);
         final var recipe=f.create("test:first",f.raw);
-        final String relative="kubejs/server_scripts/custom.js";
+        final String relative="kubejs/server_scripts/recipes/custom.js";
         final var context=configure(f.context(List.of(recipe),ExportFormat.KUBEJS),
             settings(new ExportTarget("","custom"),new ExportTarget(),Map.of()),OverwritePolicy.REFUSE);
         final var request=f.request(context);
@@ -127,14 +127,14 @@ final class SmartExportTest {
         Assumptions.assumeTrue(System.getProperty("os.name").startsWith("Windows"));
         final var f=new ExportFixtures(root);
         final var outside=Files.createDirectory(root.resolve("outside"));
-        final var junction=f.target.resolve("linked");
+        final var junction=Files.createDirectories(f.target.resolve("kubejs/server_scripts")).resolve("linked");
         final var process=new ProcessBuilder("cmd.exe","/d","/c","mklink","/J",junction.toString(),outside.toString())
             .redirectErrorStream(true).start();
         Assumptions.assumeTrue(process.waitFor(10,TimeUnit.SECONDS)&&process.exitValue()==0,"Junction creation unavailable");
         try {
             final var recipe=f.create("test:one",f.raw);
             final var context=configure(f.context(List.of(recipe),ExportFormat.KUBEJS),
-                settings(new ExportTarget("linked","script"),new ExportTarget(),Map.of()),OverwritePolicy.REFUSE);
+                settings(new ExportTarget("kubejs/server_scripts/linked","script"),new ExportTarget(),Map.of()),OverwritePolicy.REFUSE);
             assertEquals(ExportTargetResolver.State.OUTSIDE_ROOT,
                 new ExportTargetResolver().inspect(context.profile(),recipe,ExportFormat.KUBEJS,false).state());
             assertFalse(f.planner.plan(f.request(context)).valid());

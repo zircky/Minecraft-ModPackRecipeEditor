@@ -65,7 +65,7 @@ final class ExportProjectLifecycleTest {
             assertTrue(plan.valid(),plan.diagnostics().toString());
             assertTrue(plan.recipes().stream().allMatch(row->row.resolvedFormat().orElseThrow()==ExportFormat.DATAPACK));
             assertEquals(ExportResult.Status.SUCCESS,exports.export(plan,ignored->{}).result().get(10,TimeUnit.SECONDS).status());
-            final var dir=output.resolve("datapacks/recipe_editor_phase39test");
+            final var dir=output.resolve("custom_recipes");
             final var json=new ObjectMapper();
             final var exported=json.readTree(dir.resolve("data/test/recipe/wood/sticks.json").toFile());
             assertEquals("minecraft:smelting",exported.path("type").asText());

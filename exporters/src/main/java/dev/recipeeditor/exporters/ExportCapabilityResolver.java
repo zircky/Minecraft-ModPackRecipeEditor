@@ -24,13 +24,23 @@ public final class ExportCapabilityResolver {
         Objects.requireNonNull(format);
         final String conflict = sourceConflict(change, context);
         if (!conflict.isEmpty()) return ExportCapability.unsupported(conflict);
-        final var exporter = exporters.get(format);
+        final var exporter = exporter(format);
         if (exporter == null) return new ExportCapability(ExportSupportStatus.UNKNOWN,
                 "No capability adapter registered for " + format, java.util.Set.of(), Map.of());
         final var capability = exporter.checkCapability(change, context);
         if (capability.supported() && !capability.operations().contains(change.type()))
             return ExportCapability.unsupported("Adapter does not support operation " + change.type());
         return capability;
+    }
+
+    RecipeExporter exporter(final ExportFormat format) {
+        if(exporters.containsKey(format))return exporters.get(format);
+        if(!(exporters.get(ExportFormat.KUBEJS) instanceof KubeJsRecipeExporter))return null;
+        return switch(format) {
+            case KUBEJS_JSON -> new KubeJsDataExporter();
+            case KUBEJS_JAVASCRIPT -> new KubeJsJavaScriptExporter();
+            default -> null;
+        };
     }
 
     private String sourceConflict(final RecipeChange change, final ExportContext context) {

@@ -14,7 +14,7 @@ final class KubeJsCombinedExportTest {
         final var f=new ExportFixtures(root);final var helper=new KubeJsTestSupport();final var old=f.original("minecraft:old",f.raw);final var changes=List.of(f.create("minecraft:tools/new_recipe",f.raw),f.change(old,RecipeChangeType.DELETE,""));
         for(final var mode:List.of(KubeJsExportMode.AUTO,KubeJsExportMode.COMBINED)){
             final var c=helper.context(f,changes,List.of(old),mode);final var plan=f.planner.plan(f.request(c));assertTrue(plan.valid(),plan.diagnostics().toString());assertEquals(2,plan.files().size());
-            assertTrue(plan.files().containsKey("kubejs/data/minecraft/recipes/tools/new_recipe.json"));final String js=plan.files().get("kubejs/server_scripts/recipe_editor_testprofile_generated.js");assertTrue(js.contains("minecraft:old"));assertFalse(js.contains("minecraft:tools/new_recipe"));assertFalse(js.contains("event.custom"));
+            assertTrue(plan.files().containsKey("kubejs/data/minecraft/recipes/tools/new_recipe.json"));final String js=plan.files().get("kubejs/server_scripts/recipes/custom_recipes.js");assertTrue(js.contains("minecraft:old"));assertFalse(js.contains("minecraft:tools/new_recipe"));assertFalse(js.contains("event.custom"));
             assertEquals(Set.of("KUBEJS_DATA","KUBEJS_JAVASCRIPT"),plan.recipes().stream().map(PlannedRecipe::exportMode).collect(java.util.stream.Collectors.toSet()));
             assertThrows(IllegalArgumentException.class,()->new KubeJsRecipeExporter().generate(List.of(changes.getFirst(),changes.getFirst()),c));
         }

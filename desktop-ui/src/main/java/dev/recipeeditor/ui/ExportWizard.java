@@ -36,7 +36,8 @@ public final class ExportWizard {
     private ExportWorkspace workspace;
     private final ComboBox<ExportProfile> profiles = new ComboBox<>();
     private final TextField name = new TextField("Development"), target = new TextField(), namespace = new TextField();
-    private final ComboBox<ExportFormat> format = new ComboBox<>(FXCollections.observableArrayList(ExportFormat.values()));
+    private final ComboBox<ExportFormat> format = new ComboBox<>(FXCollections.observableArrayList(
+        ExportFormat.AUTO,ExportFormat.DATAPACK,ExportFormat.KUBEJS_JSON,ExportFormat.KUBEJS_JAVASCRIPT,ExportFormat.CRAFTTWEAKER));
     private final ComboBox<KubeJsExportMode> kubeJsMode=new ComboBox<>(FXCollections.observableArrayList(KubeJsExportMode.values()));
     private final ComboBox<OverwritePolicy> overwrite = new ComboBox<>(FXCollections.observableArrayList(OverwritePolicy.values()));
     private final CheckBox sourceConsent = new CheckBox("Allow writing into the imported modpack for this export"), reviewed = new CheckBox("I reviewed generated files, replacements and removals");
@@ -64,6 +65,9 @@ public final class ExportWizard {
     }
     private record SuggestionsKey(Path root,String profileId,String namespace,TargetKind kind) {}
     private final ComboBox<TargetKind> targetKind=new ComboBox<>(FXCollections.observableArrayList(TargetKind.values()));
+    private final HBox mixedTargets=new HBox(8,new Label("Configure destination"),targetKind);
+    private final Button migrateDatapack=new Button("Use custom_recipes and keep the previous datapack");
+    private ExportFormat profilePreference=ExportFormat.AUTO;
     private final Map<TargetKind,ExportTarget> defaults=new EnumMap<>(TargetKind.class);
     private final Map<ResourceLocation,ExportTargetOverride> overrides=new HashMap<>();
     private Set<ResourceLocation> blockedRows=Set.of();
@@ -81,6 +85,16 @@ public final class ExportWizard {
     private SuggestionsKey requestedFolders;
     private final ExportTargetPreview targetPreview;
     private final Label destination = new Label();
+    private enum DatapackDestination {
+        STAGING("Staging folder"), WORLD("World datapack");
+        private final String label;
+        DatapackDestination(final String label){this.label=label;}
+        @Override public String toString(){return label;}
+    }
+    private final ComboBox<DatapackDestination> datapackDestination=new ComboBox<>(
+        FXCollections.observableArrayList(DatapackDestination.values()));
+    private final HBox datapackDestinationRow=new HBox(8,new Label("Destination"),datapackDestination);
+    private boolean refreshingDestination;
     private final Button removeProfile=new Button("Delete");
     private final Button duplicateProfile=new Button("Duplicate");
     private String profileMinecraft,profileLoader;
@@ -115,7 +129,8 @@ public final class ExportWizard {
         this.gregTechSchemas=Map.copyOf(gregTechSchemas);
         targetPreview=new ExportTargetPreview();
         stage.initOwner(owner); stage.initModality(Modality.WINDOW_MODAL); stage.setTitle("Recipe Export Wizard — saved project changes");
-        kubeJsMode.setValue(KubeJsExportMode.AUTO);format.setValue(initialFormat); overwrite.setValue(OverwritePolicy.REFUSE);
+        kubeJsMode.setValue(KubeJsExportMode.AUTO);format.setValue(displayChoice(initialFormat)); overwrite.setValue(OverwritePolicy.REFUSE);
+        format.setId("export-format");
         profiles.setCellFactory(list -> profileCell()); profiles.setButtonCell(profileCell());
         profiles.getItems().setAll(workspace.profiles()); profiles.setPromptText("New profile");
         profiles.valueProperty().addListener((o,a,b)->{
@@ -128,15 +143,23 @@ public final class ExportWizard {
         final var fresh = new Button("Create"); fresh.setOnAction(e->newProfile(initialFormat));
         removeProfile.setOnAction(e->deleteProfile());
         duplicateProfile.setOnAction(e->duplicateProfile());
-        final var browse = new Button("Browse…"); browse.setOnAction(e->{final var chooser=new DirectoryChooser(); chooser.setTitle("Select an existing export output directory"); final var folder=chooser.showDialog(stage); if(folder!=null) target.setText(folder.toString());});
+        final var browse = new Button("Browse…"); browse.setOnAction(e->{final var chooser=new DirectoryChooser(); chooser.setTitle("Select an existing export output directory");
+            try {final var folder=Path.of(target.getText());if(java.nio.file.Files.isDirectory(folder))chooser.setInitialDirectory(folder.toFile());}
+            catch(IllegalArgumentException ignored) { }
+            final var folder=chooser.showDialog(stage); if(folder!=null) target.setText(folder.toString());});
         target.setId("export-root-directory");
-        target.setText(modpack.gameDirectory().toAbsolutePath().normalize().toString());
+        target.setText(project.toAbsolutePath().normalize().getParent().toString());
+        datapackDestinationRow.managedProperty().bind(datapackDestinationRow.visibleProperty());
+        datapackDestination.setOnAction(event->changeDatapackDestination());
         namespace.setPromptText("Suggestion only");
         namespace.setPrefColumnCount(12);
-        if (!KubeJsCompatibility.supportsPlatform(modpack)) targetKind.getItems().setAll(TargetKind.DATAPACK);
         targetKind.setValue(kindFor(initialFormat));
-        targetKind.setAccessibleText("Default target format");
-        targetFields.extension(resolver.extension(targetKind.getValue().format,targetKind.getValue().json));
+        targetKind.setAccessibleText("Destination format in this mixed plan");
+        mixedTargets.setVisible(false);
+        mixedTargets.managedProperty().bind(mixedTargets.visibleProperty());
+        migrateDatapack.managedProperty().bind(migrateDatapack.visibleProperty());
+        migrateDatapack.setVisible(false);
+        migrateDatapack.setOnAction(event->migrateDatapack());
         targetFields.onChange(this::targetEdited);
         foldersDelay.setOnFinished(event->refreshSuggestions());
         planDelay.setOnFinished(event->buildPreview(false,false));
@@ -149,19 +172,23 @@ public final class ExportWizard {
         kubeSettings.managedProperty().bind(kubeSettings.visibleProperty());
         final var advanced=new TitledPane("Advanced",new FlowPane(8,6,kubeSettings,new Label("Namespace suggestion"),namespace,version));
         advanced.setExpanded(false);
-        stageKubeJs.setVisible(KubeJsCompatibility.supportsPlatform(modpack)
-            && modpack.mods().stream().noneMatch(mod->mod.metadata().id().equals("kubejs")));
         stageKubeJs.managedProperty().bind(stageKubeJs.visibleProperty());
         settings.getChildren().addAll(new HBox(8,new Label("Profile"),profiles,fresh,duplicateProfile,removeProfile,new Label("Name"),name),
                 new HBox(8,new Label("Root folder"),target,browse),
                 new FlowPane(8,6,new Label("Export format"),format,new Label("Overwrite"),overwrite),
-                new HBox(8,new Label("Target defaults for"),targetKind),
-                targetFields,targetPreview,destination,sourceConsent,stageKubeJs,advanced);
+                mixedTargets,datapackDestinationRow,targetFields,migrateDatapack,targetPreview,destination,sourceConsent,stageKubeJs,advanced);
         name.textProperty().addListener((o,a,b)->invalidate());
         target.textProperty().addListener((o,a,b)->{invalidate();rescheduleFolders();});
         namespace.textProperty().addListener((o,a,b)->{invalidate();rescheduleFolders();});
         targetKind.valueProperty().addListener((o,a,b)->showDefaults());
-        format.valueProperty().addListener((o,a,b)->{if(!loading&&b!=null)targetKind.setValue(kindFor(b));invalidate();});
+        format.valueProperty().addListener((o,a,b)->{
+            if(!loading&&b!=null) {
+                mixedTargets.setVisible(false);
+                targetKind.setValue(kindFor(b));
+                showDefaults();
+            }
+            invalidate();
+        });
         overwrite.valueProperty().addListener((o,a,b)->invalidate());
         sourceConsent.selectedProperty().addListener((o,a,b)->invalidate());
         stageKubeJs.selectedProperty().addListener((o,a,b)->invalidate());
@@ -195,6 +222,7 @@ public final class ExportWizard {
         stage.setMinWidth(900); stage.setMinHeight(600);
         workspace.profiles().stream().filter(profile->profile.id().equals(workspace.selectedProfileId()))
             .findFirst().ifPresent(profile->selectLoaded(profile,initialFormat));
+        showDefaults();
         updateDestination();
         updateButtons();
     }
@@ -241,8 +269,12 @@ public final class ExportWizard {
         planned.getColumns().add(resultColumn());
         planned.getColumns().add(column("Recipe ID",p->p.change().id().toString(),200));
         planned.getColumns().add(column("Change",p->p.change().type().name(),80));
-        planned.getColumns().add(column("Format",ExportWizard::formatName,132));
+        planned.getColumns().add(column("Requested Format",row->row.requestedFormat().toString(),128));
+        planned.getColumns().add(column("Resolved Format",ExportWizard::formatName,138));
         final var targetColumn=column("Target File",(PlannedRecipe row)->row.targetFiles().isEmpty()?"Unavailable":String.join("; ",row.targetFiles()),307);
+        targetColumn.setCellValueFactory(value->javafx.beans.binding.Bindings.createStringBinding(
+            ()->!planReady.get()?"Checking…":value.getValue().targetFiles().isEmpty()?"Unavailable":
+                String.join("; ",value.getValue().targetFiles()),planReady));
         targetColumn.setCellFactory(view->new TableCell<>() {
             private final Tooltip targetTip=new Tooltip();
             {
@@ -255,7 +287,10 @@ public final class ExportWizard {
                 super.updateItem(value,empty);
                 setText(empty?null:value);
                 final var row=getIndex()>=0&&getIndex()<planned.getItems().size()?planned.getItems().get(getIndex()):null;
-                targetTip.setText(row==null?value:value+"\n"+details(row));
+                final String absolute=row==null||plan==null||!planReady.get()||row.targetFiles().isEmpty()?value:
+                    row.targetFiles().stream().map(path->plan.request().context().profile().targetDirectory().resolve(path).toString())
+                        .collect(Collectors.joining("\n"));
+                targetTip.setText(row==null?absolute:absolute+"\n"+details(row));
                 setTooltip(empty||value==null?null:targetTip);
             }
         });
@@ -329,7 +364,7 @@ public final class ExportWizard {
     private String details(final PlannedRecipe row) {
         final String formats="Requested: "+row.requestedFormat()+" · Resolved: "+formatName(row);
         final var issues=recipeDiagnostics.getOrDefault(row.change().id(),List.of());
-        return formats+"\n"+(issues.isEmpty()?row.capability().reason():describe(issues));
+        return formats+"\nAvailable formats: "+row.alternatives()+"\n"+(issues.isEmpty()?row.capability().reason():describe(issues));
     }
 
     static String formatName(final PlannedRecipe row) {
@@ -338,7 +373,7 @@ public final class ExportWizard {
             case "KUBEJS_JAVASCRIPT" -> "KubeJS JavaScript";
             case "DATAPACK" -> "Datapack JSON";
             case "CRAFTTWEAKER" -> "CraftTweaker";
-            default -> row.resolvedFormat().map(Enum::name).orElse("Unresolved");
+            default -> row.resolvedFormat().map(ExportFormat::toString).orElse("Unavailable");
         };
     }
 
@@ -433,7 +468,8 @@ public final class ExportWizard {
     private ExportProfile profile(final Map<ResourceLocation,ExportTargetOverride> selectedOverrides) {
         final var targets=new ExportTargetSettings(defaultTarget(TargetKind.SCRIPT),defaultTarget(TargetKind.DATA),
             defaultTarget(TargetKind.DATAPACK),defaultTarget(TargetKind.ZEN),namespace.getText(),selectedOverrides);
-        return new ExportProfile(profileId,name.getText(),Path.of(target.getText()),format.getValue(),
+        final var preferred=format.getValue()==ExportFormat.AUTO?profilePreference:format.getValue();
+        return new ExportProfile(profileId,name.getText(),Path.of(target.getText()),preferred,
             overwrite.getValue(),true,profileMinecraft,profileLoader,kubeJsMode.getValue(),targets);
     }
 
@@ -445,7 +481,8 @@ public final class ExportWizard {
         profileId=profile.id();
         name.setText(profile.name());
         target.setText(profile.targetDirectory().toString());
-        format.setValue(profile.preferredFormat());
+        profilePreference=profile.preferredFormat();
+        format.setValue(ExportFormat.AUTO);
         kubeJsMode.setValue(profile.kubeJsMode());
         overwrite.setValue(profile.overwritePolicy());
         namespace.setText(profile.targets().namespace());
@@ -465,7 +502,7 @@ public final class ExportWizard {
         profiles.setValue(profile);
         loading=false;
         loadProfile(profile);
-        if(initialFormat!=ExportFormat.AUTO)format.setValue(initialFormat);
+        if(initialFormat!=ExportFormat.AUTO)format.setValue(displayChoice(initialFormat));
     }
 
     private void updateVersion() {version.setText(profileMinecraft+" / "+profileLoader);}
@@ -475,7 +512,7 @@ public final class ExportWizard {
         loading=true;
         profiles.setValue(null);
         loading=false;
-        loadProfile(new ExportProfile(id,"Development",modpack.gameDirectory().toAbsolutePath().normalize(),initialFormat,
+        loadProfile(new ExportProfile(id,"Development",project.toAbsolutePath().normalize().getParent(),initialFormat,
             OverwritePolicy.REFUSE,true,modpack.minecraftVersion().value(),modpack.loader().type().name(),KubeJsExportMode.AUTO));
     }
 
@@ -517,25 +554,54 @@ public final class ExportWizard {
     }
 
     private TargetKind kindFor(final ExportFormat choice) {
-        if (!KubeJsCompatibility.supportsPlatform(modpack)) return TargetKind.DATAPACK;
         return switch(choice) {
             case AUTO, DATAPACK -> TargetKind.DATAPACK;
             case CRAFTTWEAKER -> TargetKind.ZEN;
             case KUBEJS -> kubeJsMode.getValue()==KubeJsExportMode.DATA_JSON?TargetKind.DATA:TargetKind.SCRIPT;
+            case KUBEJS_JSON -> TargetKind.DATA;
+            case KUBEJS_JAVASCRIPT -> TargetKind.SCRIPT;
         };
+    }
+
+    private ExportFormat displayChoice(final ExportFormat choice) {
+        if(choice!=ExportFormat.KUBEJS)return choice;
+        return kubeJsMode.getValue()==KubeJsExportMode.DATA_JSON?ExportFormat.KUBEJS_JSON:ExportFormat.KUBEJS_JAVASCRIPT;
     }
 
     private void showDefaults() {
         if(loading||targetKind.getValue()==null)return;
         final var kind=targetKind.getValue();
+        datapackDestinationRow.setVisible(kind==TargetKind.DATAPACK);
+        targetFields.configure(kind==TargetKind.DATAPACK,kind.json);
         targetFields.target(defaultTarget(kind));
         targetFields.extension(resolver.extension(kind.format,kind.json));
+        migrateDatapack.setVisible(kind==TargetKind.DATAPACK&&legacyDatapack());
+        stageKubeJs.setVisible((format.getValue()==ExportFormat.AUTO||kind==TargetKind.SCRIPT)
+            && KubeJsCompatibility.supportsPlatform(modpack)
+            && modpack.mods().stream().noneMatch(mod->mod.metadata().id().equals("kubejs")));
         showTarget();
         foldersDelay.playFromStart();
     }
 
     private void targetEdited() {
         defaults.put(targetKind.getValue(),targetFields.target());
+        migrateDatapack.setVisible(targetKind.getValue()==TargetKind.DATAPACK&&legacyDatapack());
+        invalidate();
+    }
+
+    private boolean legacyDatapack() {
+        final String folder=defaultTarget(TargetKind.DATAPACK).folder();
+        final String legacy="recipe_editor_"+profileId;
+        if(!folder.isEmpty())return folder.equals(legacy)||folder.endsWith("/"+legacy);
+        return workspace.manifests().stream().filter(manifest->manifest.profileId().equals(profileId))
+            .anyMatch(manifest->manifest.fileHashes().containsKey("datapacks/"+legacy+"/pack.mcmeta"));
+    }
+
+    private void migrateDatapack() {
+        final String folder=defaultTarget(TargetKind.DATAPACK).folder();
+        final String location=folder.isEmpty()?"":folder.substring(0,folder.lastIndexOf('/')+1);
+        defaults.put(TargetKind.DATAPACK,new ExportTarget(location+"custom_recipes",""));
+        showDefaults();
         invalidate();
     }
 
@@ -561,12 +627,31 @@ public final class ExportWizard {
     private void updateDestination() {
         try {
             final Path chosen=Path.of(target.getText()).normalize();
-            if(chosen.startsWith(modpack.gameDirectory().normalize())||chosen.startsWith(modpack.selectedDirectory().normalize())) {
+            final boolean direct=chosen.startsWith(modpack.gameDirectory().normalize())||chosen.startsWith(modpack.selectedDirectory().normalize());
+            refreshingDestination=true;
+            try {datapackDestination.setValue(direct?DatapackDestination.WORLD:DatapackDestination.STAGING);}
+            finally {refreshingDestination=false;}
+            if(direct) {
                 destination.setText("Direct export into the imported instance. Choose a world’s datapacks folder for world installation.");
             } else {
                 destination.setText("Staging directory. Install generated scripts or packs into Minecraft separately.");
             }
         } catch (IllegalArgumentException invalid) {destination.setText("Choose a valid absolute root directory.");}
+    }
+
+    private void changeDatapackDestination() {
+        if(refreshingDestination||loading||datapackDestination.getValue()==null)return;
+        if(datapackDestination.getValue()==DatapackDestination.WORLD) {
+            target.setText(modpack.gameDirectory().toAbsolutePath().normalize().toString());
+            return;
+        }
+        final var chooser=new DirectoryChooser();
+        chooser.setTitle("Select an existing staging directory outside the imported modpack");
+        final var parent=project.toAbsolutePath().normalize().getParent();
+        if(java.nio.file.Files.isDirectory(parent))chooser.setInitialDirectory(parent.toFile());
+        final var folder=chooser.showDialog(stage);
+        if(folder!=null)target.setText(folder.toString());
+        else updateDestination();
     }
 
     private void showTarget() {
@@ -614,7 +699,7 @@ public final class ExportWizard {
         final var context=new ExportContext(modpack,originals,saved,project,profile(selectedOverrides),
             workspace.manifests(),blocked,sourceConsent.isSelected(),gregTechSchemas,stageKubeJs.isSelected());
         return new ExportRequest(context,changes.getSelectionModel().getSelectedItems().stream().map(RecipeChange::id)
-            .collect(Collectors.toSet()),Map.of(),copies);
+            .collect(Collectors.toSet()),Map.of(),copies,format.getValue());
     }
     private record Preview(ExportPlan plan,long creates,long updates,long unchanged,long conflicts,
                            Set<ResourceLocation> blocked,Set<String> conflictedTargets,String formats,
@@ -706,6 +791,14 @@ public final class ExportWizard {
         final var before=plan;
         lastPreview=preview;
         plan=preview.plan();
+        final var kinds=plan.recipes().stream().filter(row->row.resolvedFormat().isPresent())
+            .map(row->overrideKind(ExportFormat.AUTO,row)).distinct().toList();
+        final boolean mixed=kinds.size()>1;
+        mixedTargets.setVisible(mixed);
+        if(!kinds.isEmpty()&&(mixed||format.getValue()==ExportFormat.AUTO)) {
+            if(mixed)targetKind.getItems().setAll(kinds);
+            if(!mixed||!kinds.contains(targetKind.getValue()))targetKind.setValue(kinds.getFirst());
+        }
         if(before==null||!before.request().equals(plan.request())||!before.files().equals(plan.files())
             ||!before.expectedHashes().equals(plan.expectedHashes())||!before.obsoleteFiles().equals(plan.obsoleteFiles()))
             reviewed.setSelected(false);
@@ -736,10 +829,11 @@ public final class ExportWizard {
             +preview.creates()+" new · "+preview.updates()+" replaced · "+preview.unchanged()+" unchanged · "
             +plan.obsoleteFiles().size()+" to remove · "+preview.conflicts()+" conflicts · "+blockedCount+" blocked\n"
             +(preview.formats().isEmpty()?"":preview.formats()+" · ")+"Overwrite: "+plan.request().context().profile().overwritePolicy()
-            +(plan.request().context().stagingKubeJs()?" · Staging only. KubeJS installation required.":"")
+            +(plan.diagnostics().stream().anyMatch(d->d.code()==ExportDiagnostic.Code.EXPORT_MISSING_DEPENDENCY)
+                ?" · GENERATED — DEPENDENCY REQUIRED":"")
             +(configurationErrors==0?"":" · "+configurationErrors+" configuration error(s)")
-            +(plan.valid()?" · Review generated files before Export.":errors.isEmpty()?"":"\n"+errors.getFirst().message()
-                +(errors.size()>1?" · "+(errors.size()-1)+" more in Diagnostics":"")));
+            +(plan.valid()?" · Review generated files before Export.":errors.isEmpty()?"":"\n"
+                +errors.stream().map(ExportDiagnostic::message).distinct().limit(4).collect(Collectors.joining("\n• ","• ",""))));
         if(manual)tabs.getSelectionModel().select(1);
         showTarget();
         updateButtons();
@@ -770,6 +864,8 @@ public final class ExportWizard {
         operation.result().whenComplete((result,error)->Platform.runLater(()->{operation=null;if(error!=null){setBusy(false);failed(error);return;}diagnostics.appendText("\n\nRESULT: "+result.status()+"\n"+describe(result.diagnostics()));status.setText(result.status()==ExportResult.Status.SUCCESS
             ?"Export completed · "+lastPreview.plan().recipes().size()+" recipes · "+lastPreview.creates()+" files created · "
                 +lastPreview.updates()+" updated · "+lastPreview.unchanged()+" unchanged"
+                +(result.manifests().stream().anyMatch(manifest->manifest.status().equals("GENERATED_DEPENDENCY_REQUIRED"))
+                    ?" · GENERATED — DEPENDENCY REQUIRED":"")
             :result.status()+" — see Diagnostics for the write or recovery report.");progress.setProgress(result.status()==ExportResult.Status.SUCCESS?1:0);open.setDisable(result.status()!=ExportResult.Status.SUCCESS);reviewed.setSelected(false);export.setDisable(true);tabs.getSelectionModel().select(2);
             if(result.status()==ExportResult.Status.SUCCESS)showResultDirectories(lastPreview.plan());
             // Ownership information must be refreshed before the next export in this window.
@@ -791,6 +887,7 @@ public final class ExportWizard {
     private void invalidate() {
         if(loading)return;
         cancelPlan();
+        notifications.dismiss();
         plan=null;
         planReady.set(false);
         reviewed.setSelected(false);

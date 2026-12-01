@@ -9,6 +9,8 @@ import java.util.*;
 import java.util.regex.Pattern;
 
 public final class ExportTargetResolver {
+    static final String DEFAULT_DATAPACK="custom_recipes";
+    static final String DEFAULT_SCRIPT="kubejs/server_scripts/recipes/custom_recipes.js";
     private static final Pattern RECIPE_DIRECTORY=Pattern.compile("(?:^|/)data/[^/]+/recipes?(?:/.*)?$");
     public enum State { READY, FILE_EXISTS, FORMAT_UNRESOLVED, INVALID_FILENAME, INVALID_DIRECTORY, OUTSIDE_ROOT,
         READ_ONLY, FORMAT_MISMATCH, RECIPE_ID_CONFLICT }
@@ -28,6 +30,8 @@ public final class ExportTargetResolver {
     public String extension(final ExportFormat format, final boolean dataJson) {
         return switch (format) {
             case KUBEJS -> dataJson ? ".json" : ".js";
+            case KUBEJS_JSON -> ".json";
+            case KUBEJS_JAVASCRIPT -> ".js";
             case DATAPACK -> ".json";
             case CRAFTTWEAKER -> ".zs";
             case AUTO -> "";
@@ -37,9 +41,10 @@ public final class ExportTargetResolver {
     public String defaultPath(final ExportProfile profile, final ResourceLocation id, final ExportFormat format, final boolean dataJson) {
         final String generated="recipe_editor_"+profile.id();
         return switch(format) {
-            case KUBEJS -> dataJson ? "kubejs/"+new RecipeDataPathResolver().resolve(profile.minecraftVersion(),id)
-                : "kubejs/server_scripts/"+generated+"_generated.js";
-            case DATAPACK -> "datapacks/"+generated+"/"+new RecipeDataPathResolver().resolve(profile.minecraftVersion(),id);
+            case KUBEJS -> defaultPath(profile,id,dataJson?ExportFormat.KUBEJS_JSON:ExportFormat.KUBEJS_JAVASCRIPT,dataJson);
+            case KUBEJS_JSON -> "kubejs/"+new RecipeDataPathResolver().resolve(profile.minecraftVersion(),id);
+            case KUBEJS_JAVASCRIPT -> DEFAULT_SCRIPT;
+            case DATAPACK -> DEFAULT_DATAPACK+"/"+new RecipeDataPathResolver().resolve(profile.minecraftVersion(),id);
             case CRAFTTWEAKER -> "scripts/"+generated+"_generated.zs";
             case AUTO -> throw new InvalidTarget(State.FORMAT_MISMATCH,"Select a compatible export format");
         };
@@ -60,6 +65,9 @@ public final class ExportTargetResolver {
             fileName(expand(target.fileName(),change),extension);
         final String path=folder.isEmpty()?file:folder+"/"+file;
         if(extension.equals(".json"))verifyIdentity(profile.minecraftVersion(),change.id(),path);
+        if((format==ExportFormat.KUBEJS_JSON||format==ExportFormat.KUBEJS&&dataJson)
+                &&!path.equals("kubejs/"+new RecipeDataPathResolver().resolve(profile.minecraftVersion(),change.id())))
+            throw new InvalidTarget(State.INVALID_DIRECTORY,"KubeJS reads recipe data from kubejs/data; choose the export root to relocate that tree");
         ExportPaths.managed(profile.id(),path);
         return path;
     }
@@ -94,18 +102,16 @@ public final class ExportTargetResolver {
 
     public List<String> suggestions(final ExportProfile profile,final ExportFormat format,final boolean json,final Path gameDirectory) {
         final var suggestions=new LinkedHashSet<String>();
-        final String generated="recipe_editor_"+profile.id();
         final var root=profile.targetDirectory().normalize();
         if(format==ExportFormat.DATAPACK) {
-            if(!root.equals(gameDirectory.normalize()))suggestions.add("datapacks/"+generated);
+            if(!root.equals(gameDirectory.normalize()))suggestions.add(DEFAULT_DATAPACK);
             try {
                 final var safeRoot=ExportPaths.root(root);
                 for(final var world:children(safeRoot,"saves",32)) {
                     final String packs=world+"/datapacks";
-                    suggestions.add(packs+"/"+generated);
-                    suggestions.addAll(children(safeRoot,packs,24));
+                    if(Files.isRegularFile(ExportPaths.inside(safeRoot,world+"/level.dat"),LinkOption.NOFOLLOW_LINKS))
+                        suggestions.add(packs);
                 }
-                suggestions.addAll(children(safeRoot,"datapacks",24));
             } catch(IOException | IllegalArgumentException unavailable) {
                 // Editable suggestions remain available even if the root is temporarily inaccessible.
             }

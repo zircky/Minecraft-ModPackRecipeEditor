@@ -16,7 +16,7 @@ final class KubeJsJavaScriptExporterTest {
         final var f=new ExportFixtures(root);final var helper=new KubeJsTestSupport();final String raw=helper.recipe(type);final var change=f.create("minecraft:nested/"+type,raw);
         final var c=helper.context(f,List.of(change),List.of(),KubeJsExportMode.JAVASCRIPT);final var plan=f.planner.plan(f.request(c));assertTrue(plan.valid(),plan.diagnostics().toString());
         final String script=plan.files().values().iterator().next();assertTrue(script.contains("ServerEvents.recipes"));assertTrue(script.contains(".id(\"minecraft:nested/"+type+"\")"));assertTrue(script.contains(new ExportText().quote(raw)));assertFalse(script.contains("event.remove"));
-        assertEquals(List.of("kubejs/server_scripts/recipe_editor_testprofile_generated.js"),plan.recipes().getFirst().targetFiles());
+        assertEquals(List.of("kubejs/server_scripts/recipes/custom_recipes.js"),plan.recipes().getFirst().targetFiles());
     }
     @Test void updateRemovesOnlyExactIdThenAddsOnceAndDeleteNeverAdds()throws Exception{
         final var f=new ExportFixtures(root);final var original=f.original("minecraft:tnt",f.raw);final var helper=new KubeJsTestSupport();

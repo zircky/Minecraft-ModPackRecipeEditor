@@ -39,7 +39,7 @@ final class Minecraft1211DatapackTest {
             new RecipeChangeSet(Map.of(recipe.id(),change)),f.project,profile,List.of(),Set.of(),false);
         final var plan=f.planner.plan(f.request(context));
         assertTrue(plan.valid(),plan.diagnostics().toString());
-        final var file="datapacks/recipe_editor_testprofile/data/twilightforest/recipe/wood/mining_planks.json";
+        final var file="custom_recipes/data/twilightforest/recipe/wood/mining_planks.json";
         assertEquals(List.of(file),plan.recipes().getFirst().targetFiles());
         assertEquals(edited+"\n",plan.files().get(file));
         assertTrue(plan.files().values().stream().anyMatch(body->body.contains("\"pack_format\":48")));

@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.10.2-alpha — Unreleased
+
+### Added
+
+- Ручной выбор Datapack JSON, KubeJS JSON и KubeJS JavaScript с отдельными колонками запрошенного и разрешённого форматов.
+- Экспорт Vanilla-рецептов для NeoForge 1.21.1 с KubeJS 2101.7.2-build.381 и подготовка JavaScript в staging при отсутствии зависимости.
+
+### Changed
+
+- Datapack и JavaScript по умолчанию используют имя `custom_recipes`. Мастер показывает настройки назначения для выбранного формата.
+
+### Fixed
+
+- Экспорт повторно проверяет исходные Vanilla-архивы по метаданным Minecraft Launcher, включая клиентский JAR PrismLauncher вне экземпляра.
+- Preview и Dry Run могут сформировать файлы в памяти до подтверждения прямой записи.
+
 ## 1.10.1-alpha — Unreleased
 
 ### Fixed

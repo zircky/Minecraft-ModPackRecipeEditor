@@ -92,7 +92,7 @@ final class AutoExportFormatResolutionTest {
         final var plan=f.planner.plan(f.request(staged));
         assertTrue(plan.valid(),plan.diagnostics().toString());
         assertEquals("KUBEJS_JAVASCRIPT",plan.recipes().getFirst().exportMode());
-        assertTrue(plan.diagnostics().stream().anyMatch(d->d.message().contains("Staging only")));
+        assertTrue(plan.diagnostics().stream().anyMatch(d->d.message().contains("GENERATED — DEPENDENCY REQUIRED")));
         final var direct=new ExportProfile("testprofile","Source",f.source,ExportFormat.KUBEJS,OverwritePolicy.REFUSE,
             true,"1.20.1","FORGE");
         final var denied=new ExportContext(staged.modpack(),staged.originals(),staged.savedChanges(),f.project,
@@ -112,7 +112,8 @@ final class AutoExportFormatResolutionTest {
             profile,List.of(),Set.of(),false);
         final var plan=f.planner.plan(f.request(context));
         assertFalse(plan.valid());
-        assertTrue(plan.diagnostics().stream().anyMatch(d->d.message().contains("requires explicit consent")));
+        assertTrue(plan.previewable());
+        assertTrue(plan.diagnostics().stream().anyMatch(d->d.code()==ExportDiagnostic.Code.SOURCE_DIRECTORY_CONSENT_REQUIRED));
         assertFalse(Files.exists(f.source.resolve("kubejs")));
     }
 

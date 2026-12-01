@@ -24,8 +24,8 @@ final class DatapackRecipeExporterTest {
     @ParameterizedTest @MethodSource("types") void preservesVersionSpecificJson(final String type,final String fields)throws Exception {
         final var f=new ExportFixtures(root);final String json="{\"type\":\"minecraft:"+type+"\","+fields+"}";
         final var plan=f.plan(List.of(f.create("test:folder/recipe",json)),ExportFormat.DATAPACK);
-        assertTrue(plan.valid(),plan.diagnostics().toString());assertEquals(json+"\n",plan.files().get("datapacks/recipe_editor_testprofile/data/test/recipes/folder/recipe.json"));
-        assertEquals(15,new ExportText().json(plan.files().get("datapacks/recipe_editor_testprofile/pack.mcmeta")).path("pack").path("pack_format").asInt());
+        assertTrue(plan.valid(),plan.diagnostics().toString());assertEquals(json+"\n",plan.files().get("custom_recipes/data/test/recipes/folder/recipe.json"));
+        assertEquals(15,new ExportText().json(plan.files().get("custom_recipes/pack.mcmeta")).path("pack").path("pack_format").asInt());
         assertEquals(0,Files.list(f.target).count(),"Dry Run must not write files");
     }
     @Test void updatePreservesIdAndDeleteIsUnsupported()throws Exception {final var f=new ExportFixtures(root);final var base=f.original("test:base",f.raw);final var ctx=f.context(List.of(),List.of(base),ExportFormat.DATAPACK,Map.of(),List.of(),OverwritePolicy.OWNED_UNCHANGED);final var exporter=new DatapackRecipeExporter();assertTrue(exporter.checkCapability(f.change(base,RecipeChangeType.UPDATE,f.raw),ctx).supported());assertFalse(exporter.checkCapability(f.change(base,RecipeChangeType.DELETE,""),ctx).supported());}

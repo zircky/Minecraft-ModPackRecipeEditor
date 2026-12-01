@@ -17,7 +17,7 @@ final class VanillaExportSupport {
         final var adapter=new dev.recipeeditor.integrations.MinecraftCompatibilityRegistry().find(version)
             .filter(value->value.datapackFormat()>0).orElse(null);
         final boolean modern=adapter!=null&&adapter.vanillaSchema().componentStack();
-        if(adapter==null || (modern?opaqueRootFields:context.modpack().loader().type()!=ModLoaderType.FORGE))
+        if(adapter==null || (!modern&&context.modpack().loader().type()!=ModLoaderType.FORGE))
             return "This Minecraft version/loader has no verified serializer for this export adapter";
         final var parser=modern?new RecipeValidator(adapter.parsers(),new dev.recipeeditor.registry.RegistryIndex(List.of()),adapter.layout()):validator;
         final var definitions=context.definitions(change); if(definitions.isEmpty())return "Original recipe type is unavailable";
@@ -34,7 +34,7 @@ final class VanillaExportSupport {
                 return "Minecraft 1.20.1 cooking result must be an item ID string";
             if(json.path("result").asText().equals("minecraft:air") || json.path("result").path("item").asText().equals("minecraft:air"))
                 return "Vanilla output cannot be minecraft:air";
-            if(opaqueRootFields){final String compatibility=checkRootExtensions(recipe,json,type.get().path());if(!compatibility.isEmpty())return compatibility;}
+            if(opaqueRootFields&&!modern){final String compatibility=checkRootExtensions(recipe,json,type.get().path());if(!compatibility.isEmpty())return compatibility;}
             else {
                 final var parsed=parser.validate(recipe.id(),recipe.rawJson(),recipe.source());
                 if(!parsed.valid() || parsed.recipe().status()!=RecipeParseStatus.PARSED)

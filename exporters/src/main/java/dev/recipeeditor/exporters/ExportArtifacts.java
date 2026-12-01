@@ -9,10 +9,10 @@ import java.util.stream.Collectors;
 
 /** Routes complete artifacts from the existing format adapters to validated destinations. */
 final class ExportArtifacts {
-    private final List<RecipeExporter> adapters;
+    private final ExportCapabilityResolver adapters;
 
     ExportArtifacts(final List<RecipeExporter> adapters) {
-        this.adapters=adapters;
+        this.adapters=new ExportCapabilityResolver(adapters);
     }
 
     void generate(final List<PlannedRecipe> recipes, final ExportContext context,
@@ -23,22 +23,28 @@ final class ExportArtifacts {
             final var rows=group.getValue();
             final var first=rows.getFirst();
             if(rows.size()>1&&(group.getKey().endsWith(".json")||rows.stream().anyMatch(row->
-                    row.format()!=first.format()||!row.exportMode().equals(first.exportMode())))) {
+                    !row.exportMode().equals(first.exportMode())))) {
                 diagnostics.add(error(group.getKey(),rows,"Conflicting recipes for one target file"));
             }
         }
         if(!diagnostics.isEmpty()&&diagnostics.stream().anyMatch(d->d.level()==ExportDiagnostic.Level.ERROR))return;
-        for(final var adapter:adapters) {
-            final var rows=recipes.stream().filter(row->!row.targetFiles().isEmpty()&&row.resolvedFormat().orElse(null)==adapter.format()).toList();
+        for(final var format:ExportFormat.values()) {
+            final var rows=recipes.stream().filter(row->!row.targetFiles().isEmpty()&&artifactFormat(row)==format).toList();
             if(rows.isEmpty())continue;
             try {
-                route(adapter,rows,context,files);
+                route(adapters.exporter(format),rows,context,files);
             } catch(java.util.concurrent.CancellationException cancelled) {
                 throw cancelled;
             } catch(RuntimeException invalid) {
                 diagnostics.add(error("",rows,"Artifact generation failed: "+invalid.getMessage()));
             }
         }
+    }
+
+    private ExportFormat artifactFormat(final PlannedRecipe row) {
+        if(row.format()!=ExportFormat.KUBEJS)return row.format();
+        final var exact=row.targetFiles().getFirst().endsWith(".json")?ExportFormat.KUBEJS_JSON:ExportFormat.KUBEJS_JAVASCRIPT;
+        return adapters.exporter(exact)==null?row.format():exact;
     }
 
     private void route(final RecipeExporter adapter,final List<PlannedRecipe> rows,final ExportContext context,
@@ -58,7 +64,7 @@ final class ExportArtifacts {
                     metadata.add(target.substring(0,target.length()-identity.length())+"pack.mcmeta");
                 }
             }
-            final String defaultMetadata="datapacks/recipe_editor_"+context.profile().id()+"/pack.mcmeta";
+            final String defaultMetadata=ExportTargetResolver.DEFAULT_DATAPACK+"/pack.mcmeta";
             for(final var path:metadata)add(files,path,generated.get(defaultMetadata));
         }
         final var scripts=rows.stream().filter(row->!row.targetFiles().getFirst().endsWith(".json"))
@@ -67,7 +73,7 @@ final class ExportArtifacts {
             SafeFiles.checkCancelled();
             final var changes=script.getValue().stream().map(PlannedRecipe::change).toList();
             final var generated=adapter.generate(changes,context);
-            final String legacy=resolver.defaultPath(context.profile(),changes.getFirst().id(),adapter.format(),false);
+            final String legacy=resolver.defaultPath(context.profile(),changes.getFirst().id(),script.getValue().getFirst().format(),false);
             add(files,script.getKey(),generated.get(legacy));
         }
     }

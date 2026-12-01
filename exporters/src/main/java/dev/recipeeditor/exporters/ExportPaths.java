@@ -35,9 +35,13 @@ final class ExportPaths {
                 || value.endsWith("/pack.mcmeta") || RECIPE_DATA.matcher(value).matches()))
             throw new IllegalArgumentException("File is outside this profile's generated namespace: "+value);
     }
+    static boolean legacyGeneratedPath(final String id,final String path) {
+        return Arrays.asList(path.split("/")).contains("recipe_editor_"+id)
+            ||path.equals("kubejs/server_scripts/recipe_editor_"+id+"_generated.js");
+    }
     static Path inside(final Path realRoot,final String relative) throws IOException {
         final var path=realRoot.resolve(relative(relative)).normalize();
-        if(!path.startsWith(realRoot))throw new IOException("Path escapes export directory");
+        if(!path.startsWith(realRoot))throw new IOException("Export target escapes selected directory: "+path);
         if(path.toString().length()>259)throw new IOException("Export path exceeds 259 characters: "+path);
         Path current=realRoot;
         for(final var part:realRoot.relativize(path)) {
@@ -62,7 +66,7 @@ final class ExportPaths {
         final var selected=context.modpack().selectedDirectory().toRealPath();
         final var game=context.modpack().gameDirectory().toRealPath();
         final String message=context.stagingKubeJs()?"KubeJS staging must stay outside the imported modpack":
-            "Writing into imported modpack requires explicit consent";
+            "Direct export requires confirmation. Allow writing into the imported modpack for this export.";
         if(root.startsWith(selected)||root.startsWith(game))throw new SourceConsentRequired(message);
         for(final String target:targets) {
             final var destination=inside(root,target);

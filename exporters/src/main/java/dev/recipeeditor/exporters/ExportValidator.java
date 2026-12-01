@@ -10,8 +10,13 @@ import java.util.zip.ZipFile;
 
 public final class ExportValidator {
     private final RecipeValidator recipes;
+    private final org.slf4j.Logger logger=org.slf4j.LoggerFactory.getLogger(ExportValidator.class);
     public ExportValidator(final RecipeValidator recipes){this.recipes=Objects.requireNonNull(recipes);}
     public List<ExportDiagnostic> check(final RecipeChange change,final ExportContext context,final boolean copy) {
+        return check(change,context,copy,sourceArchives(context));
+    }
+    List<ExportDiagnostic> check(final RecipeChange change,final ExportContext context,final boolean copy,
+            final java.util.function.Supplier<Set<Path>> sourceArchives) {
         final var diagnostics=new ArrayList<ExportDiagnostic>();
         try {
             final var adapter=new dev.recipeeditor.integrations.MinecraftCompatibilityRegistry()
@@ -26,7 +31,7 @@ public final class ExportValidator {
             if(change.type()!=RecipeChangeType.CREATE) {
                 final var current=context.originals().findById(change.id()).stream().map(OriginalRecipeReference::from).toList();
                 if(current.isEmpty()||!new HashSet<>(current).equals(new HashSet<>(change.originals())))throw new IllegalArgumentException("Source references changed since the project was saved");
-                for(final var reference:change.originals())verifySource(reference,context);
+                for(final var reference:change.originals())verifySource(reference,context,sourceArchives);
             }
             for(final var definition:change.replacement()) {
                 if(!definition.id().equals(change.id()))throw new IllegalArgumentException("Recipe ID mismatch");
@@ -37,7 +42,30 @@ public final class ExportValidator {
         return List.copyOf(diagnostics);
     }
     public void verifySource(final OriginalRecipeReference reference,final ExportContext context) throws java.io.IOException {
-        final var source=reference.source();final var root=context.modpack().selectedDirectory().toRealPath();final var container=SafeFiles.inside(root,source.archivePath());
+        verifySource(reference,context,sourceArchives(context));
+    }
+
+    java.util.function.Supplier<Set<Path>> sourceArchives(final ExportContext context) {
+        return new java.util.function.Supplier<>() {
+            private Set<Path> archives;
+
+            @Override public Set<Path> get() {
+                if(archives==null)archives=new dev.recipeeditor.registry.VanillaAssetLocator().find(context.modpack())
+                    .archives().stream().map(dev.recipeeditor.registry.VanillaAssetLocator.Archive::file)
+                    .collect(java.util.stream.Collectors.toUnmodifiableSet());
+                return archives;
+            }
+        };
+    }
+
+    void verifySource(final OriginalRecipeReference reference,final ExportContext context,
+            final java.util.function.Supplier<Set<Path>> sourceArchives) throws java.io.IOException {
+        final var source=reference.source();
+        final var root=context.modpack().selectedDirectory().toRealPath();
+        final var container=source.type()==dev.recipeeditor.registry.SourceType.VANILLA_ASSET
+            ? verifiedVanillaArchive(source,sourceArchives.get()) : SafeFiles.inside(root,source.archivePath());
+        logger.debug("Export source archive resolved: {}",container);
+        logger.debug("Export source recipe entry resolved: {}",source.internalPath());
         if(source.type()==dev.recipeeditor.registry.SourceType.RUNTIME) {
             if(!new RuntimeRecipeBase().matches(source)
                     || !container.toRealPath().equals(context.modpack().gameDirectory().toRealPath()))
@@ -53,5 +81,12 @@ public final class ExportValidator {
         }
         // Discovery decodes UTF-8 and preserves BOM in raw JSON; hash the same representation.
         if(!ExportText.hash(new String(bytes,StandardCharsets.UTF_8)).equals(reference.contentHash()))throw new java.io.IOException("Original recipe content changed on disk: "+source.internalPath());
+    }
+
+    private Path verifiedVanillaArchive(final RecipeSource source,final Set<Path> archives) throws java.io.IOException {
+        final Path archive=source.archivePath().toRealPath();
+        if(!archives.contains(archive)||!Files.isRegularFile(archive,LinkOption.NOFOLLOW_LINKS))
+            throw new java.io.IOException("Vanilla recipe archive could not be verified against launcher metadata: "+source.archivePath());
+        return archive;
     }
 }
