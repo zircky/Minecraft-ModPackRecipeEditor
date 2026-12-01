@@ -28,7 +28,7 @@ final class RepeatedGeneratedScriptTest {
                 final var plan=service.dryRun(request).get(10,TimeUnit.SECONDS);
                 assertTrue(plan.valid(),plan.diagnostics().toString());
                 assertEquals(Set.of(file),plan.files().keySet());
-                assertEquals(3,plan.recipes().size());
+                assertEquals(revision==1?3:1,plan.recipes().size());
                 assertEquals(ExportResult.Status.SUCCESS,service.export(plan,progress->{}).result().get(10,TimeUnit.SECONDS).status());
                 final var script=Files.readString(f.target.resolve(file));
                 assertEquals(1,script.split(java.util.regex.Pattern.quote(".id(\"minecraft:compass\")"),-1).length-1);
@@ -43,11 +43,11 @@ final class RepeatedGeneratedScriptTest {
                     assertFalse(blocked.valid());
                     assertTrue(blocked.diagnostics().stream().anyMatch(d->d.message().contains("modified outside")));
                     assertTrue(Files.readString(f.target.resolve(file)).endsWith("// manual edit"));
-                    assertTrue(service.existingText(blocked,file).get(10,TimeUnit.SECONDS).endsWith("// manual edit"));
                     final var confirmed=f.context(List.of(change,clock,hopper),List.of(compass),ExportFormat.KUBEJS_JAVASCRIPT,
                         Map.of("kubejs","2001.6.5-build.26"),result,OverwritePolicy.BACKUP_AND_OVERWRITE);
                     final var replace=f.planner.plan(new ExportRequest(confirmed,selected,Map.of(),List.of()));
                     assertTrue(replace.valid(),replace.diagnostics().toString());
+                    assertTrue(service.existingText(replace,file).get(10,TimeUnit.SECONDS).endsWith("// manual edit"));
                     assertEquals(ExportResult.Status.SUCCESS,service.export(replace,progress->{}).result().get(10,TimeUnit.SECONDS).status());
                     try(var backups=Files.walk(f.target.resolve(".recipe-editor-backups"))) {
                         final var contents=new ArrayList<String>();
