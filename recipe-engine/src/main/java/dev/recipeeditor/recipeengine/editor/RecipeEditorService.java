@@ -20,6 +20,8 @@ public final class RecipeEditorService {
     private final CommandHistory history=new CommandHistory();
     private final List<Consumer<ResourceLocation>> listeners=new ArrayList<>();
     private RecipeChangeSet persisted=new RecipeChangeSet();
+    private final SourceReconciliation reconciliation=new SourceReconciliation();
+    private final org.slf4j.Logger logger=org.slf4j.LoggerFactory.getLogger(RecipeEditorService.class);
     public RecipeEditorService(final RecipeIndex originals,final RecipeValidator validator) {
         this.originals=Objects.requireNonNull(originals); this.validator=Objects.requireNonNull(validator); effective=new EffectiveRecipeIndex(originals);
         authoringBases=originals;visibleBases=originals;
@@ -56,7 +58,7 @@ public final class RecipeEditorService {
             final var change=changes.remove(id);
             if(change==null)continue;
             effective.apply(id,null);
-            conflicts.put(id,new SourceConflict(id,"Runtime evidence conflicts with project base in "+environment+". Original references are retained.",change,references(id)));
+            conflicts.put(id,new SourceConflict(id,"Runtime evidence conflicts with project base in "+environment+". Original references are retained.",change,references(id),SourceConflict.Kind.RUNTIME_MISMATCH));
             affected.add(id);
         }
         for(final var conflict:List.copyOf(conflicts.values())) {
@@ -184,6 +186,47 @@ public final class RecipeEditorService {
         notifyChanged(second);
     }
     public synchronized void discardConflict(final ResourceLocation id) { conflicts.remove(id); notifyChanged(id); }
+    public synchronized boolean canReapplyConflict(final ResourceLocation id) {
+        final var conflict=conflicts.get(id);
+        return conflict!=null&&conflict.savedChange().type()==RecipeChangeType.UPDATE
+            &&!incompatible.contains(id)&&!runtimeChange(conflict.savedChange())
+            &&!conflict.savedChange().metadata().containsKey(RecipeMigrationLink.PEER)
+            &&!authoringBases.findById(id).isEmpty()
+            &&authoringBases.findById(id).stream().allMatch(base->base.source().type()!=dev.recipeeditor.registry.SourceType.RUNTIME
+                &&base.type().equals(conflict.savedChange().replacement().getFirst().type()));
+    }
+
+    public synchronized void reapplyConflict(final ResourceLocation id,final List<OriginalRecipeReference> reviewed) {
+        if(!canReapplyConflict(id)||!references(id).equals(reviewed))
+            throw new IllegalStateException("Current recipe sources changed. Review all definitions again.");
+        final var conflict=conflicts.get(id);
+        final var rebound=withReferences(conflict.savedChange(),reviewed);
+        validated(rebound.replacement().getFirst());
+        history.execute(new RecipeCommand() {
+            @Override public void execute() {conflicts.remove(id);apply(id,rebound);}
+            @Override public void undo() {conflicts.put(id,conflict);apply(id,null);}
+            @Override public long retainedBytes() {return 2L*rebound.replacement().getFirst().rawJson().length();}
+        });
+    }
+
+    /** Rechecks disk-loaded changes against the same verified source set used during opening. */
+    public synchronized RecipeChangeSet reconcileSaved(final RecipeChangeSet saved) {
+        final var result=new LinkedHashMap<ResourceLocation,RecipeChange>();
+        saved.changes().forEach((id,change)->result.put(id,reconciled(change)));
+        return new RecipeChangeSet(result);
+    }
+
+    private RecipeChange reconciled(final RecipeChange change) {
+        if(matchesBase(change)||change.type()==RecipeChangeType.CREATE||incompatible.contains(change.id()))return change;
+        final var current=reconciliation.reconcile(change,authoringBases.findById(change.id()));
+        if(current.isEmpty())return change;
+        logger.debug("Source identity reconciled: recipe={}, references={}",change.id(),current);
+        return withReferences(change,current);
+    }
+
+    private RecipeChange withReferences(final RecipeChange change,final List<OriginalRecipeReference> current) {
+        return new RecipeChange(change.id(),change.type(),current,change.replacement(),change.timestamp(),change.metadata());
+    }
     private List<OriginalRecipeReference> references(final ResourceLocation id) { return authoringBases.findById(id).stream().map(OriginalRecipeReference::from).toList(); }
     private Map<String,String> runtimeMetadata(final ResourceLocation id) {
         final var bases=authoringBases.findById(id);
@@ -225,21 +268,45 @@ public final class RecipeEditorService {
     /** Load validates every change first; incompatible bases are quarantined, never silently applied. */
     public synchronized void restore(final RecipeChangeSet saved) {
         final var accepted=new LinkedHashMap<ResourceLocation,RecipeChange>(); final var blocked=new LinkedHashMap<ResourceLocation,SourceConflict>();
-        for(final var change:saved.changes().values()) {
+        for(final var original:saved.changes().values()) {
+            final var change=reconciled(original);
             if(change.type()!=RecipeChangeType.DELETE) validated(change.replacement().getFirst());
             final var current=references(change.id());
             final boolean matching=matchesBase(change);
-            if(!matching) blocked.put(change.id(),new SourceConflict(change.id(),"Original source/content changed or ID now collides; automatic application blocked",change,current));
+            if(!matching) {
+                final var conflict=sourceConflict(change,current);
+                logger.warn("Recipe change quarantined: recipe={}, state={}, reason={}",change.id(),conflict.kind(),conflict.message());
+                blocked.put(change.id(),conflict);
+            }
             else accepted.put(change.id(),change);
         }
         for(final var change:List.copyOf(accepted.values()))if(!RecipeMigrationLink.valid(change,accepted)) {
             accepted.remove(change.id());
-            blocked.put(change.id(),new SourceConflict(change.id(),"The linked recipe replacement is missing or conflicted",change,references(change.id())));
+            blocked.put(change.id(),new SourceConflict(change.id(),"The linked recipe replacement is missing or conflicted",change,references(change.id()),SourceConflict.Kind.LINKED_CHANGE));
         }
         final var affected=new HashSet<>(changes.keySet()); affected.addAll(accepted.keySet());
         changes.keySet().stream().toList().forEach(id->effective.apply(id,null)); changes.clear(); conflicts.clear(); conflicts.putAll(blocked);
         accepted.forEach((id,change)->{ changes.put(id,change); effective.apply(id,change); });
-        persisted=saved; history.clear(); affected.forEach(this::notifyChanged);
+        final var baseline=new LinkedHashMap<>(accepted);
+        blocked.forEach((id,conflict)->baseline.put(id,conflict.savedChange()));
+        persisted=new RecipeChangeSet(baseline); history.clear(); affected.forEach(this::notifyChanged);
+    }
+
+    private SourceConflict sourceConflict(final RecipeChange change,final List<OriginalRecipeReference> current) {
+        final var kind=incompatible.contains(change.id())?SourceConflict.Kind.RUNTIME_MISMATCH:
+            change.type()==RecipeChangeType.CREATE?SourceConflict.Kind.ID_COLLISION:
+            current.isEmpty()?SourceConflict.Kind.SOURCE_MISSING:
+            change.originals().isEmpty()?SourceConflict.Kind.LEGACY_SOURCE_REFERENCE:
+            current.size()>1?SourceConflict.Kind.AMBIGUOUS_SOURCE:SourceConflict.Kind.SOURCE_CHANGED;
+        final String reason=switch(kind) {
+            case RUNTIME_MISMATCH -> "Runtime evidence disagrees with the saved original. Review the matching runtime snapshot.";
+            case ID_COLLISION -> "A currently registered recipe uses the ID of this saved creation.";
+            case SOURCE_MISSING -> "No current definition was found. Restore or reindex the original sources.";
+            case LEGACY_SOURCE_REFERENCE -> "This saved change lacks verifiable original references. Review the current definitions before reapplying.";
+            case AMBIGUOUS_SOURCE -> "Multiple original definitions differ from the verified saved source set. Review all candidates before reapplying.";
+            default -> "The current source or its content differs from the saved original. Compare the sources before reapplying.";
+        };
+        return new SourceConflict(change.id(),reason,change,current,kind);
     }
     public synchronized RecipeChangeSet persistentSnapshot() {
         final var all=new LinkedHashMap<>(changes); conflicts.forEach((id,conflict)->all.put(id,conflict.savedChange())); return new RecipeChangeSet(all);

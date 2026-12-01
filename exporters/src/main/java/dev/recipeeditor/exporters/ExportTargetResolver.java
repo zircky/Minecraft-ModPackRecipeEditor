@@ -56,7 +56,9 @@ public final class ExportTargetResolver {
 
     String resolve(final ExportProfile profile, final RecipeChange change, final ExportFormat format,
             final boolean dataJson, final boolean useOverrides) {
-        final String fallback=defaultPath(profile,change.id(),format,dataJson);
+        final boolean kubeData=format==ExportFormat.KUBEJS_JSON||format==ExportFormat.KUBEJS&&dataJson;
+        final String fallback=kubeData?new RecipeDataPathResolver().kubeJsPath(profile.minecraftVersion(),change):
+            defaultPath(profile,change.id(),format,dataJson);
         final String extension=extension(format,dataJson);
         final var defaults=profile.targets().target(format,dataJson);
         final var override=useOverrides?profile.targets().overrides().get(change.id()):null;
@@ -70,8 +72,7 @@ public final class ExportTargetResolver {
             fileName(expand(target.fileName(),change),extension);
         final String path=folder.isEmpty()?file:folder+"/"+file;
         if(extension.equals(".json"))verifyIdentity(profile.minecraftVersion(),change.id(),path);
-        if((format==ExportFormat.KUBEJS_JSON||format==ExportFormat.KUBEJS&&dataJson)
-                &&!path.equals("kubejs/"+new RecipeDataPathResolver().resolve(profile.minecraftVersion(),change.id())))
+        if(kubeData&&!path.equals(fallback))
             throw new InvalidTarget(State.INVALID_DIRECTORY,"KubeJS reads recipe data from kubejs/data; choose the export root to relocate that tree");
         ExportPaths.managed(profile.id(),path);
         return path;

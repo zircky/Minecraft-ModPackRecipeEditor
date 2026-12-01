@@ -1,6 +1,8 @@
 package dev.recipeeditor.exporters;
 
 import dev.recipeeditor.recipeengine.editor.*;
+import dev.recipeeditor.recipeengine.RecipeSource;
+import dev.recipeeditor.registry.SourceType;
 import java.nio.file.Path;
 import java.util.*;
 import org.junit.jupiter.api.*;
@@ -22,5 +24,23 @@ final class KubeJsDataExporterTest {
     @Test void directDeleteIsUnsupportedWithoutEmptyJsonOrSilentFallback()throws Exception{
         final var f=new ExportFixtures(root);final var base=f.original("minecraft:tnt",f.raw);final var change=f.change(base,RecipeChangeType.DELETE,"");final var c=new KubeJsTestSupport().context(f,List.of(change),List.of(base),KubeJsExportMode.DATA_JSON);
         final var plan=f.planner.plan(f.request(c));assertFalse(plan.valid());assertTrue(plan.files().isEmpty());assertFalse(plan.recipes().getFirst().capability().supported());assertTrue(plan.recipes().getFirst().capability().reason().contains("JAVASCRIPT"));assertThrows(IllegalArgumentException.class,()->new KubeJsDataExporter().generate(List.of(change),c));
+    }
+
+    @Test void verifiedEntryPreservesNamespaceAndNestedPathAcrossVersionLayouts() throws Exception {
+        final var f=new ExportFixtures(root);
+        final var recipe=f.create("example:machines/hv/steel",f.raw);
+        final var paths=new RecipeDataPathResolver();
+        for(final String version:List.of("1.20.1","1.21.1")) {
+            final String entry="data/example/"+(version.equals("1.21.1")?"recipe":"recipes")+"/machines/hv/steel.json";
+            final var source=new RecipeSource(SourceType.MOD_JAR,List.of("different_owner"),root.resolve("mod.jar"),entry,"static");
+            final var original=new OriginalRecipeReference(source,"fixture");
+            final var update=new RecipeChange(recipe.id(),RecipeChangeType.UPDATE,List.of(original),recipe.replacement(),recipe.timestamp(),Map.of());
+            assertEquals("kubejs/"+entry,paths.kubeJsPath(version,update));
+            assertEquals("kubejs/"+entry,paths.kubeJsPath(version,recipe));
+            final var runtime=new OriginalRecipeReference(new RecipeSource(SourceType.RUNTIME,List.of(),root,"","runtime"),"fixture");
+            final var runtimeUpdate=new RecipeChange(recipe.id(),RecipeChangeType.UPDATE,List.of(runtime),recipe.replacement(),recipe.timestamp(),Map.of());
+            assertEquals("kubejs/"+entry,paths.kubeJsPath(version,runtimeUpdate));
+            assertThrows(IllegalArgumentException.class,()->paths.kubeJsPath(version.equals("1.21.1")?"1.20.1":"1.21.1",update));
+        }
     }
 }

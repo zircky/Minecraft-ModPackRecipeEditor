@@ -824,7 +824,7 @@ public final class MainWindow {
         return;
       }
       final var loaded=inputs.getKey();
-      editorTasks.submit(() -> ((ProjectDocument) loaded[0]).materialize(current.validator(), file), saved -> {
+      editorTasks.submit(() -> current.reconcileSaved(((ProjectDocument) loaded[0]).materialize(current.validator(), file)), saved -> {
         setBusy(false);
         if (closed || request != generation) return;
         org.slf4j.LoggerFactory.getLogger(MainWindow.class).debug("Loaded {} saved recipe changes for export",saved.changes().size());
@@ -842,6 +842,9 @@ public final class MainWindow {
         final var blocked = current.conflicts().stream().map(SourceConflict::recipeId).collect(java.util.stream.Collectors.toSet());
         final var wizard=new ExportWizard(stage, exports, pack, current.authoringBases(), saved, file, blocked,
             (ExportWorkspace) loaded[1], selected == null ? Set.of() : Set.of(selected.id()), format, copies, openDirectory,inputs.getValue());
+        wizard.sourceConflicts(current.conflicts(),id->{
+          if(recipes!=null&&recipes.reviewConflict(id,stage))openExport(selected,format);
+        });
         if(recipes!=null)recipes.exportPresentation(wizard,textures);
         wizard.show();
         status.setText("Export uses the project snapshot saved on disk. Unsaved edits are excluded.");

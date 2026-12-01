@@ -69,7 +69,8 @@ public final class ExportPlanner {
     }
     for (final var change : changes.values()) {
       SafeFiles.checkCancelled();
-      diagnostics.addAll(validator.check(change,context,copies.contains(change.id()),sourceArchives));
+      if(!context.blockedIds().contains(change.id()))
+        diagnostics.addAll(validator.check(change,context,copies.contains(change.id()),sourceArchives));
       final var resolution=formats.resolve(change,request);
       final var requested=resolution.requested();
       final var resolved=resolution.resolved();
@@ -191,7 +192,8 @@ public final class ExportPlanner {
           "Cannot validate the export destination: "+failure.getMessage(),context));
     }
     if(context.preparesKubeJsDependency()&&planned.stream().anyMatch(row->
-            row.exportMode().equals(KubeJsRecipePlan.Mechanism.KUBEJS_JAVASCRIPT.name())))diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING,
+            row.exportMode().equals(KubeJsRecipePlan.Mechanism.KUBEJS_JAVASCRIPT.name())
+                ||row.exportMode().equals(KubeJsRecipePlan.Mechanism.KUBEJS_DATA.name())))diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING,
         ExportDiagnostic.Code.EXPORT_MISSING_DEPENDENCY,"GENERATED — DEPENDENCY REQUIRED. Install KubeJS "+context.kubeJsVersion()
             +" in the destination instance before loading scripts.",List.of(),ExportFormat.KUBEJS,"Test in an isolated instance with that dependency"));
     diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING, ExportDiagnostic.Code.EXPORT_RUNTIME_UNVERIFIED, "Dry Run/file generation does not validate loading in Minecraft. Other scripts and datapack priorities may change the result.", List.of(), context.profile().preferredFormat(), "Review and run an isolated runtime integration test before installing into a real instance"));

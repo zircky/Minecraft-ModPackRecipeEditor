@@ -62,6 +62,28 @@ final class ExternalSourceArchiveExportTest {
             assertTrue(ready.valid(),ready.diagnostics().toString());
             assertEquals(ExportResult.Status.SUCCESS,service.export(ready,progress->{}).result().get(10,TimeUnit.SECONDS).status());
             assertEquals(edited+"\n",Files.readString(world.resolve(relative)));
+            final var rescanned=new ResourceScanner(new DiscoveryLimits(),format.layout()).scan(pack,progress->{});
+            final var withDatapack=new RecipeIndex(new StaticRecipeScanner(format.parsers(),format.layout())
+                .scan(rescanned.documents(),new ArrayList<>()).stream().filter(recipe->recipe.source().archivePath().equals(realArchive)
+                    ||recipe.source().type()==SourceType.DATAPACK).toList(),new TagIndex(List.of()));
+            assertEquals(2,withDatapack.findById(base.id()).size());
+            final var reopened=new RecipeEditorService(withDatapack,validator);
+            reopened.restore(saved);
+            assertTrue(reopened.conflicts().isEmpty());
+            assertEquals(2,reopened.snapshot().changes().get(base.id()).originals().size());
+            final var staging=Files.createDirectory(launcher.resolve("staging"));
+            final var kube=new ExportProfile("phase39test","Compass JSON",staging,ExportFormat.KUBEJS_JSON,OverwritePolicy.REFUSE,
+                true,"1.21.1","NEOFORGE");
+            final var context=new ExportContext(pack,withDatapack,reopened.reconcileSaved(saved),project,kube,
+                List.of(),Set.of(),false,Map.of(),true);
+            final var request=new ExportRequest(context,Set.of(base.id()),Map.of(),List.of());
+            final var data=service.dryRun(request).get(10,TimeUnit.SECONDS);
+            final String dataFile="kubejs/data/minecraft/recipe/compass.json";
+            assertTrue(data.valid(),data.diagnostics().toString());
+            assertEquals(Set.of(dataFile),data.files().keySet());
+            assertFalse(Files.exists(staging.resolve(dataFile)));
+            assertEquals(ExportResult.Status.SUCCESS,service.export(data,progress->{}).result().get(10,TimeUnit.SECONDS).status());
+            assertEquals(edited+"\n",Files.readString(staging.resolve(dataFile)));
             assertArrayEquals(originalArchive,Files.readAllBytes(archive));
             Files.write(archive,new byte[]{0},StandardOpenOption.APPEND);
             final var modified=plan(service,pack,originals,saved,project,profile,true);

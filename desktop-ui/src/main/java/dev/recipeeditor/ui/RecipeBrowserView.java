@@ -1023,19 +1023,47 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   }
 
   private void reviewConflict(final ResourceLocation id) {
-    final var conflict = editor.conflicts().stream().filter(c -> c.recipeId().equals(id)).findFirst().orElseThrow();
-    final var area = area();
-    area.setText(conflict.message() + "\nSaved bases: " + conflict.savedChange().originals() + "\nCurrent bases: " + conflict.currentSources() + "\nSaved replacement JSON:\n" + conflict.savedChange().replacement().stream().map(RecipeDefinition::rawJson).collect(java.util.stream.Collectors.joining("\n")));
+    reviewConflict(id,getScene().getWindow());
+  }
+
+  boolean reviewConflict(final ResourceLocation id,final javafx.stage.Window owner) {
+    final var conflict = editor.conflicts().stream().filter(c -> c.recipeId().equals(id)).findFirst().orElse(null);
+    if(conflict==null)return false;
+    final var bases=editor.authoringBases().findById(id);
+    final var verified=bases.stream().filter(base->conflict.savedChange().originals().contains(OriginalRecipeReference.from(base))).toList();
+    final var savedBase=area();
+    savedBase.setText(conflict.savedChange().originals()+"\n\n"+(verified.isEmpty()
+        ?"This project stores source references and hashes. The saved original JSON is unavailable from the current sources."
+        :conflictJson(verified)));
+    final var currentBase=area();
+    currentBase.setText(conflictJson(bases));
+    final var replacement=area();
+    replacement.setText(conflictJson(conflict.savedChange().replacement()));
+    final var tabs=new TabPane(new Tab("Saved original",savedBase),new Tab("Current definitions",currentBase),new Tab("Saved change",replacement));
+    tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
     final var dialog = new Dialog<ButtonType>();
-    dialog.setTitle("Source conflict - automatic application blocked");
-    dialog.initOwner(getScene().getWindow());
-    dialog.getDialogPane().setContent(area);
+    dialog.setTitle("Resolve source conflict · "+id);
+    dialog.initOwner(owner);
+    dialog.getDialogPane().setHeaderText(conflict.message());
+    dialog.getDialogPane().setContent(tabs);
     dialog.getDialogPane().setPrefSize(850, 600);
-    final var discard = new ButtonType("Discard saved change", ButtonBar.ButtonData.OTHER);
-    dialog.getDialogPane().getButtonTypes().addAll(discard, ButtonType.CLOSE);
-    dialog.setResultConverter(button -> button);
-    if (dialog.showAndWait().orElse(ButtonType.CLOSE) == discard && new UiTheme().apply(new Alert(Alert.AlertType.CONFIRMATION, "Discard this blocked saved change? Copy any JSON you need first.", ButtonType.YES, ButtonType.NO)).showAndWait().orElse(ButtonType.NO) == ButtonType.YES)
-      perform(() -> editor.discardConflict(id));
+    final var reapply = new ButtonType("Reapply saved change", ButtonBar.ButtonData.APPLY);
+    dialog.getDialogPane().getButtonTypes().addAll(reapply, ButtonType.CANCEL);
+    dialog.getDialogPane().lookupButton(reapply).setDisable(!editor.canReapplyConflict(id));
+    new UiTheme().apply(dialog.getDialogPane());
+    if(dialog.showAndWait().orElse(ButtonType.CANCEL)!=reapply)return false;
+    final var confirmation=new Alert(Alert.AlertType.CONFIRMATION,
+        "Rebind the saved replacement to all "+bases.size()+" current definitions of "+id+"? This keeps the saved JSON unchanged.",
+        ButtonType.YES,ButtonType.NO);
+    confirmation.initOwner(owner);
+    if(new UiTheme().apply(confirmation).showAndWait().orElse(ButtonType.NO)!=ButtonType.YES)return false;
+    perform(()->editor.reapplyConflict(id,bases.stream().map(OriginalRecipeReference::from).toList()));
+    return !editor.hasConflict(id);
+  }
+
+  private String conflictJson(final List<RecipeDefinition> definitions) {
+    return definitions.stream().map(base->base.source().physicalSource()+"!"+base.source().internalPath()+"\n"+base.rawJson())
+        .collect(java.util.stream.Collectors.joining("\n\n"));
   }
 
   private ContextMenu contextMenu() {

@@ -31,4 +31,49 @@ final class RecipeChangeSetTest {
         assertTrue(current.effective().findById(id).getFirst().rawJson().contains("0.7")); assertTrue(current.persistentSnapshot().changes().get(id).replacement().getFirst().rawJson().contains("0.9"));
         assertFalse(current.dirty()); assertThrows(IllegalStateException.class,()->current.delete(id)); current.discardConflict(id); assertTrue(current.dirty());
     }
+
+    @Test void relocationRebindsAnIdenticalJarEntryAndKeepsSavedPayload() {
+        final var original=jar("old/mod.jar",EditorFixtures.RAW);
+        final var initial=service(original);
+        initial.update(original.id(),EditorFixtures.recipe(original.id().toString(),EditorFixtures.RAW.replace("0.5","0.9")));
+        final var relocated=jar("new/mod.jar",EditorFixtures.RAW);
+        final var editor=service(relocated);
+        editor.restore(initial.persistentSnapshot());
+        assertTrue(editor.conflicts().isEmpty());
+        final var recovered=editor.persistentSnapshot().changes().get(original.id());
+        assertEquals(relocated.source(),recovered.originals().getFirst().source());
+        assertEquals(initial.snapshot().changes().get(original.id()).replacement(),recovered.replacement());
+        assertFalse(editor.dirty());
+    }
+
+    @Test void missingAndAmbiguousSourcesStayBlockedUntilVerifiedReapply() {
+        final var original=jar("old/mod.jar",EditorFixtures.RAW);
+        final var initial=service(original);
+        initial.update(original.id(),EditorFixtures.recipe(original.id().toString(),EditorFixtures.RAW.replace("0.5","0.9")));
+        final var saved=initial.persistentSnapshot();
+        final var missing=service();
+        missing.restore(saved);
+        assertEquals(SourceConflict.Kind.SOURCE_MISSING,missing.conflicts().getFirst().kind());
+        assertEquals(saved,missing.persistentSnapshot());
+        assertFalse(missing.canReapplyConflict(original.id()));
+        final var current=service(jar("new/mod.jar",EditorFixtures.RAW),jar("other/mod.jar",EditorFixtures.RAW));
+        current.restore(saved);
+        final var conflict=current.conflicts().getFirst();
+        assertEquals(SourceConflict.Kind.AMBIGUOUS_SOURCE,conflict.kind());
+        assertThrows(IllegalStateException.class,()->current.reapplyConflict(original.id(),List.of()));
+        current.reapplyConflict(original.id(),conflict.currentSources());
+        assertEquals(2,current.snapshot().changes().get(original.id()).originals().size());
+        current.undo();
+        assertEquals(saved,current.persistentSnapshot());
+        assertTrue(current.hasConflict(original.id()));
+    }
+
+    private RecipeDefinition jar(final String archive,final String raw) {
+        return EditorFixtures.validator().validate("test:base",raw,new RecipeSource(SourceType.MOD_JAR,
+            List.of("test"),Path.of(archive),"data/test/recipes/base.json","static")).recipe();
+    }
+
+    private RecipeEditorService service(final RecipeDefinition... bases) {
+        return new RecipeEditorService(new RecipeIndex(List.of(bases),new TagIndex(List.of())),EditorFixtures.validator());
+    }
 }

@@ -42,7 +42,7 @@ public final class ExportWizard {
     private final ComboBox<KubeJsExportMode> kubeJsMode=new ComboBox<>(FXCollections.observableArrayList(KubeJsExportMode.values()));
     private final ComboBox<OverwritePolicy> overwrite = new ComboBox<>(FXCollections.observableArrayList(OverwritePolicy.values()));
     private final CheckBox sourceConsent = new CheckBox("Allow writing into the imported modpack for this export"), reviewed = new CheckBox("I reviewed generated files, replacements and removals");
-    private final CheckBox stageKubeJs = new CheckBox("Prepare scripts for a future KubeJS installation (staging only)");
+    private final CheckBox stageKubeJs = new CheckBox("Prepare files for a future KubeJS installation (staging only)");
     private final TableView<RecipeChange> changes = new TableView<>();
     private final TableView<PlannedRecipe> planned = new TableView<>();
     private final TextArea diagnostics = area();
@@ -86,6 +86,10 @@ public final class ExportWizard {
     private SuggestionsKey requestedFolders;
     private final ExportTargetPreview targetPreview;
     private final Label destination = new Label();
+    private final Label targetReason=new Label();
+    private final Button resolveSource=new Button("Resolve source conflict");
+    private Map<ResourceLocation,SourceConflict> sourceConflicts=Map.of();
+    private Consumer<ResourceLocation> reviewSource=id->{};
     private enum DatapackDestination {
         STAGING("Staging folder"), WORLD("World datapack");
         private final String label;
@@ -179,10 +183,19 @@ public final class ExportWizard {
         final var advanced=new TitledPane("Advanced",new FlowPane(8,6,kubeSettings,namespaceSettings,version));
         advanced.setExpanded(false);
         stageKubeJs.managedProperty().bind(stageKubeJs.visibleProperty());
+        targetReason.setWrapText(true);
+        targetReason.managedProperty().bind(targetReason.visibleProperty());
+        targetReason.setVisible(false);
+        resolveSource.managedProperty().bind(resolveSource.visibleProperty());
+        resolveSource.setVisible(false);
+        resolveSource.setOnAction(event->{
+            final var id=selectedConflict();
+            if(id!=null){stage.close();reviewSource.accept(id);}
+        });
         settings.getChildren().addAll(new HBox(8,new Label("Profile"),profiles,fresh,duplicateProfile,removeProfile,new Label("Name"),name),
                 new HBox(8,new Label("Root folder"),target,browse),
                 new FlowPane(8,6,new Label("Export format"),format,new Label("Overwrite"),overwrite),
-                mixedTargets,datapackDestinationRow,targetFields,migrateDatapack,targetPreview,destination,sourceConsent,stageKubeJs,advanced);
+                mixedTargets,datapackDestinationRow,targetFields,migrateDatapack,targetPreview,targetReason,resolveSource,destination,sourceConsent,stageKubeJs,advanced);
         name.textProperty().addListener((o,a,b)->invalidate());
         target.textProperty().addListener((o,a,b)->{invalidate();rescheduleFolders();});
         namespace.textProperty().addListener((o,a,b)->{invalidate();rescheduleFolders();});
@@ -243,6 +256,20 @@ public final class ExportWizard {
         return this;
     }
     public void show() { stage.show(); invalidate();foldersDelay.playFromStart(); }
+    void sourceConflicts(final List<SourceConflict> conflicts,final Consumer<ResourceLocation> review) {
+        sourceConflicts=conflicts.stream().collect(Collectors.toUnmodifiableMap(SourceConflict::recipeId,value->value));
+        reviewSource=review;
+        showTarget();
+    }
+
+    private ResourceLocation selectedConflict() {
+        final var row=planned.getSelectionModel().getSelectedItem();
+        final var change=changes.getSelectionModel().getSelectedItem();
+        final var id=tabs.getSelectionModel().getSelectedIndex()==1&&row!=null?row.change().id():change==null?null:change.id();
+        return id!=null&&sourceConflicts.containsKey(id)?id:sourceConflicts.keySet().stream()
+            .filter(blockedId->changes.getSelectionModel().getSelectedItems().stream().anyMatch(selected->selected.id().equals(blockedId)))
+            .findFirst().orElse(null);
+    }
     private VBox changeSelection(final Set<ResourceLocation> selection) {
         final var rows = FXCollections.observableArrayList(saved.changes().values()); final var visible = new FilteredList<>(rows);
         changes.setItems(visible); changes.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
@@ -422,6 +449,7 @@ public final class ExportWizard {
         });
         final Runnable selectFormat=()->{
             final var kind=overrideKind(formats.getValue(),first);
+            fields.configure(false,kind==TargetKind.DATA);
             fields.extension(resolver.extension(kind.format,kind.json));
             updateDefaultHints(fields,kind,first.change().id());
             live.refresh();
@@ -586,7 +614,7 @@ public final class ExportWizard {
         targetFields.target(defaultTarget(kind));
         targetFields.extension(resolver.extension(kind.format,kind.json));
         migrateDatapack.setVisible(kind==TargetKind.DATAPACK&&legacyDatapack());
-        stageKubeJs.setVisible((format.getValue()==ExportFormat.AUTO||kind==TargetKind.SCRIPT)
+        stageKubeJs.setVisible((format.getValue()==ExportFormat.AUTO||kind==TargetKind.SCRIPT||kind==TargetKind.DATA)
             && KubeJsCompatibility.supportsPlatform(modpack)
             && modpack.mods().stream().noneMatch(mod->mod.metadata().id().equals("kubejs")));
         showTarget();
@@ -644,12 +672,13 @@ public final class ExportWizard {
             if(direct) {
                 destination.setText(targetKind.getValue()==TargetKind.DATAPACK
                     ?"Direct export into the imported instance. Choose a world’s datapacks folder for world installation."
+                    :targetKind.getValue()==TargetKind.DATA?"Target directory: kubejs/data/ · Direct export requires permission."
                     :"Direct export into the imported instance. Confirm permission to write the selected files.");
             } else {
                 destination.setText(switch(targetKind.getValue()) {
                     case DATAPACK -> "Staging directory. Install the generated pack into the selected world separately.";
                     case SCRIPT -> "Staging directory. Install the script under kubejs/server_scripts.";
-                    case DATA -> "Staging directory. Install the recipe files under kubejs/data.";
+                    case DATA -> "Target directory: kubejs/data/ · Staging directory.";
                     case ZEN -> "Staging directory. Install the generated CraftTweaker script separately.";
                 });
             }
@@ -688,6 +717,8 @@ public final class ExportWizard {
     }
 
     private void showTarget() {
+        resolveSource.setVisible(selectedConflict()!=null);
+        targetReason.setVisible(false);
         final var plannedSelection=planned.getSelectionModel().getSelectedItem();
         final var selected=changes.getSelectionModel().getSelectedItem();
         final var row=tabs.getSelectionModel().getSelectedIndex()==1?plannedSelection:
@@ -704,15 +735,19 @@ public final class ExportWizard {
         final String state=rowStatus(row);
         if(row.targetFiles().isEmpty()){
             final var issues=recipeDiagnostics.getOrDefault(row.change().id(),List.of());
-            final String reason=issues.isEmpty()?row.capability().reason():issues.getFirst().message();
-            targetPreview.show("BLOCKED",reason.lines().findFirst().orElse("See Diagnostics"));
+            final var conflict=sourceConflicts.get(row.change().id());
+            final String reason=conflict!=null?conflict.message():issues.isEmpty()?row.capability().reason():issues.getFirst().message();
+            targetPreview.show("BLOCKED","Target file unavailable");
+            targetReason.setText(reason);
+            targetReason.setVisible(true);
             return;
         }
         final var path=plan.request().context().profile().targetDirectory().resolve(row.targetFiles().getFirst()).normalize();
-        final String description=state.equals("CONFLICT")||state.equals("FILE_EXISTS")
-            ?" · Existing file · "+plan.request().context().profile().overwritePolicy()
-            :state.equals("BLOCKED")?" · "+firstError(row):" · "+formatName(row);
-        targetPreview.show(state,path+description);
+        targetPreview.show(state,path.toString());
+        if(state.equals("BLOCKED")||state.equals("CONFLICT")||state.equals("FILE_EXISTS")) {
+            targetReason.setText(state.equals("FILE_EXISTS")?"Existing file · "+plan.request().context().profile().overwritePolicy():firstError(row));
+            targetReason.setVisible(true);
+        }
     }
 
     private String firstError(final PlannedRecipe row) {
@@ -731,7 +766,7 @@ public final class ExportWizard {
     private ExportRequest request(final Map<ResourceLocation,ExportTargetOverride> selectedOverrides) {
         final var selected=format.getValue();
         final boolean prepareKubeJs=stageKubeJs.isSelected()
-            &&(selected==ExportFormat.AUTO||selected==ExportFormat.KUBEJS_JAVASCRIPT);
+            &&(selected==ExportFormat.AUTO||selected==ExportFormat.KUBEJS_JAVASCRIPT||selected==ExportFormat.KUBEJS_JSON);
         final var context=new ExportContext(modpack,originals,saved,project,profile(selectedOverrides),
             workspace.manifests(),blocked,sourceConsent.isSelected(),gregTechSchemas,prepareKubeJs);
         return new ExportRequest(context,changes.getSelectionModel().getSelectedItems().stream().map(RecipeChange::id)
@@ -855,16 +890,24 @@ public final class ExportWizard {
         final String unresolved=plan.recipes().stream().filter(row->row.resolvedFormat().isEmpty())
             .map(row->row.change().id()+" · Requested: "+row.requestedFormat()+" · Resolved: Unresolved")
             .collect(Collectors.joining("\n"));
-        diagnostics.setText((unresolved.isEmpty()?"":unresolved+"\n\n")+describe(plan.diagnostics())
+        final String sourceDetails=plan.recipes().stream().map(row->sourceConflicts.get(row.change().id()))
+            .filter(Objects::nonNull).map(conflict->conflict.recipeId()+" · "+conflict.kind()+" · "+conflict.message()).collect(Collectors.joining("\n"));
+        diagnostics.setText((sourceDetails.isEmpty()?"":sourceDetails+"\n\n")+(unresolved.isEmpty()?"":unresolved+"\n\n")+describe(plan.diagnostics())
             +"\n\nValidated paths:\n"+String.join("\n",plan.expectedHashes().keySet())+"\n\nRemovals:\n"+plan.obsoleteFiles());
         final long blockedCount=plan.recipes().stream().filter(row->recipeBlocked(row)
             ||row.targetFiles().stream().anyMatch(conflictedTargets::contains)).count();
         final var errors=plan.diagnostics().stream().filter(d->d.level()==ExportDiagnostic.Level.ERROR).toList();
         final long configurationErrors=errors.stream().filter(d->d.recipeIds().isEmpty()&&d.target().isEmpty()).count();
         final long updates=plan.recipes().stream().filter(row->row.change().type()==RecipeChangeType.UPDATE).count();
+        final long sourceCount=errors.stream().filter(d->d.code()==ExportDiagnostic.Code.EXPORT_SOURCE_CONFLICT)
+            .flatMap(d->d.recipeIds().stream()).distinct().count();
+        final long quarantined=plan.recipes().stream().filter(row->blocked.contains(row.change().id())).count();
+        final long unsupported=plan.recipes().stream().filter(row->row.resolvedFormat().isEmpty()
+            &&!blocked.contains(row.change().id())).count();
         status.setText(plan.recipes().size()+" recipes · "+updates+" updates · "+plan.files().size()+" target files · "
             +preview.creates()+" new · "+preview.updates()+" replaced · "+preview.unchanged()+" unchanged · "
-            +plan.obsoleteFiles().size()+" to remove · "+preview.conflicts()+" conflicts · "+blockedCount+" blocked\n"
+            +plan.obsoleteFiles().size()+" to remove · "+preview.conflicts()+" file conflicts · "+sourceCount+" source conflicts · "
+            +quarantined+" quarantined · "+unsupported+" unavailable formats · "+blockedCount+" blocked\n"
             +(preview.formats().isEmpty()?"":preview.formats()+" · ")+"Overwrite: "+plan.request().context().profile().overwritePolicy()
             +(plan.diagnostics().stream().anyMatch(d->d.code()==ExportDiagnostic.Code.EXPORT_MISSING_DEPENDENCY)
                 ?" · GENERATED — DEPENDENCY REQUIRED":"")
