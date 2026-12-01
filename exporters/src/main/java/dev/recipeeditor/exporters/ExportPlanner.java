@@ -108,7 +108,8 @@ public final class ExportPlanner {
             "AUTO selected "+resolution.mechanism(),List.of(change.id()),resolved.orElseThrow(),
             "Choose another supported format in Export Plan if needed"));
     }
-    retainSharedScripts(request,planned,diagnostics,sourceArchives);
+    if(request.scriptMode()==ScriptWriteMode.PROFILE_DEFAULT&&request.effectiveScriptMode()==ScriptWriteMode.REPLACE_FILE)
+      retainSharedScripts(request,planned,diagnostics,sourceArchives);
     if (planned.size() > 10000 || planned.stream().flatMap(row -> row.change().replacement().stream()).mapToLong(r -> r.rawJson().getBytes(java.nio.charset.StandardCharsets.UTF_8).length).sum() > 16L * 1024 * 1024) {
       diagnostics.add(error(ExportDiagnostic.Code.EXPORT_INVALID_RECIPE, "Export input batch exceeds 10000 recipes / 16 MiB JSON; use a smaller profile selection", context));
       return new ExportPlan(request, planned, Map.of(), Map.of(), Set.of(), diagnostics);
@@ -150,6 +151,7 @@ public final class ExportPlanner {
       final var previous = context.previousManifest(target);
       final var owned = previous.map(ExportManifest::fileHashes).orElse(Map.of());
       owned.keySet().forEach(path -> ExportPaths.managed(context.profile().id(), path));
+      final var inspectedScripts=updateScripts(request,planned,files,diagnostics,target,previous.orElse(null));
       artifacts.preservePackMetadata(target,owned,files);
       final var activeFormats=planned.stream().filter(row->!row.targetFiles().isEmpty()).map(ExportArtifacts::concreteFormat)
           .collect(java.util.stream.Collectors.toSet());
@@ -170,6 +172,25 @@ public final class ExportPlanner {
         if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
           final String current = ExportPaths.hash(file);
           expected.put(path, current);
+          if(inspectedScripts.containsKey(path)) {
+            if(!current.equals(inspectedScripts.get(path)))diagnostics.add(fileConflict("Script changed during planning",path,context));
+            continue;
+          }
+          final boolean kubeScript=path.startsWith("kubejs/server_scripts/")&&path.endsWith(".js");
+          if(kubeScript&&request.effectiveScriptMode()==ScriptWriteMode.REFUSE) {
+            diagnostics.add(fileConflict("Target script already exists. Choose Update or append recipes or another target file",path,context));
+            continue;
+          }
+          if(kubeScript&&request.scriptMode()==ScriptWriteMode.REPLACE_FILE&&request.adoptExistingScript()) {
+            diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING,ExportDiagnostic.Code.FILE_ALREADY_EXISTS,
+                "The entire script will be replaced after backup",List.of(),ExportFormat.KUBEJS_JAVASCRIPT,
+                "Compare the whole file before allowing replacement",path));
+            continue;
+          }
+          if(kubeScript&&previous.isPresent()&&previous.orElseThrow().partialScripts().contains(path)) {
+            diagnostics.add(fileConflict("This user script has only recipe-level ownership. Choose Update or append recipes",path,context));
+            continue;
+          }
           if (!Objects.equals(owned.get(path), current)) {
             if(owned.containsKey(path)&&files.containsKey(path)&&context.profile().overwritePolicy()==OverwritePolicy.BACKUP_AND_OVERWRITE) {
               diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING,ExportDiagnostic.Code.FILE_ALREADY_EXISTS,
@@ -208,6 +229,75 @@ public final class ExportPlanner {
         diagnostics.stream().filter(d->d.level()==ExportDiagnostic.Level.ERROR).limit(5)
             .map(d->d.code()+" "+d.recipeIds()+" "+d.message()).toList());
     return new ExportPlan(request, planned, files, expected, obsolete, diagnostics);
+  }
+
+  private Map<String,String> updateScripts(final ExportRequest request,final List<PlannedRecipe> rows,final Map<String,String> files,
+          final List<ExportDiagnostic> diagnostics,final java.nio.file.Path root,final ExportManifest manifest) {
+    final var mode=request.effectiveScriptMode();
+    final var inspected=new HashMap<String,String>();
+    final var groups=rows.stream().filter(row->!row.targetFiles().isEmpty()&&ExportArtifacts.concreteFormat(row)==ExportFormat.KUBEJS_JAVASCRIPT)
+        .collect(java.util.stream.Collectors.groupingBy(row->row.targetFiles().getFirst()));
+    for(final var group:new TreeMap<>(groups).entrySet()) {
+      final String path=group.getKey();
+      if(!files.containsKey(path))continue;
+      try {
+        final var target=ExportPaths.inside(root,path);
+        if(manifest!=null)for(final var row:group.getValue()) {
+          final var prior=manifest.revisions().entrySet().stream().filter(entry->entry.getKey().endsWith(".js")
+              &&!entry.getKey().equals(path)&&entry.getValue().containsKey(row.change().id().toString())).findFirst();
+          if(prior.isPresent()&&Files.exists(ExportPaths.inside(root,prior.orElseThrow().getKey()),LinkOption.NOFOLLOW_LINKS))
+            throw new IllegalArgumentException(row.change().id()+" already has a managed definition in "+prior.orElseThrow().getKey());
+        }
+        if(!Files.exists(target,LinkOption.NOFOLLOW_LINKS)) {
+          final var indexed=new ScriptRecipeIndex(files.get(path));
+          if(!indexed.problems.isEmpty())throw new IllegalArgumentException("Generated JavaScript could not be indexed");
+          scriptActions(diagnostics,path,group.getValue().stream().collect(java.util.stream.Collectors.toMap(
+              row->row.change().id(),row->"Create file")),0);
+          continue;
+        }
+        if(mode!=ScriptWriteMode.UPSERT_RECIPE&&mode!=ScriptWriteMode.APPEND_ONLY)continue;
+        final var content=readScript(target);
+        final String hash=ExportText.hash(content);
+        final boolean owned=manifest!=null&&manifest.fileHashes().containsKey(path);
+        if(owned&&!Objects.equals(manifest.fileHashes().get(path),hash))
+          throw new IllegalArgumentException("The exported file was modified outside Minecraft Recipe Editor");
+        if(!owned&&!request.adoptExistingScript()) {
+          final var indexed=new ScriptRecipeIndex(content);
+          throw new IllegalArgumentException("Adopt existing script to edit it. Recognized registrations: "
+              +indexed.operations.stream().filter(op->!op.removal()).count()+"; unresolved operations: "+indexed.problems.size());
+        }
+        final var members=manifest==null?Set.<String>of():manifest.revisions().getOrDefault(path,Map.of()).keySet();
+        final var edit=new ScriptUpsert().apply(content,files.get(path),group.getValue(),mode==ScriptWriteMode.APPEND_ONLY,members);
+        if(edit.text().getBytes(java.nio.charset.StandardCharsets.UTF_8).length>16*1024*1024)
+          throw new IllegalArgumentException("Edited script exceeds the export byte limit");
+        files.put(path,edit.text());
+        inspected.put(path,hash);
+        scriptActions(diagnostics,path,edit.actions(),edit.recognized());
+        if(!owned)diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING,ExportDiagnostic.Code.FILE_ALREADY_EXISTS,
+            "Adopt selected recipe operations in an existing script ("+edit.recognized()+" existing registrations)",
+            List.of(),ExportFormat.KUBEJS_JAVASCRIPT,"Compare before and after before confirming this export",path));
+      } catch(java.io.IOException|RuntimeException problem) {
+        if(problem instanceof java.util.concurrent.CancellationException cancelled)throw cancelled;
+        diagnostics.add(fileConflict(problem.getMessage(),path,request.context()));
+        files.remove(path);
+      }
+    }
+    return Map.copyOf(inspected);
+  }
+
+  private String readScript(final java.nio.file.Path path)throws java.io.IOException {
+    if(!Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS))throw new java.io.IOException("Script is not a regular file");
+    try(final var stream=Files.newInputStream(path,LinkOption.NOFOLLOW_LINKS)) {
+      return java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(SafeFiles.read(stream,2*1024*1024))).toString();
+    }
+  }
+
+  private void scriptActions(final List<ExportDiagnostic> diagnostics,final String path,
+          final Map<ResourceLocation,String> actions,final int recognized) {
+    logger.debug("Script indexed: path={}, recognized={}, actions={}",path,recognized,actions);
+    actions.forEach((id,action)->diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.INFO,
+        ExportDiagnostic.Code.KUBEJS_SCRIPT_ACTION,action,List.of(id),ExportFormat.KUBEJS_JAVASCRIPT,
+        "Recognized definitions before export: "+recognized,path)));
   }
 
   private void retainSharedScripts(final ExportRequest request, final List<PlannedRecipe> rows,

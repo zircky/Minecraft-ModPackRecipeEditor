@@ -40,7 +40,13 @@ public final class ExportMetadataStore {
                     if(members.size()>10000)throw new IllegalArgumentException("Export membership limit exceeded");
                     revisions.put(entry.getKey(),members);
                 });
-                manifests.add(new ExportManifest(node.path("profile").asText(),Path.of(node.path("target").asText()),formats,node.path("minecraft").asText(),Instant.parse(node.path("timestamp").asText()),hashes,ids,node.path("status").asText(),revisions));
+                final var partial=new HashSet<String>();
+                node.path("partialScripts").forEach(value->{
+                    final String path=value.asText();
+                    if(!path.endsWith(".js")||!hashes.containsKey(path))throw new IllegalArgumentException("Invalid partially managed script");
+                    partial.add(path);
+                });
+                manifests.add(new ExportManifest(node.path("profile").asText(),Path.of(node.path("target").asText()),formats,node.path("minecraft").asText(),Instant.parse(node.path("timestamp").asText()),hashes,ids,node.path("status").asText(),revisions,partial));
             }
             return new ExportWorkspace(profiles,manifests,payload.path("selectedProfile").asText(""));
         }catch(RuntimeException error){throw new IOException("Invalid export metadata: "+error.getMessage(),error);}
@@ -80,6 +86,8 @@ public final class ExportMetadataStore {
         final var manifests=payload.putArray("manifests");
         for(final var manifest:workspace.manifests()){final var n=manifests.addObject();n.put("profile",manifest.profileId());n.put("target",manifest.targetDirectory().toString());n.put("minecraft",manifest.minecraftVersion());n.put("timestamp",manifest.timestamp().toString());n.put("status",manifest.status());final var formats=n.putArray("formats");manifest.formats().stream().sorted().forEach(f->formats.add(f.name()));final var hashes=n.putObject("hashes");new TreeMap<>(manifest.fileHashes()).forEach(hashes::put);final var ids=n.putArray("recipeIds");manifest.recipeIds().forEach(ids::add);}
         for(int i=0;i<workspace.manifests().size();i++) {
+            final var partial=((ObjectNode)manifests.get(i)).putArray("partialScripts");
+            workspace.manifests().get(i).partialScripts().stream().sorted().forEach(partial::add);
             final var revisions=((ObjectNode)manifests.get(i)).putObject("revisions");
             new TreeMap<>(workspace.manifests().get(i).revisions()).forEach((path,members)->{
                 final var paths=revisions.putObject(path);

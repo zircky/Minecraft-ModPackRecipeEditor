@@ -8,7 +8,7 @@ public record ExportDiagnostic(Level level,Code code,String message,List<Resourc
         EXPORT_FORMAT_UNRESOLVED, KUBEJS_NOT_INSTALLED, KUBEJS_INTEGRATION_UNAVAILABLE,
         KUBEJS_VERSION_UNSUPPORTED, KUBEJS_COMPATIBILITY_NOT_VERIFIED,
         UNSUPPORTED_RECIPE_PROPERTY, INVALID_TARGET_FOLDER, INVALID_FILE_NAME, RECIPE_ID_CONFLICT, FILE_ALREADY_EXISTS,
-        SOURCE_DIRECTORY_CONSENT_REQUIRED }
+        SOURCE_DIRECTORY_CONSENT_REQUIRED, KUBEJS_SCRIPT_ACTION }
     public ExportDiagnostic(final Level level,final Code code,final String message,final List<ResourceLocation> recipeIds,final ExportFormat format,final String suggestedAction) {
         this(level,code,message,recipeIds,format,suggestedAction,"");
     }

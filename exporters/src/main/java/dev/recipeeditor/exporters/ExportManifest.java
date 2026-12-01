@@ -4,16 +4,22 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.*;
 public record ExportManifest(String profileId,Path targetDirectory,Set<ExportFormat> formats,String minecraftVersion,Instant timestamp,Map<String,String> fileHashes,List<String> recipeIds,String status,
-        Map<String,Map<String,String>> revisions) {
+        Map<String,Map<String,String>> revisions,Set<String> partialScripts) {
     public ExportManifest(final String profileId,final Path targetDirectory,final Set<ExportFormat> formats,final String minecraftVersion,
             final Instant timestamp,final Map<String,String> fileHashes,final List<String> recipeIds,final String status) {
         this(profileId,targetDirectory,formats,minecraftVersion,timestamp,fileHashes,recipeIds,status,Map.of());
+    }
+    public ExportManifest(final String profileId,final Path targetDirectory,final Set<ExportFormat> formats,final String minecraftVersion,
+            final Instant timestamp,final Map<String,String> fileHashes,final List<String> recipeIds,final String status,
+            final Map<String,Map<String,String>> revisions) {
+        this(profileId,targetDirectory,formats,minecraftVersion,timestamp,fileHashes,recipeIds,status,revisions,Set.of());
     }
     public ExportManifest {
         formats=Set.copyOf(formats); fileHashes=Map.copyOf(fileHashes); recipeIds=List.copyOf(recipeIds);
         final var snapshot=new TreeMap<String,Map<String,String>>();
         revisions.forEach((path,values)->snapshot.put(path,Map.copyOf(values)));
         revisions=Map.copyOf(snapshot);
+        partialScripts=Set.copyOf(partialScripts);
     }
 
     public static String revision(final dev.recipeeditor.recipeengine.editor.RecipeChange change) {

@@ -37,6 +37,28 @@ public final class RecipeExportService implements AutoCloseable {
         return CompletableFuture.supplyAsync(()->new ExportTargetResolver().suggestions(profile,format,dataJson,gameDirectory),worker);
     }
     public CompletableFuture<ExportPlan> dryRun(final ExportRequest request){return CompletableFuture.supplyAsync(()->planner.plan(request),worker);}
+    public CompletableFuture<List<String>> scriptFiles(final Path root,final String folder) {
+        return CompletableFuture.supplyAsync(()->{
+            final String relative=folder.isBlank()?"kubejs/server_scripts/recipes":folder.replace('\\','/');
+            if(!relative.equals("kubejs/server_scripts")&&!relative.startsWith("kubejs/server_scripts/"))return List.of();
+            try {
+                final var base=ExportPaths.root(root);
+                final var directory=ExportPaths.inside(base,relative);
+                if(!java.nio.file.Files.isDirectory(directory,java.nio.file.LinkOption.NOFOLLOW_LINKS))return List.of();
+                try(final var entries=java.nio.file.Files.newDirectoryStream(directory,"*.js")) {
+                    final var names=new ArrayList<String>();
+                    int visited=0;
+                    for(final var entry:entries) {
+                        if(++visited>512)break;
+                        if(!java.nio.file.Files.isRegularFile(entry,java.nio.file.LinkOption.NOFOLLOW_LINKS))continue;
+                        try {ExportPaths.inside(base,relative+"/"+entry.getFileName());names.add(entry.getFileName().toString());}
+                        catch(java.io.IOException|IllegalArgumentException ignored) {}
+                    }
+                    return names.stream().sorted(String.CASE_INSENSITIVE_ORDER).toList();
+                }
+            }catch(java.io.IOException|IllegalArgumentException unavailable){return List.of();}
+        },worker);
+    }
     public CompletableFuture<String> existingText(final ExportPlan plan,final String path) {
         if(!plan.files().containsKey(path)||plan.expectedHashes().getOrDefault(path,"").isEmpty())
             return CompletableFuture.failedFuture(new IllegalArgumentException("No existing target in this plan"));
@@ -75,12 +97,21 @@ public final class RecipeExportService implements AutoCloseable {
                 if(hashes.size()>10000)throw new java.io.IOException("Export manifest exceeds 10000 files; use a separate export profile");
                 final boolean needsDependency=checked.diagnostics().stream().anyMatch(d->d.code()==ExportDiagnostic.Code.EXPORT_MISSING_DEPENDENCY);
                 final var revisions=new TreeMap<String,Map<String,String>>();
-                context.previousManifest(root).ifPresent(previous->revisions.putAll(previous.revisions()));
+                context.previousManifest(root).ifPresent(previous->previous.revisions()
+                    .forEach((path,members)->revisions.put(path,new TreeMap<>(members))));
                 revisions.keySet().retainAll(hashes.keySet());
-                checked.files().keySet().forEach(revisions::remove);
+                final var incremental=checked.diagnostics().stream().filter(d->d.code()==ExportDiagnostic.Code.KUBEJS_SCRIPT_ACTION
+                    &&!d.message().equals("Create file")).map(ExportDiagnostic::target).collect(java.util.stream.Collectors.toSet());
+                checked.files().keySet().stream().filter(path->!incremental.contains(path)).forEach(revisions::remove);
                 for(final var row:checked.recipes())for(final var path:row.targetFiles())
                     revisions.computeIfAbsent(path,ignored->new TreeMap<>()).put(row.change().id().toString(),ExportManifest.revision(row.change()));
-                final var manifest=new ExportManifest(context.profile().id(),root,hashes.keySet().stream().map(ExportArtifacts::pathFormat).collect(java.util.stream.Collectors.toSet()),context.modpack().minecraftVersion().value(),java.time.Instant.now(),hashes,checked.recipes().stream().map(r->r.change().id().toString()).toList(),needsDependency?"GENERATED_DEPENDENCY_REQUIRED":"GENERATED_RUNTIME_UNVERIFIED",revisions);
+                final var partial=new HashSet<String>();
+                final var previous=context.previousManifest(root);
+                previous.ifPresent(prior->partial.addAll(prior.partialScripts()));
+                partial.retainAll(hashes.keySet());
+                checked.files().keySet().stream().filter(path->!incremental.contains(path)).forEach(partial::remove);
+                incremental.stream().filter(path->previous.isEmpty()||!previous.orElseThrow().fileHashes().containsKey(path)).forEach(partial::add);
+                final var manifest=new ExportManifest(context.profile().id(),root,hashes.keySet().stream().map(ExportArtifacts::pathFormat).collect(java.util.stream.Collectors.toSet()),context.modpack().minecraftVersion().value(),java.time.Instant.now(),hashes,checked.recipes().stream().map(r->r.change().id().toString()).toList(),needsDependency?"GENERATED_DEPENDENCY_REQUIRED":"GENERATED_RUNTIME_UNVERIFIED",revisions,partial);
                 writer.write(checked,control,progress,()->metadata.commit(context.projectFile(),context.profile(),manifest));
                 logger.info("Export finished: {} files in {} ms",checked.files().size(),TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
                 diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.INFO,ExportDiagnostic.Code.EXPORT_SUCCESS,
