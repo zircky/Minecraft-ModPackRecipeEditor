@@ -1,6 +1,7 @@
 package dev.recipeeditor.recipeanalyzer.api;
 
-import java.util.*;
+import java.util.List;
+import java.util.Objects;
 
 public record AnalysisDiagnostic(
     String code,
