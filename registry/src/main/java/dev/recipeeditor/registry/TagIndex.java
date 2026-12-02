@@ -8,6 +8,7 @@ import java.util.*;
 
 public final class TagIndex {
   private final List<TagDefinition> definitions;
+  private final boolean runtimeEvidence;
   private final Map<Key, Set<ResourceLocation>> members = new HashMap<>();
   private final Map<Key, Set<ResourceLocation>> reverse = new HashMap<>();
   private final List<ImportDiagnostic> diagnostics = new ArrayList<>();
@@ -51,6 +52,7 @@ public final class TagIndex {
       }
     }
     definitions = List.copyOf(parsed);
+    runtimeEvidence = definitions.stream().anyMatch(tag -> tag.source().type() == SourceType.RUNTIME);
     final var grouped = new HashMap<Key, List<TagDefinition>>();
     parsed.forEach(tag -> grouped.computeIfAbsent(new Key(tag.kind(), tag.id()), k -> new ArrayList<>()).add(tag));
     final var parents = new HashMap<Key, Set<Key>>();
@@ -103,6 +105,10 @@ public final class TagIndex {
 
   public boolean hasTag(final ResourceKind kind, final ResourceLocation tag) {
     return members.containsKey(new Key(kind, tag));
+  }
+
+  public boolean hasRuntimeEvidence() {
+    return runtimeEvidence;
   }
 
   public List<TagDefinition> definitions() {

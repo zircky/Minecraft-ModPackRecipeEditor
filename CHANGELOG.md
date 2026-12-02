@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.12.3-alpha — Unreleased
+
+### Fixed
+
+- Ingredient Picker tracks exact resource IDs separately from tag IDs and uses the current project's reverse tag index.
+- Unknown, empty and incompatible tags cannot be confirmed. Switching mode preserves quantity and consumption settings.
+
 ## 1.12.2-alpha — Unreleased
 
 ### Fixed
