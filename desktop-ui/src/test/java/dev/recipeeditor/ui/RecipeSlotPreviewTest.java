@@ -47,4 +47,36 @@ final class RecipeSlotPreviewTest {
       InventoryPreviewProvider.shared().client(null);
     }
   }
+
+  @Test
+  void mountedSlotLabelsTheBaseIconWhenTheExactComponentPreviewFails() throws Exception {
+    final var fake = new InventorySurfaceTestSupport.Client();
+    fake.rejectVariants = true;
+    InventoryPreviewProvider.shared().client(fake);
+    final var stage = new AtomicReference<Stage>();
+    final var slot = new AtomicReference<RecipeSlotView>();
+    try (final var textures = new TextureResourceService()) {
+      FxLayoutTestSupport.run(() -> {
+        final var content = RecipeSlotContent.parseResult("""
+            {"id":"test:inventory_icon","count":1,"components":{"minecraft:damage":1}}
+            """);
+        slot.set(new RecipeSlotView(content, InventorySurfaceTestSupport.discovery(), textures));
+        final var window = new Stage();
+        stage.set(window);
+        window.setScene(new Scene(new HBox(slot.get()), 300, 100));
+        window.show();
+      });
+      assertEquals("BASE_ITEM_FALLBACK", InventorySurfaceTestSupport.await(slot.get()).source());
+      FxLayoutTestSupport.run(() -> {
+        assertTrue(slot.get().getTooltip().getText().contains("BASE_ITEM_FALLBACK"));
+        assertTrue(slot.get().lookupAll(".image-view").stream().anyMatch(node ->
+            node instanceof javafx.scene.image.ImageView view && view.getImage() != null));
+      });
+    } finally {
+      FxLayoutTestSupport.run(() -> {
+        if (stage.get() != null) stage.get().close();
+      });
+      InventoryPreviewProvider.shared().client(null);
+    }
+  }
 }

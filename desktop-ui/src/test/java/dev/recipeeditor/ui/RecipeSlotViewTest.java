@@ -63,6 +63,17 @@ final class RecipeSlotViewTest {
   }
 
   @Test
+  void retainsNeoForgeWaterBottleIdentityAndIgnoresAnEmptyComponentPatch() {
+    final var water = RecipeSlotContent.parse("""
+        {"type":"neoforge:components","items":"minecraft:potion",
+         "components":{"minecraft:potion_contents":{"potion":"minecraft:water"}}}
+        """);
+    assertEquals(ResourceLocation.parse("minecraft:potion"), water.id());
+    assertEquals("{\"minecraft:potion_contents\":{\"potion\":\"minecraft:water\"}}", water.components());
+    assertEquals("", RecipeSlotContent.parseResult("{\"id\":\"minecraft:chest\",\"components\":{}}").components());
+  }
+
+  @Test
   void emptyTagsAlternativesAndInvalidAreExplicit() {
     assertEquals(RecipeSlotState.EMPTY, RecipeSlotContent.parse("").state());
     assertEquals(RecipeSlotContent.Kind.TAG, RecipeSlotContent.parse("{\"tag\":\"minecraft:logs\"}").kind());
