@@ -5,10 +5,10 @@
 logs/
 .gradle-user-home/
 
-# Ручные тесты и их артефакты: заменяют все phaseN-правила
+# Manual tests and their artifacts: they replace all phaseN rules
 .manual-tests/
 
-# Evidence и логи прогонов
+# Evidence and run logs
 docs/reports/*-evidence/
 **/evidence/
 
@@ -34,4 +34,6 @@ out/
 
 **/run-vanilla/
 
-**/run-inventory/
+.manual-tests/phase10/tools/
+.manual-tests/phase10/smoke-user-data/
+.manual-tests/phase10/smoke-working-directory/
