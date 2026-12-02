@@ -1,12 +1,15 @@
 package dev.recipeeditor.recipeanalyzer;
 
-import static org.junit.jupiter.api.Assertions.*;
-
 import dev.recipeeditor.core.ResourceLocation;
-import dev.recipeeditor.recipeanalyzer.graph.*;
+import dev.recipeeditor.recipeanalyzer.graph.RecipeCycleDetector;
 import dev.recipeeditor.recipeengine.*;
-import java.util.*;
 import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class RecipeCycleDetectorTest {
   private final AnalysisFixtures f = new AnalysisFixtures();

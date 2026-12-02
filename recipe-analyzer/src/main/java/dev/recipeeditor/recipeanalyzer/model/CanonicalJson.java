@@ -1,11 +1,15 @@
 package dev.recipeeditor.recipeanalyzer.model;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.*;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import dev.recipeeditor.registry.ResourceJsonReader;
+
 import java.nio.charset.StandardCharsets;
-import java.security.*;
-import java.util.*;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HexFormat;
 
 /**
  * Object order is irrelevant; array order, numeric representation and every unknown field are

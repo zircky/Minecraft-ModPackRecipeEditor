@@ -1,15 +1,32 @@
 package dev.recipeeditor.companionserver;
+
 import dev.recipeeditor.companionprotocol.RuntimeData;
+
 import java.util.concurrent.CompletableFuture;
-import java.util.function.*;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+
 public interface SnapshotProvider {
-    default java.util.Map<String,String> connectionMetadata() { return java.util.Map.of(); }
-    CompletableFuture<RuntimeData.Snapshot> capture(String sessionId, BooleanSupplier cancelled, Consumer<String> progress);
-    default boolean supportsGregTechRefresh() { return false; }
-    default CompletableFuture<RuntimeData.Snapshot> captureGregTech(String sessionId, BooleanSupplier cancelled,
-            Consumer<String> progress) {
-        return CompletableFuture.failedFuture(new UnsupportedOperationException("Scoped GTCEu refresh unavailable"));
-    }
-    long generation();
-    boolean ready();
+  default java.util.Map<String, String> connectionMetadata() {
+    return java.util.Map.of();
+  }
+
+  default java.util.List<String> datasetCapabilities() {
+    return java.util.List.of("materials-v1", "resource-visuals-v1");
+  }
+
+  CompletableFuture<RuntimeData.Snapshot> capture(String sessionId, BooleanSupplier cancelled, Consumer<String> progress);
+
+  default boolean supportsGregTechRefresh() {
+    return false;
+  }
+
+  default CompletableFuture<RuntimeData.Snapshot> captureGregTech(String sessionId, BooleanSupplier cancelled,
+                                                                  Consumer<String> progress) {
+    return CompletableFuture.failedFuture(new UnsupportedOperationException("Scoped GTCEu refresh unavailable"));
+  }
+
+  long generation();
+
+  boolean ready();
 }

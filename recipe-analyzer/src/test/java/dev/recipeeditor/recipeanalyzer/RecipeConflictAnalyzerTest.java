@@ -1,14 +1,16 @@
 package dev.recipeeditor.recipeanalyzer;
 
-import static org.junit.jupiter.api.Assertions.*;
-
-import dev.recipeeditor.recipeanalyzer.api.*;
-import dev.recipeeditor.recipeanalyzer.conflict.*;
-import dev.recipeeditor.recipeanalyzer.graph.*;
+import dev.recipeeditor.recipeanalyzer.api.AnalysisDiagnostic;
+import dev.recipeeditor.recipeanalyzer.api.AnalysisSettings;
+import dev.recipeeditor.recipeanalyzer.conflict.RecipeConflictAnalyzer;
+import dev.recipeeditor.recipeanalyzer.conflict.VanillaConflictStrategy;
+import dev.recipeeditor.recipeanalyzer.graph.RecipeGraphIndex;
 import dev.recipeeditor.recipeengine.editor.RecipeChangeSet;
-import dev.recipeeditor.registry.*;
-import java.util.*;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 final class RecipeConflictAnalyzerTest {
   private final AnalysisFixtures f = new AnalysisFixtures();
@@ -102,7 +104,7 @@ final class RecipeConflictAnalyzerTest {
         IllegalArgumentException.class,
         () ->
             new RecipeConflictAnalyzer(
-                    List.of(new VanillaConflictStrategy(), new VanillaConflictStrategy()))
+                List.of(new VanillaConflictStrategy(), new VanillaConflictStrategy()))
                 .analyze(
                     f.context(
                         List.of(

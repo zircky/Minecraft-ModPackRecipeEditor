@@ -1,20 +1,29 @@
 package dev.recipeeditor.recipeanalyzer;
 
-import static org.junit.jupiter.api.Assertions.*;
-
 import dev.recipeeditor.companionclient.RuntimeSnapshotService;
 import dev.recipeeditor.core.importing.ModLoaderType;
-import dev.recipeeditor.integrations.api.*;
+import dev.recipeeditor.integrations.api.IntegrationContext;
 import dev.recipeeditor.recipeanalyzer.api.*;
-import dev.recipeeditor.recipeanalyzer.graph.*;
-import dev.recipeeditor.recipeengine.*;
-import dev.recipeeditor.recipeengine.editor.*;
-import dev.recipeeditor.registry.*;
-import java.nio.file.*;
-import java.time.Instant;
-import java.util.*;
+import dev.recipeeditor.recipeanalyzer.graph.DependencyEdge;
+import dev.recipeeditor.recipeanalyzer.graph.DependencyNodeType;
+import dev.recipeeditor.recipeanalyzer.graph.RecipeGraphIndex;
+import dev.recipeeditor.recipeengine.RecipeIndex;
+import dev.recipeeditor.recipeengine.editor.RecipeChangeSet;
+import dev.recipeeditor.registry.RegistryIndex;
+import dev.recipeeditor.registry.TagIndex;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @org.junit.jupiter.api.Tag("external")
 final class AnalyzerSnapshotIntegrationTest {

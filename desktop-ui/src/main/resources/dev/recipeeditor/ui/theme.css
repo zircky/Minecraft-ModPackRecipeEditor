@@ -32,11 +32,26 @@
 .view-header { -fx-spacing: 12; -fx-padding: 0 0 12 0; }
 .detail-panel { -fx-padding: 16; -fx-spacing: 12; }
 .tool-bar { -fx-background-color: -mre-surface; -fx-padding: 8 16; -fx-spacing: 8; }
+.application-header { -fx-background-color: -mre-surface; -fx-padding: 4 10; -fx-spacing: 6; -fx-alignment: center-left; }
+.application-header .button, .recipe-context-toolbar .button { -fx-padding: 5 8; }
+.recipe-context-toolbar { -fx-padding: 3 4; -fx-spacing: 4; }
+.recipe-context { -fx-alignment: center-left; -fx-background-color: -mre-surface; }
+.compact-recipe-workspace { -fx-padding: 6 10 10 10; }
+.tool-bar.header-actions { -fx-padding: 0; }
 .shell-toolbar { -fx-padding: 0; }
 .navigation { -fx-background-color: -mre-panel; -fx-padding: 12 8; -fx-spacing: 4; -fx-border-color: transparent -mre-border transparent transparent; }
 .button, .toggle-button, .combo-box-base, .choice-box { -fx-background-radius: 4; -fx-text-fill: -mre-text; }
 .button { -fx-padding: 7 12; -fx-cursor: hand; }
 .button:hover { -fx-color: -mre-hover; }
+.ingredient-picker-entry:selected { -fx-border-color: -mre-focus; -fx-border-radius: 4; -fx-border-insets: 0; }
+.ingredient-picker-entry { -fx-padding: 1; }
+.ingredient-grid .list-cell { -fx-padding: 2 4; -fx-background-color: -mre-panel; }
+.ingredient-grid .list-cell:empty { -fx-background-color: -mre-background; }
+.ingredient-selection-details { -fx-alignment: center-left; -fx-min-height: 38; }
+.ingredient-picker .ingredient-picker-confirm { -fx-background-color: #2563eb; -fx-text-fill: white; }
+.ingredient-picker .ingredient-picker-confirm:hover { -fx-background-color: #1d4ed8; }
+.ingredient-picker .ingredient-picker-confirm:pressed { -fx-background-color: #1e40af; }
+.ingredient-picker .ingredient-picker-confirm:disabled { -fx-background-color: #374151; -fx-text-fill: #dfe1e5; }
 .button:disabled, .toggle-button:disabled { -fx-opacity: 0.5; -fx-cursor: default; }
 .button:focused, .toggle-button:focused { -fx-border-color: -mre-focus; -fx-border-radius: 4; -fx-border-insets: 0; }
 .primary-action { -fx-base: -mre-accent; -fx-text-fill: white; -fx-font-weight: bold; }
@@ -126,6 +141,7 @@
 .gregtech-layout-scroll, .gregtech-layout-scroll > .viewport { -fx-background-color: transparent; }
 .slot-quantity { -fx-text-fill: white; -fx-font-weight: bold; -fx-effect: dropshadow(gaussian, black, 2, 1, 1, 1); }
 .recipe-chance-overlay { -fx-fill: #a4f37c; -fx-stroke: #151914; -fx-stroke-width: 0.65; -fx-stroke-type: outside; -fx-effect: dropshadow(gaussian, black, 2, 0.75, 0, 1); }
+.recipe-consumption-overlay { -fx-fill: #ffb46a; }
 .dev-level-trace { -fx-text-fill: #969ba4; }
 .dev-level-debug { -fx-text-fill: #8bcaff; }
 .dev-level-info { -fx-text-fill: #e2e6eb; }
@@ -139,4 +155,11 @@
 .resource-card { -fx-border-width: 1; -fx-border-color: -mre-border; -fx-background-color: -mre-surface; }
 .resource-card:selected { -fx-border-color: -mre-focus; -fx-background-color: -mre-selection; }
 .recipe-arrow { -fx-font-size: 34px; -fx-text-fill: -mre-muted; }
+.status-badge { -fx-background-radius: 4; -fx-background-color: #373b43; -fx-text-fill: #e0e4ec; -fx-padding: 2 6; -fx-font-size: 11px; -fx-font-weight: bold; }
+.status-badge:positive { -fx-background-color: #19392a; -fx-text-fill: #86efac; }
+.status-badge:partial { -fx-background-color: #463a19; -fx-text-fill: #fde047; }
+.status-badge:negative { -fx-background-color: #49262d; -fx-text-fill: #fca5a5; }
+.status-badge:modified { -fx-background-color: #233754; -fx-text-fill: #bfdbfe; }
+.status-badge:mixed { -fx-background-color: #422b53; -fx-text-fill: #e9d5ff; }
+.status-badge:conflict { -fx-background-color: #4c301e; -fx-text-fill: #fed7aa; }
 .crafting-workbench { -fx-padding: 16; }

@@ -6,39 +6,205 @@ import java.util.concurrent.*;
 import java.util.function.Consumer;
 
 public final class RecipeExportService implements AutoCloseable {
-    private final org.slf4j.Logger logger=org.slf4j.LoggerFactory.getLogger(RecipeExportService.class);
-    private final ExecutorService worker=Executors.newSingleThreadExecutor(Thread.ofVirtual().name("recipe-export-",0).factory());
-    private final ExportPlanner planner;private final ExportFileWriter writer;private final ExportMetadataStore metadata;
-    public RecipeExportService(final ExportPlanner planner){this(planner,new ExportFileWriter(),new ExportMetadataStore());}
-    public RecipeExportService(final ExportPlanner planner,final ExportFileWriter writer,final ExportMetadataStore metadata){this.planner=planner;this.writer=writer;this.metadata=metadata;}
-    public CompletableFuture<ExportWorkspace> workspace(final Path project){return CompletableFuture.supplyAsync(()->{try{return metadata.load(project);}catch(java.io.IOException e){throw new CompletionException(e);}},worker);}
-    public CompletableFuture<Void> saveProfile(final Path project,final ExportProfile profile){return CompletableFuture.runAsync(()->{try{metadata.saveProfile(project,profile);}catch(java.io.IOException e){throw new CompletionException(e);}},worker);}
-    public CompletableFuture<ExportPlan> dryRun(final ExportRequest request){return CompletableFuture.supplyAsync(()->planner.plan(request),worker);}
-    public ExportOperation export(final ExportPlan preview,final Consumer<ExportProgress> progress) {
-        final var control=new ExportControl();
-        final var future=CompletableFuture.supplyAsync(()-> {
-            final long started=System.nanoTime();
-            logger.info("Export started: {} changes, {} files, strategies {}",preview.recipes().size(),preview.files().size(),
-                    preview.recipes().stream().map(PlannedRecipe::format).collect(java.util.stream.Collectors.toSet()));
-            final var diagnostics=new ArrayList<ExportDiagnostic>();
+  private final org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(RecipeExportService.class);
+  private final ExecutorService worker = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("recipe-export-", 0).factory());
+  private final ExportPlanner planner;
+  private final ExportFileWriter writer;
+  private final ExportMetadataStore metadata;
+
+  public RecipeExportService(final ExportPlanner planner) {
+    this(planner, new ExportFileWriter(), new ExportMetadataStore());
+  }
+
+  public RecipeExportService(final ExportPlanner planner, final ExportFileWriter writer, final ExportMetadataStore metadata) {
+    this.planner = planner;
+    this.writer = writer;
+    this.metadata = metadata;
+  }
+
+  public CompletableFuture<ExportWorkspace> workspace(final Path project) {
+    return CompletableFuture.supplyAsync(() -> {
+      try {
+        return metadata.load(project);
+      } catch (java.io.IOException e) {
+        throw new CompletionException(e);
+      }
+    }, worker);
+  }
+
+  public CompletableFuture<Void> saveProfile(final Path project, final ExportProfile profile) {
+    return CompletableFuture.runAsync(() -> {
+      try {
+        metadata.saveProfile(project, profile);
+      } catch (java.io.IOException e) {
+        throw new CompletionException(e);
+      }
+    }, worker);
+  }
+
+  public CompletableFuture<Void> selectProfile(final Path project, final String id) {
+    logger.debug("Export profile selected: {}", id);
+    return CompletableFuture.runAsync(() -> {
+      try {
+        metadata.selectProfile(project, id);
+      } catch (java.io.IOException e) {
+        throw new CompletionException(e);
+      }
+    }, worker);
+  }
+
+  public CompletableFuture<Void> deleteProfile(final Path project, final String id) {
+    return CompletableFuture.runAsync(() -> {
+      try {
+        metadata.deleteProfile(project, id);
+      } catch (java.io.IOException e) {
+        throw new CompletionException(e);
+      }
+    }, worker);
+  }
+
+  public CompletableFuture<ExportTargetResolver.Inspection> inspectTarget(final ExportProfile profile,
+                                                                          final dev.recipeeditor.recipeengine.editor.RecipeChange change, final ExportFormat format, final boolean dataJson) {
+    return CompletableFuture.supplyAsync(() -> {
+      final var inspected = new ExportTargetResolver().inspect(profile, change, format, dataJson);
+      logger.debug("Export target resolved: {} {} {}", change.id(), inspected.state(), inspected.path());
+      return inspected;
+    }, worker);
+  }
+
+  public CompletableFuture<ExportTargetResolver.Inspection> inspectTarget(final ExportRequest request,
+                                                                          final dev.recipeeditor.recipeengine.editor.RecipeChange change) {
+    return CompletableFuture.supplyAsync(() -> planner.inspectTarget(request, change), worker);
+  }
+
+  public CompletableFuture<List<String>> targetFolders(final ExportProfile profile, final ExportFormat format,
+                                                       final boolean dataJson, final Path gameDirectory) {
+    return CompletableFuture.supplyAsync(() -> new ExportTargetResolver().suggestions(profile, format, dataJson, gameDirectory), worker);
+  }
+
+  public CompletableFuture<ExportPlan> dryRun(final ExportRequest request) {
+    return CompletableFuture.supplyAsync(() -> planner.plan(request), worker);
+  }
+
+  public CompletableFuture<List<String>> scriptFiles(final Path root, final String folder) {
+    return CompletableFuture.supplyAsync(() -> {
+      final String relative = folder.isBlank() ? "kubejs/server_scripts/recipes" : folder.replace('\\', '/');
+      if (!relative.equals("kubejs/server_scripts") && !relative.startsWith("kubejs/server_scripts/")) return List.of();
+      try {
+        final var base = ExportPaths.root(root);
+        final var directory = ExportPaths.inside(base, relative);
+        if (!java.nio.file.Files.isDirectory(directory, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return List.of();
+        try (final var entries = java.nio.file.Files.newDirectoryStream(directory, "*.js")) {
+          final var names = new ArrayList<String>();
+          int visited = 0;
+          for (final var entry : entries) {
+            if (++visited > 512) break;
+            if (!java.nio.file.Files.isRegularFile(entry, java.nio.file.LinkOption.NOFOLLOW_LINKS)) continue;
             try {
-                control.check();progress.accept(new ExportProgress("Revalidating preview and sources",0.05,false));
-                final var checked=planner.plan(preview.request());
-                if(!checked.valid()||!checked.files().equals(preview.files())||!checked.expectedHashes().equals(preview.expectedHashes())||!checked.obsoleteFiles().equals(preview.obsoleteFiles()))throw new java.io.IOException("Preview is stale or invalid; rebuild it before export");
-                final var context=preview.request().context();final var hashes=new TreeMap<String,String>();preview.files().forEach((path,text)->hashes.put(path,ExportText.hash(text)));
-                final var manifest=new ExportManifest(context.profile().id(),context.profile().targetDirectory().toRealPath(),preview.recipes().stream().map(PlannedRecipe::format).collect(java.util.stream.Collectors.toSet()),context.modpack().minecraftVersion().value(),java.time.Instant.now(),hashes,preview.recipes().stream().map(r->r.change().id().toString()).toList(),"GENERATED_RUNTIME_UNVERIFIED");
-                writer.write(preview,control,progress,()->metadata.commit(context.projectFile(),context.profile(),manifest));
-                logger.info("Export finished: {} files in {} ms",hashes.size(),TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
-                diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.INFO,ExportDiagnostic.Code.EXPORT_SUCCESS,"Generated files and saved export manifest; loading in Minecraft has not been tested",List.of(),context.profile().preferredFormat(),"Validate in an isolated Minecraft instance"));
-                return new ExportResult(ExportResult.Status.SUCCESS,diagnostics,List.of(manifest));
-            }catch(Exception failure){
-                final boolean cancelled=failure instanceof CancellationException;
-                if(cancelled)logger.info("Export cancelled");else logger.warn("Export failed",failure);
-                diagnostics.add(new ExportDiagnostic(cancelled?ExportDiagnostic.Level.INFO:ExportDiagnostic.Level.ERROR,cancelled?ExportDiagnostic.Code.EXPORT_CANCELLED:ExportDiagnostic.Code.EXPORT_WRITE_FAILED,failure.getMessage(),List.of(),preview.request().context().profile().preferredFormat(),"Review diagnostics; recovery data is retained if rollback could not finish"));
-                return new ExportResult(cancelled?ExportResult.Status.CANCELLED:failure instanceof ExportFileWriter.RecoveryRequiredException?ExportResult.Status.RECOVERY_REQUIRED:ExportResult.Status.FAILED,diagnostics,List.of());
+              ExportPaths.inside(base, relative + "/" + entry.getFileName());
+              names.add(entry.getFileName().toString());
+            } catch (java.io.IOException | IllegalArgumentException ignored) {
             }
-        },worker);
-        return new ExportOperation(){public CompletableFuture<ExportResult> result(){return future;}public boolean cancel(){return control.cancel();}public boolean applying(){return control.applying();}};
-    }
-    @Override public void close(){worker.shutdown();}
+          }
+          return names.stream().sorted(String.CASE_INSENSITIVE_ORDER).toList();
+        }
+      } catch (java.io.IOException | IllegalArgumentException unavailable) {
+        return List.of();
+      }
+    }, worker);
+  }
+
+  public CompletableFuture<String> existingText(final ExportPlan plan, final String path) {
+    if (!plan.files().containsKey(path) || plan.expectedHashes().getOrDefault(path, "").isEmpty())
+      return CompletableFuture.failedFuture(new IllegalArgumentException("No existing target in this plan"));
+    return CompletableFuture.supplyAsync(() -> {
+      try {
+        final var file = ExportPaths.inside(ExportPaths.root(plan.request().context().profile().targetDirectory()), path);
+        if (!java.nio.file.Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+          throw new java.io.IOException("Target is no longer a regular file");
+        try (final var stream = java.nio.file.Files.newInputStream(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+          final var bytes = dev.recipeeditor.core.io.SafeFiles.read(stream, 16 * 1024 * 1024);
+          if (!ExportText.hash(bytes).equals(plan.expectedHashes().get(path)))
+            throw new java.io.IOException("Target changed since this preview. Rebuild the plan.");
+          return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+        }
+      } catch (java.io.IOException error) {
+        throw new CompletionException(error);
+      }
+    }, worker);
+  }
+
+  public ExportOperation export(final ExportPlan preview, final Consumer<ExportProgress> progress) {
+    final var control = new ExportControl();
+    final var future = CompletableFuture.supplyAsync(() -> {
+      final long started = System.nanoTime();
+      logger.info("Export started: {} changes, {} files, strategies {}", preview.recipes().size(), preview.files().size(),
+          preview.recipes().stream().flatMap(row -> row.resolvedFormat().stream()).collect(java.util.stream.Collectors.toSet()));
+      final var diagnostics = new ArrayList<ExportDiagnostic>();
+      try {
+        control.check();
+        progress.accept(new ExportProgress("Revalidating preview and sources", 0.05, false));
+        final var checked = planner.plan(preview.request());
+        if (!checked.valid() || !checked.recipes().equals(preview.recipes()) || !checked.files().equals(preview.files()) || !checked.expectedHashes().equals(preview.expectedHashes()) || !checked.obsoleteFiles().equals(preview.obsoleteFiles()))
+          throw new java.io.IOException("Preview is stale or invalid; rebuild it before export");
+        final var context = checked.request().context();
+        final var root = context.profile().targetDirectory().toRealPath();
+        final var hashes = new TreeMap<String, String>();
+        context.previousManifest(root).ifPresent(previous -> hashes.putAll(previous.fileHashes()));
+        checked.obsoleteFiles().forEach(hashes::remove);
+        hashes.keySet().removeIf(path -> ExportPaths.legacyGeneratedPath(context.profile().id(), path) && !checked.files().containsKey(path));
+        checked.files().forEach((path, text) -> hashes.put(path, ExportText.hash(text)));
+        if (hashes.size() > 10000)
+          throw new java.io.IOException("Export manifest exceeds 10000 files; use a separate export profile");
+        final boolean needsDependency = checked.diagnostics().stream().anyMatch(d -> d.code() == ExportDiagnostic.Code.EXPORT_MISSING_DEPENDENCY);
+        final var revisions = new TreeMap<String, Map<String, String>>();
+        context.previousManifest(root).ifPresent(previous -> previous.revisions()
+            .forEach((path, members) -> revisions.put(path, new TreeMap<>(members))));
+        revisions.keySet().retainAll(hashes.keySet());
+        final var incremental = checked.diagnostics().stream().filter(d -> d.code() == ExportDiagnostic.Code.KUBEJS_SCRIPT_ACTION
+            && !d.message().equals("Create file")).map(ExportDiagnostic::target).collect(java.util.stream.Collectors.toSet());
+        checked.files().keySet().stream().filter(path -> !incremental.contains(path)).forEach(revisions::remove);
+        for (final var row : checked.recipes())
+          for (final var path : row.targetFiles())
+            revisions.computeIfAbsent(path, ignored -> new TreeMap<>()).put(row.change().id().toString(), ExportManifest.revision(row.change()));
+        final var partial = new HashSet<String>();
+        final var previous = context.previousManifest(root);
+        previous.ifPresent(prior -> partial.addAll(prior.partialScripts()));
+        partial.retainAll(hashes.keySet());
+        checked.files().keySet().stream().filter(path -> !incremental.contains(path)).forEach(partial::remove);
+        incremental.stream().filter(path -> previous.isEmpty() || !previous.orElseThrow().fileHashes().containsKey(path)).forEach(partial::add);
+        final var manifest = new ExportManifest(context.profile().id(), root, hashes.keySet().stream().map(ExportArtifacts::pathFormat).collect(java.util.stream.Collectors.toSet()), context.modpack().minecraftVersion().value(), java.time.Instant.now(), hashes, checked.recipes().stream().map(r -> r.change().id().toString()).toList(), needsDependency ? "GENERATED_DEPENDENCY_REQUIRED" : "GENERATED_RUNTIME_UNVERIFIED", revisions, partial);
+        writer.write(checked, control, progress, () -> metadata.commit(context.projectFile(), context.profile(), manifest));
+        logger.info("Export finished: {} files in {} ms", checked.files().size(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+        diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.INFO, ExportDiagnostic.Code.EXPORT_SUCCESS,
+            needsDependency ? "GENERATED — DEPENDENCY REQUIRED" : "Generated files and saved export manifest; loading in Minecraft has not been tested",
+            List.of(), context.profile().preferredFormat(), "Validate in an isolated Minecraft instance"));
+        return new ExportResult(ExportResult.Status.SUCCESS, diagnostics, List.of(manifest));
+      } catch (Exception failure) {
+        final boolean cancelled = failure instanceof CancellationException;
+        if (cancelled) logger.info("Export cancelled");
+        else logger.error("Export execution failed", failure);
+        diagnostics.add(new ExportDiagnostic(cancelled ? ExportDiagnostic.Level.INFO : ExportDiagnostic.Level.ERROR, cancelled ? ExportDiagnostic.Code.EXPORT_CANCELLED : ExportDiagnostic.Code.EXPORT_WRITE_FAILED, failure.getMessage(), List.of(), preview.request().context().profile().preferredFormat(), "Review diagnostics; recovery data is retained if rollback could not finish"));
+        return new ExportResult(cancelled ? ExportResult.Status.CANCELLED : failure instanceof ExportFileWriter.RecoveryRequiredException ? ExportResult.Status.RECOVERY_REQUIRED : ExportResult.Status.FAILED, diagnostics, List.of());
+      }
+    }, worker);
+    return new ExportOperation() {
+      public CompletableFuture<ExportResult> result() {
+        return future;
+      }
+
+      public boolean cancel() {
+        return control.cancel();
+      }
+
+      public boolean applying() {
+        return control.applying();
+      }
+    };
+  }
+
+  @Override
+  public void close() {
+    worker.shutdown();
+  }
 }

@@ -19,7 +19,12 @@ val mainJar = tasks.named<Jar>("jar")
 val companionVersion = providers.gradleProperty("companionVersion").get()
 val companionName = "mre_companion-forge-1.20.1-$companionVersion.jar"
 val companionPath = "companions/forge/1.20.1"
-val companionJar = rootProject.layout.buildDirectory.file("distributions/companion/$companionName")
+val neoCompanionVersion = providers.gradleProperty("neoForgeCompanionVersion").get()
+val neoCompanionName = "mre_companion-neoforge-1.21.1-$neoCompanionVersion.jar"
+val neoCompanionPath = "companions/neoforge/1.21.1"
+val stagedCompanions = rootProject.layout.buildDirectory.dir("distributions/companion")
+val companionJar = stagedCompanions.map { it.file("forge/1.20.1/$companionName") }
+val neoCompanionJar = stagedCompanions.map { it.file("neoforge/1.21.1/$neoCompanionName") }
 val releaseDocs = rootProject.layout.projectDirectory.dir("packaging/release")
 val installerResources = windowsRoot.map { it.dir("installer-resources") }
 val exeResourcesDirectory = windowsRoot.map { it.dir("exe-installer-resources") }
@@ -96,7 +101,7 @@ val stageWindows by tasks.registering(Sync::class) {
     from(rootProject.file("packaging/DISTRIBUTION-NOTICE.txt"))
     from(noticesDirectory) { into("legal") }
     from(rootProject.file("packaging/licenses")) { into("legal/supplemental") }
-    from(companionJar) { into(companionPath) }
+    from(stagedCompanions) { into("companions") }
     from(releaseDocs) { into("documentation") }
 }
 
@@ -116,6 +121,8 @@ val verifyWindowsInputs by tasks.registering {
         }
         val companion = inputDirectory.get().file("$companionPath/$companionName").asFile
         check(companion.isFile && sha256(companion) == sha256(companionJar.get().asFile)) { "Staged Companion mismatch" }
+        val neo = inputDirectory.get().file("$neoCompanionPath/$neoCompanionName").asFile
+        check(neo.isFile && sha256(neo) == sha256(neoCompanionJar.get().asFile)) { "Staged NeoForge Companion mismatch" }
     }
 }
 
@@ -276,7 +283,7 @@ val desktopReleaseJar by tasks.registering(Jar::class) {
     description = "Builds the desktop launcher JAR with a relative lib/ classpath."
     dependsOn(mainJar, ":stageCompanion")
     from(mainJar.map { zipTree(it.archiveFile.get().asFile) }) { exclude("META-INF/MANIFEST.MF") }
-    from(companionJar) { into(companionPath) }
+    from(stagedCompanions) { into("companions") }
     inputs.files(runtimeClasspath)
     manifest.attributes("Main-Class" to "dev.recipeeditor.app.Launcher", "Implementation-Version" to fullVersion)
     doFirst {
@@ -332,7 +339,10 @@ fun writeMetadata(output: File, base: File, files: List<File>) {
               "builtAt":${json(Instant.now().toString())},
               "gitCommit":${json(gitCommit.get())},
               "javaRuntimeVersion":${json(runtime.getProperty("JAVA_RUNTIME_VERSION", runtime.getProperty("JAVA_VERSION")).trim('"'))},
-              "companions":[{"version":${json(companionVersion)},"buildId":${json(companion.getProperty("gitRevision"))},"sha256":${json(sha256(companionJar.get().asFile))},"minecraft":"1.20.1","loader":"FORGE","loaderRange":"47.x","java":17}],
+              "companions":[
+                {"version":${json(companionVersion)},"buildId":${json(companion.getProperty("gitRevision"))},"sha256":${json(sha256(companionJar.get().asFile))},"minecraft":"1.20.1","loader":"FORGE","loaderRange":"47.x","java":17},
+                {"version":${json(neoCompanionVersion)},"sha256":${json(sha256(neoCompanionJar.get().asFile))},"minecraft":"1.21.1","loader":"NEOFORGE","loaderRange":"21.1.x","java":21}
+              ],
               "artifacts":[
             $rows
               ]
@@ -348,7 +358,10 @@ val stageFullWindowsRelease by tasks.registering(Sync::class) {
     from(imageDirectory) { into("portable") }
     from(desktopReleaseJar) { into("java") }
     from(runtimeClasspath) { into("java/lib") }
+    from(stagedCompanions) { into("java/companions") }
     from(companionJar) { into("minecraft-mod/forge/1.20.1") }
+    from(neoCompanionJar) { into("minecraft-mod/neoforge/1.21.1") }
+    from(stagedCompanions.map { it.file("companion-manifest.json") }) { into("minecraft-mod") }
     from(releaseDocs) { into("documentation") }
     from(noticesFile)
     from(rootProject.file("packaging/licenses")) { into("legal/supplemental") }
@@ -364,7 +377,8 @@ val fullWindowsMetadata by tasks.registering {
         writeMetadata(innerMetadata.get().asFile, base,
             listOf("installers/$setupName", "installers/$msiName", "java/$releaseStem.jar",
                 "portable/$applicationName/$applicationName.exe", "minecraft-mod/forge/1.20.1/$companionName",
-                "portable/$applicationName/app/$companionPath/$companionName")
+                "portable/$applicationName/app/$companionPath/$companionName",
+                "minecraft-mod/neoforge/1.21.1/$neoCompanionName", "portable/$applicationName/app/$neoCompanionPath/$neoCompanionName")
                 .map { File(base, it) } + File(base, "java/lib").listFiles().orEmpty())
     }
 }
@@ -389,7 +403,8 @@ tasks.register<Sync>("releaseManifest") {
     from(setupFile) { rename { setupName } }
     from(msiFile) { rename { msiName } }
     from(imageZip, desktopReleaseJar, fullWindowsZip)
-    from(companionJar)
+    from(companionJar, neoCompanionJar)
+    from(stagedCompanions) { into("companions") }
     from(runtimeClasspath) { into("lib") }
     from(releaseDocs)
     from(noticesFile)
@@ -398,15 +413,15 @@ tasks.register<Sync>("releaseManifest") {
     outputs.upToDateWhen { false }
     doLast {
         val root = publishedDirectory.get().asFile
-        val expected = listOf(setupName, msiName, "$releaseStem-Portable.zip", "$releaseStem.jar", companionName, fullZipName)
+        val expected = listOf(setupName, msiName, "$releaseStem-Portable.zip", "$releaseStem.jar", companionName, neoCompanionName, fullZipName)
             .map { File(root, it) }
         writeMetadata(root, root, expected + File(root, "lib").listFiles().orEmpty())
-        val expectedHash = sha256(File(root, companionName))
         fun verifyArchive(name: String, required: List<String>, companionEntries: List<String>) {
             ZipFile(File(root, name)).use { archive ->
                 check(required.all { archive.getEntry(it) != null }) { "Missing required entries in $name" }
                 companionEntries.forEach { entry ->
                     val packaged = checkNotNull(archive.getEntry(entry)) { "Missing $entry in $name" }
+                    val expectedHash = sha256(File(root, entry.substringAfterLast('/')))
                     check(archive.getInputStream(packaged).use(::sha256) == expectedHash) { "Different Companion in $name" }
                 }
             }
@@ -415,13 +430,15 @@ tasks.register<Sync>("releaseManifest") {
         check(File(root, msiName).inputStream().use { it.readNBytes(8).contentEquals(
             byteArrayOf(0xd0.toByte(), 0xcf.toByte(), 0x11, 0xe0.toByte(), 0xa1.toByte(), 0xb1.toByte(), 0x1a, 0xe1.toByte())) })
         verifyArchive("$releaseStem-Portable.zip", listOf("$applicationName/$applicationName.exe", "$applicationName/runtime/release"),
-            listOf("$applicationName/app/$companionPath/$companionName"))
+            listOf("$applicationName/app/$companionPath/$companionName", "$applicationName/app/$neoCompanionPath/$neoCompanionName"))
         verifyArchive("$releaseStem.jar", listOf("META-INF/MANIFEST.MF", "dev/recipeeditor/app/Launcher.class"),
-            listOf("$companionPath/$companionName"))
+            listOf("$companionPath/$companionName", "$neoCompanionPath/$neoCompanionName"))
         val nested = "$releaseStem-Full"
         verifyArchive(fullZipName, listOf("$nested/installers/$setupName", "$nested/installers/$msiName",
             "$nested/java/$releaseStem.jar", "$nested/release-manifest.json", "$nested/SHA256SUMS.txt"),
             listOf("$nested/minecraft-mod/forge/1.20.1/$companionName",
-                "$nested/portable/$applicationName/app/$companionPath/$companionName"))
+                "$nested/portable/$applicationName/app/$companionPath/$companionName",
+                "$nested/minecraft-mod/neoforge/1.21.1/$neoCompanionName",
+                "$nested/portable/$applicationName/app/$neoCompanionPath/$neoCompanionName"))
     }
 }

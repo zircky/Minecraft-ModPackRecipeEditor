@@ -1,386 +1,888 @@
 package dev.recipeeditor.ui;
-import javafx.scene.Node;
 
 import dev.recipeeditor.core.ResourceLocation;
-import dev.recipeeditor.recipeengine.*;
-import dev.recipeeditor.recipeengine.editor.*;
-import dev.recipeeditor.registry.*;
 import dev.recipeeditor.integrations.gregtech.*;
-import java.util.*;
+import dev.recipeeditor.recipeengine.DiscoveryResult;
+import dev.recipeeditor.recipeengine.RecipeDefinition;
+import dev.recipeeditor.recipeengine.RecipeMachineLayout;
+import dev.recipeeditor.recipeengine.editor.*;
+import dev.recipeeditor.registry.ResourceKind;
+import dev.recipeeditor.registry.TextureResourceService;
 import javafx.animation.PauseTransition;
-import javafx.application.Platform;
 import javafx.geometry.Insets;
+import javafx.scene.Node;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
 import javafx.util.Duration;
 
+import java.util.*;
+
 final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
-    private final RecipeEditorService editor;
-    private final dev.recipeeditor.integrations.api.IntegrationContext integration;
-    private final RecipeEditorProvider modEditor = new GregTechRecipeEditorProvider();
-    private final DiscoveryResult discovery;
-    private final EditorTasks tasks;
-    private final RecipeEditSession session;
-    private final RecipeLayoutResolver layoutResolver=new RecipeLayoutResolver();
-    private final RecipeFormService forms=new RecipeFormService();
-    private final TextureResourceService textures=new TextureResourceService();
-    private final TextArea raw=new TextArea(),diff=new TextArea();
-    private final VBox visual=new VBox(12),advanced=new VBox(10);
-    private final Label state=new Label(),issues=new Label();
-    private final Label identity=new Label();
-    private final NotificationBanner notifications=new NotificationBanner();
-    private final Button saveButton=new Button("Save to project");
-    private final PauseTransition debounce=new PauseTransition(Duration.millis(300));
-    private final boolean creating;
-    private RecipeEditPreview preview;
-    private final Map<String,String> pendingAdvanced=new LinkedHashMap<>();
-    private boolean alive=true,saving;
-    private final Deque<String> draftUndo=new ArrayDeque<>(),draftRedo=new ArrayDeque<>();
-    private boolean restoringDraft;
-    private double slotSize=64;
-    private List<GregTechMachineCatalog.Machine> machines=List.of();
-    private final TextField migrationId=new TextField();
-    private long validationSequence;
-    private boolean migrationSaved;
-    private String language=Locale.getDefault().getLanguage().equals("ru")?"ru_ru":"en_us";
-    RecipeEditorSidebar(final DiscoveryResult discovery,final RecipeEditorService editor,final EditorTasks tasks,final RecipeEditSession session,final boolean creating, final dev.recipeeditor.integrations.api.IntegrationContext integration) {
-        this.integration=integration;
-        this.discovery=discovery; this.editor=editor; this.tasks=tasks; this.session=session; this.creating=creating;
-        getStyleClass().add("workspace-view");
-        setMinWidth(280);
-        migrationId.setPromptText("Explicit target recipe ID");
-        migrationId.textProperty().addListener((o,a,b)->{saveButton.setDisable(true);debounce.playFromStart();});
-        raw.setTextFormatter(new TextFormatter<String>(change->{ if(change.getControlNewText().length()>2*1024*1024) { issues.setText("Editor limit: 2 MiB characters; input rejected"); return null; } return change; }));
-        raw.setId("recipe-raw-json");raw.setText(session.rawJson()); diff.setEditable(false); diff.setWrapText(true); raw.setWrapText(true);
-        visual.setPadding(new Insets(16)); advanced.setPadding(new Insets(16));
-        final var format=new Button("Format JSON"); format.setOnAction(e->patch(text->forms.format(text)));
-        final var apply=new Button("Validate / Apply JSON"); apply.setOnAction(e->validateDraft());
-        final var rawPane=new BorderPane(raw); rawPane.setTop(new HBox(10,format,apply,new Label("Unknown types: syntax/ID checks only; no semantic adapter.")));
-        final var visualScroll=new ScrollPane(visual);visualScroll.setFitToWidth(true);
-        final var advancedScroll=new ScrollPane(advanced);advancedScroll.setFitToWidth(true);
-        final var tabs=new TabPane(tab("Visual",visualScroll),tab("Advanced",advancedScroll),tab("Raw JSON",rawPane),tab("Diff",diff));
-        tabs.getSelectionModel().selectedIndexProperty().addListener((o,a,b)->session.mode(RecipeEditSession.Mode.values()[b.intValue()]));
-        issues.setWrapText(true); issues.setMaxWidth(950); issues.getStyleClass().add("validation-error");
-        final var warnings=new ScrollPane(issues); warnings.setFitToWidth(true); warnings.setPrefViewportHeight(100);
-        final var undoDraft=new Button("Undo draft");undoDraft.setOnAction(event->restoreDraft(draftUndo,draftRedo));
-        final var redoDraft=new Button("Redo draft");redoDraft.setOnAction(event->restoreDraft(draftRedo,draftUndo));
-        final var resetDraft=new Button("Reset draft");
-        resetDraft.setOnAction(event->{pendingAdvanced.clear();session.cancel();raw.setText(session.rawJson());validateDraft();});
-        saveButton.setOnAction(event->save());
-        final var actions=new FlowPane(8,6,saveButton,resetDraft,undoDraft,redoDraft);
-        identity.setWrapText(true);
-        identity.setText("Recipe ID: "+session.id());
-        final var header=new VBox(8,identity,notifications,state,actions);
-        header.getStyleClass().add("view-header");
-        setTop(header);
-        setCenter(tabs);
-        setBottom(warnings);
-        raw.textProperty().addListener((o,a,b)->{
-            notifications.dismiss();
-            if(!restoringDraft&&!a.equals(b)){draftUndo.addFirst(a);while(draftUndo.size()>16)draftUndo.removeLast();draftRedo.clear();}
-            try { session.setRawJson(b); preview=null; visual.getChildren().setAll(new Label("Raw JSON changed. Visual state is unavailable until validation completes.")); advanced.getChildren().clear(); saveButton.setDisable(true); state.setText("Unsaved editor changes"); debounce.playFromStart(); }
-            catch(RuntimeException error) { issues.setText(error.getMessage()); saveButton.setDisable(true); }
-        });
-        debounce.setOnFinished(e->validateDraft());
-        validateDraft();
-    }
-    boolean allowClose() { return !saving && (!(session.dirty() || !pendingAdvanced.isEmpty()) || confirmDiscard()); }
-    void leaveFor(final Runnable continuation) {
-        if(saving)return;
-        if(!session.dirty()&&pendingAdvanced.isEmpty()){continuation.run();return;}
-        final var save=new ButtonType("Save",ButtonBar.ButtonData.YES);
-        final var discard=new ButtonType("Discard",ButtonBar.ButtonData.NO);
-        final var alert=new UiTheme().apply(new Alert(Alert.AlertType.CONFIRMATION,"Save changes to this recipe before leaving?",save,discard,ButtonType.CANCEL));
-        alert.initOwner(getScene().getWindow());
-        alert.getDialogPane().lookupButton(save).setDisable(saveButton.isDisabled()||!pendingAdvanced.isEmpty());
-        final var selected=alert.showAndWait().orElse(ButtonType.CANCEL);
-        if(selected==discard)continuation.run();
-        else if(selected==save)save(continuation);
-    }
-    void language(final String value) {
-        language=Objects.requireNonNull(value);
-        if(preview!=null)render(preview);
-    }
-    @Override public void close() { alive=false; debounce.stop();textures.close(); }
-    void action(final Node button) {
-        final var header=(VBox)getTop();
-        ((FlowPane)header.getChildren().getLast()).getChildren().add(button);
-    }
-    void machines(final List<GregTechMachineCatalog.Machine> values) {
-        machines=List.copyOf(values);
-        validateDraft();
-    }
-    void sourceMod(final String value) { identity.setText("Recipe ID: "+session.id()+" · Source mod: "+value); }
-    private Tab tab(final String name,final javafx.scene.Node content) { final var tab=new Tab(name,content); tab.setClosable(false); return tab; }
-    private boolean confirmDiscard() { final var alert=new UiTheme().apply(new Alert(Alert.AlertType.CONFIRMATION,"Discard unsaved editor changes? Project changes already saved by this dialog remain in memory.",ButtonType.YES,ButtonType.NO)); alert.initOwner(getScene().getWindow()); return alert.showAndWait().orElse(ButtonType.NO)==ButtonType.YES; }
-    private void validateDraft() {
-        final String text=raw.getText(), target=migrationId.getText();
-        final long revision=session.revision(), check=++validationSequence;
-        final var catalog=machines;
+  private final RecipeEditorService editor;
+  private final dev.recipeeditor.integrations.api.IntegrationContext integration;
+  private final RecipeEditorProvider modEditor = new GregTechRecipeEditorProvider();
+  private final DiscoveryResult discovery;
+  private final EditorTasks tasks;
+  private final RecipeEditSession session;
+  private final RecipeLayoutResolver layoutResolver = new RecipeLayoutResolver();
+  private final RecipeFormService forms;
+  private final VanillaRecipeConversion conversion;
+  private final boolean componentStack;
+  private final org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(RecipeEditorSidebar.class);
+  private final TextureResourceService textures = new TextureResourceService();
+  private final TextArea raw = new TextArea(), diff = new TextArea();
+  private final VBox visual = new VBox(12), advanced = new VBox(10);
+  private final Label state = new Label(), issues = new Label();
+  private final Label identity = new Label();
+  private final NotificationBanner notifications = new NotificationBanner();
+  private final Button saveButton = new Button("Save recipe");
+  private final FlowPane actions = new FlowPane(8, 6);
+  private final PauseTransition debounce = new PauseTransition(Duration.millis(300));
+  private final PauseTransition propertyDebounce = new PauseTransition(Duration.millis(500));
+  private final boolean creating;
+  private RecipeEditPreview preview;
+  private final Map<String, String> pendingAdvanced = new LinkedHashMap<>();
+  private final Set<String> machineProperties = new LinkedHashSet<>();
+  private boolean alive = true, saving;
+  private final Deque<String> draftUndo = new ArrayDeque<>(), draftRedo = new ArrayDeque<>();
+  private boolean restoringDraft;
+  private double slotSize = 64;
+  private List<GregTechMachineCatalog.Machine> machines = List.of();
+  private final TextField migrationId = new TextField();
+  private long validationSequence;
+  private boolean migrationSaved;
+  private Runnable saved = () -> {
+  };
+  private Runnable cancelled = () -> {
+  };
+  private String language = Locale.getDefault().getLanguage().equals("ru") ? "ru_ru" : "en_us";
+
+  RecipeEditorSidebar(final DiscoveryResult discovery, final RecipeEditorService editor, final EditorTasks tasks, final RecipeEditSession session, final boolean creating, final dev.recipeeditor.integrations.api.IntegrationContext integration) {
+    final var schema = new dev.recipeeditor.integrations.MinecraftCompatibilityRegistry().find(integration.minecraftVersion())
+        .map(dev.recipeeditor.integrations.RecipeFormatAdapter::vanillaSchema).orElse(VanillaStackFormat.LEGACY_STACK);
+    forms = new RecipeFormService(schema);
+    conversion = new VanillaRecipeConversion(schema);
+    componentStack = schema.componentStack();
+    this.integration = integration;
+    this.discovery = discovery;
+    this.editor = editor;
+    this.tasks = tasks;
+    this.session = session;
+    this.creating = creating;
+    getStyleClass().add("workspace-view");
+    setMinWidth(280);
+    migrationId.setPromptText("Explicit target recipe ID");
+    migrationId.textProperty().addListener((o, a, b) -> {
+      saveButton.setDisable(true);
+      debounce.playFromStart();
+    });
+    raw.setTextFormatter(new TextFormatter<String>(change -> {
+      if (change.getControlNewText().length() > 2 * 1024 * 1024) {
+        issues.setText("Editor limit: 2 MiB characters; input rejected");
+        return null;
+      }
+      return change;
+    }));
+    raw.setId("recipe-raw-json");
+    raw.setText(session.rawJson());
+    diff.setEditable(false);
+    diff.setWrapText(true);
+    raw.setWrapText(true);
+    visual.setPadding(new Insets(8));
+    advanced.setPadding(new Insets(12));
+    final var format = new Button("Format JSON");
+    format.setOnAction(e -> patch(text -> forms.format(text)));
+    final var apply = new Button("Validate / Apply JSON");
+    apply.setOnAction(e -> validateDraft());
+    final var rawPane = new BorderPane(raw);
+    rawPane.setTop(new HBox(10, format, apply, new Label("Unknown types: syntax/ID checks only; no semantic adapter.")));
+    final var editorContent = new VBox(8, visual, fold("Advanced properties", advanced),
+        fold("Draft JSON", rawPane), fold("Draft diff", diff));
+    final var visualScroll = new ScrollPane(editorContent);
+    visualScroll.setFitToWidth(true);
+    issues.setWrapText(true);
+    issues.setMaxWidth(950);
+    issues.getStyleClass().add("validation-error");
+    final var warnings = new ScrollPane(issues);
+    warnings.setFitToWidth(true);
+    warnings.setPrefViewportHeight(72);
+    final var diagnostics = fold("Draft validation", warnings);
+    diagnostics.visibleProperty().bind(javafx.beans.binding.Bindings.createBooleanBinding(
+        () -> !issues.getText().isBlank(), issues.textProperty()));
+    diagnostics.managedProperty().bind(diagnostics.visibleProperty());
+    final var undoDraft = new Button("Undo draft");
+    undoDraft.setOnAction(event -> restoreDraft(draftUndo, draftRedo));
+    final var redoDraft = new Button("Redo draft");
+    redoDraft.setOnAction(event -> restoreDraft(draftRedo, draftUndo));
+    final var resetDraft = new Button("Cancel changes");
+    resetDraft.setOnAction(event -> {
+      if (saving) return;
+      pendingAdvanced.clear();
+      session.cancel();
+      raw.setText(session.rawJson());
+      logger.debug("Recipe changes discarded: {}", session.id());
+      cancelled.run();
+      if (alive) validateDraft();
+    });
+    saveButton.setOnAction(event -> save());
+    actions.getChildren().addAll(saveButton, resetDraft, undoDraft, redoDraft);
+    identity.setWrapText(true);
+    identity.setText("Recipe ID: " + session.id());
+    final var header = new VBox(8, identity, notifications, state);
+    header.getStyleClass().add("view-header");
+    setTop(header);
+    setCenter(visualScroll);
+    setBottom(new VBox(6, diagnostics, actions));
+    raw.textProperty().addListener((o, a, b) -> {
+      notifications.dismiss();
+      if (!restoringDraft && !a.equals(b)) {
+        draftUndo.addFirst(a);
+        while (draftUndo.size() > 16) draftUndo.removeLast();
+        draftRedo.clear();
+      }
+      try {
+        session.setRawJson(b);
+        preview = null;
+        visual.getChildren().setAll(new Label("Raw JSON changed. Visual state is unavailable until validation completes."));
+        advanced.getChildren().clear();
         saveButton.setDisable(true);
-        tasks.submit(()->{
-            final var value=new RecipeDraftPreviewService().inspect(editor.validator(),session.id(),session.source(),session.originalJson(),text);
-            return new Checked(value,checkMigration(text,target,catalog));
-        },checked->{
-            if(!alive || revision!=session.revision() || check!=validationSequence) return;
-            final var value=checked.preview();
-            preview=value;
-            issues.setText(new RecipeValidationPresenter().format(value)+"\n"+String.join("\n",checked.migration().issues()));
-            saveButton.setDisable(migrationSaved || !canAuthor(value.validation().recipe()) || !value.validation().valid()
-                    || !pendingAdvanced.isEmpty() || !checked.migration().issues().isEmpty());
-            raw.setEditable(!migrationSaved && canAuthor(value.validation().recipe())); state.setText(!pendingAdvanced.isEmpty()?"Unapplied Advanced fields: "+pendingAdvanced.keySet()+". Apply them or Reset draft before Save.":session.dirty()?"Unsaved editor changes":"Draft matches last Apply/Save · project file may still need Save Project");
-            render(value); diff.setText(value.diffError().isEmpty()?value.differences().stream().map(d->d.path()+"\n- "+d.before()+"\n+ "+d.after()).collect(java.util.stream.Collectors.joining("\n\n")):value.diffError());
-        },error->{if(alive && revision==session.revision()) issues.setText(error.getMessage());});
-    }
+        state.setText("Unsaved editor changes");
+        debounce.playFromStart();
+      } catch (RuntimeException error) {
+        issues.setText(error.getMessage());
+        saveButton.setDisable(true);
+      }
+    });
+    debounce.setOnFinished(e -> validateDraft());
+    propertyDebounce.setOnFinished(e -> commitMachineProperties());
+    validateDraft();
+  }
 
-    private record Migration(ResourceLocation target, List<String> issues) {}
-    private record Checked(RecipeEditPreview preview, Migration migration) {}
+  boolean allowClose() {
+    return !saving && (!(session.dirty() || !pendingAdvanced.isEmpty()) || confirmDiscard());
+  }
 
-    private Migration checkMigration(final String text,final String targetText,
-            final List<GregTechMachineCatalog.Machine> catalog) {
-        try {
-            final String original=forms.type(session.originalJson()), changed=forms.type(text);
-            if("7.1.4".equals(integration.mods().get("gtceu"))&& original.equals(changed) && changed.startsWith("gtceu:") && (creating ||
-                    editor.authoringBases().findById(session.id()).stream().anyMatch(base->new RuntimeRecipeBase().matches(base.source())))) {
-                final var issues=new GregTechRecipeExporter().unsupported(new GregTechRecipeMapper().map(session.id(),text,false));
-                return new Migration(session.id(),issues);
-            }
-            if(original.equals(changed) || (!original.startsWith("gtceu:") && catalog.stream().noneMatch(m->m.id().toString().equals(original))))
-                return new Migration(session.id(),List.of());
-            final var machine=catalog.stream().filter(row->row.id().toString().equals(changed)).findFirst();
-            if(machine.isEmpty())return new Migration(session.id(),List.of("The target machine is not confirmed in the runtime snapshot."));
-            final var target=ResourceLocation.parse(targetText.strip());
-            final var result=new RecipeTypeMigrationService().preview(text,target,machine.orElseThrow(),integration);
-            final var problems=new ArrayList<>(result.issues());
-            if(target.equals(session.id()))problems.add("The target KubeJS builder requires an explicit new recipe ID.");
-            return new Migration(target,problems);
-        } catch(RuntimeException failure) {
-            return new Migration(session.id(),List.of(Objects.toString(failure.getMessage(),"Invalid machine migration or target ID")));
-        }
-    }
-    private void render(final RecipeEditPreview value) {
-        visual.getChildren().clear(); advanced.getChildren().clear();
-        if(value.validation().recipe()==null){visual.getChildren().add(new Label("Repair the recipe using Raw JSON; validation details are shown below."));return;}
-        if(!canAuthor(value.validation().recipe())) {
-            visual.getChildren().add(new Label("Read-only mod adapter: authoring/export require a separately verified implementation."));
-            layoutResolver.resolve(value.validation().recipe()).ifPresent(model->visual.getChildren().add(new RecipeLayoutRenderer(model,discovery,textures,slotSize,language,RecipeLayoutRenderer.Mode.VIEWER,null)));
-            return;
-        }
-        if(modEditor.supports(value.validation().recipe(),integration)) {
-            final var selected=ResourceLocation.parse(value.type());
-            final var targets=machines.stream().filter(machine->machine.id().equals(selected)||
-                    "7.1.4".equals(machine.observedVersion())&&!machine.limits().isEmpty()
-                    &&new GregTechRecipeExporter().supportsMachine(machine.id().toString())).toList();
-            final boolean canSwitch=!migrationSaved&&"7.1.4".equals(integration.mods().get("gtceu"))
-                    &&"2001.6.4-build.120".equals(integration.mods().get("kubejs"))
-                    &&targets.stream().anyMatch(machine->!machine.id().equals(selected));
-            if(canSwitch)visual.getChildren().add(new GregTechMachineSelector(targets,selected,machine->{
-                if(!pendingAdvanced.isEmpty()) { issues.setText("Apply or reset pending fields before changing the machine.");return; }
-                patch(text->{
-                    final var root=(com.fasterxml.jackson.databind.node.ObjectNode)new GregTechRecipeMapper().object(text).deepCopy();
-                    root.put("type",machine.id().toString());
-                    return root.toString();
-                });
-            }));
-            else visual.getChildren().add(new Label("Changing machine requires a compatible target and captured slot limits."));
-            final var target=machines.stream().filter(machine->machine.id().equals(selected)).findFirst();
-            final var draft=value.validation().recipe();
-            final var presentation=new GregTechPresentation(target.map(GregTechMachineCatalog.Machine::metadata).orElse(Map.of()),
-                    integration.mods().getOrDefault("gtceu","UNKNOWN"));
-            new GregTechRecipeVisualization().project(draft.id(),draft.type().displayId(),
-                    com.google.gson.JsonParser.parseString(draft.rawJson()).getAsJsonObject(),draft.source(),presentation)
-                    .flatMap(layoutResolver::resolve)
-                    .ifPresent(layout->visual.getChildren().add(new RecipeLayoutRenderer(layout,discovery,textures,slotSize,language,
-                            RecipeLayoutRenderer.Mode.VIEWER,null)));
-            target.ifPresent(machine->visual.getChildren().add(slotLimits(machine,value.validation().recipe())));
-            if(!forms.type(session.originalJson()).equals(value.type())) {
-                if(migrationId.getParent() instanceof Pane pane)pane.getChildren().remove(migrationId);
-                visual.getChildren().add(new VBox(5,new Label("Target ID · namespace:"+selected.path()+"/name"),migrationId));
-            }
-            visual.getChildren().add(modEditor.createEditor(new RecipeEditorContext(value.validation().recipe(),pendingAdvanced,
-                (name,text)->{pendingAdvanced.put(name,text); state.setText("Unapplied GregTech fields: "+pendingAdvanced.keySet()); saveButton.setDisable(true);},
-                this::applyGregTechField)));
-            advanced.getChildren().add(new Label("Unknown properties are preserved. Unsupported properties block export rather than being omitted."));
-            return;
-        }
-        if(!value.visualSupported()) { visual.getChildren().add(new Label("Visual editing unavailable. Raw JSON is preserved; unknown recipes have limited semantic validation.")); advanced.getChildren().add(new Label("No adapter for this type. Inspect and edit Raw JSON explicitly.")); return; }
-        final var shared=layoutResolver.resolve(value.validation().recipe());
-        if(shared.isPresent()) {
-            final var actions=new RecipeLayoutRenderer.Actions(this::chooseInput,this::clearInput,this::chooseOutput);
-            visual.setAlignment(javafx.geometry.Pos.TOP_CENTER);
-            visual.getChildren().add(new RecipeLayoutRenderer(shared.get(),discovery,textures,slotSize,language,creating?RecipeLayoutRenderer.Mode.CREATOR:RecipeLayoutRenderer.Mode.EDITOR,actions));
-            final var scale=new Spinner<Integer>(40,80,(int)slotSize,8);scale.setPrefWidth(100);scale.setAccessibleText("Recipe slot size in pixels");scale.valueProperty().addListener((o,a,b)->{slotSize=b;render(value);});
-            final var sizing=new HBox(8,new Label("Slot size"),scale);sizing.setAlignment(javafx.geometry.Pos.CENTER);visual.getChildren().add(sizing);
-            renderAdvancedFields(value);return;
-        }
-        visual.getChildren().add(new Label("No visual adapter for this recipe. Inspect Raw JSON."));
-        renderAdvancedFields(value);
-    }
-    private void renderAdvancedFields(final RecipeEditPreview value) {
-        final var schema=new VanillaRecipeSchema().fields(value.type());
-        final var fields=schema.stream().map(VanillaRecipeSchema.Field::key).collect(java.util.stream.Collectors.toSet());
-        for(final var field:schema) advancedField(field,value.fields().getOrDefault(field.key(),field.defaultJson()));
-        advanced.getChildren().add(new Label("Other / unknown properties are preserved. Use Raw JSON for explicit changes:"));
-        value.fields().forEach((name,json)->{ if(!fields.contains(name)) { final var label=new Label(name+": "+brief(json)); label.setWrapText(true); label.setMaxWidth(850); advanced.getChildren().add(label); } });
-    }
-    private void applyGregTechField(final String pointer,final String json) {
-        final String key="GT"+pointer, pending=pendingAdvanced.get(key), current=raw.getText();
-        final long revision=session.revision();
-        tasks.submit(()->new dev.recipeeditor.integrations.gregtech.GregTechRecipeEditing().replace(current,pointer,json),changed->{
-            if(!alive || revision!=session.revision())return;
-            if(Objects.equals(pendingAdvanced.get(key),pending))pendingAdvanced.remove(key);
-            raw.setText(changed);
-        },failure->{if(alive)issues.setText(failure.getMessage());});
-    }
-    private void chooseInput(final String role,final int index) {
-        final String initial=role.equals("grid")?forms.grid(raw.getText()).get(index):role.equals("shapeless")?(index<forms.ingredientList(raw.getText()).size()?forms.ingredientList(raw.getText()).get(index):""):forms.fields(raw.getText()).getOrDefault(role,"");
-        pickIngredient(initial,json->patch(text->{
-            if(role.equals("grid")){final var values=new ArrayList<>(forms.grid(text));values.set(index,json);return forms.shaped(text,values);}
-            if(role.equals("shapeless")){final var values=new ArrayList<>(forms.ingredientList(text));if(index<values.size())values.set(index,json);else values.add(json);return forms.shapeless(text,values);}
-            return forms.patch(text,role,json);
-        }));
-    }
-    private void clearInput(final String role,final int index) {
-        patch(text->{if(role.equals("grid")){final var values=new ArrayList<>(forms.grid(text));values.set(index,"");return forms.shaped(text,values);}
-            if(role.equals("shapeless")){final var values=new ArrayList<>(forms.ingredientList(text));if(index<values.size())values.remove(index);return forms.shapeless(text,values);}
-            return forms.patch(text,role,"{}");});
-    }
-    private void chooseOutput() {
-        final String type=forms.type(raw.getText());
-        final var fields=forms.fields(raw.getText());
-        String initial=fields.getOrDefault("result","");
-        final var output=RecipeSlotContent.parse(initial);
-        if(type.equals("minecraft:stonecutting")&&output.id()!=null)initial="{\"item\":\""+output.id()+"\",\"count\":"+fields.getOrDefault("count","1")+"}";
-        final boolean cooking=new CookingRecipeLayoutProvider().find(type).isPresent();
-        final boolean objectOutput=initial.stripLeading().startsWith("{");
-        new IngredientPicker(getScene().getWindow(),discovery,ResourceKind.ITEM,false,!cooking||objectOutput,initial,language).showAndWait().ifPresent(value->patch(text->forms.result(text,value.id(),value.amount())));
-    }
-    private void restoreDraft(final Deque<String> from,final Deque<String> to) {
-        if(saving||from.isEmpty())return;
-        if(!pendingAdvanced.isEmpty()){issues.setText("Apply Advanced fields or Reset draft before Undo/Redo.");return;}
-        to.addFirst(raw.getText());restoringDraft=true;try{raw.setText(from.removeFirst());}finally{restoringDraft=false;}
-    }
-    private void pickIngredient(final String initial,final java.util.function.Consumer<String> selected) {
-        new IngredientPicker(getScene().getWindow(),discovery,ResourceKind.ITEM,true,false,initial,language).showAndWait().ifPresent(value->selected.accept(value.json()));
-    }
-    private void advancedField(final VanillaRecipeSchema.Field field,final String value) {
-        final String name=field.key();
-        final var pending=new javafx.beans.property.SimpleStringProperty(pendingAdvanced.getOrDefault(name,value));
-        final var input=fieldControl(field,pending);
-        input.setAccessibleText(name);
-        pending.addListener((o,a,b)->{pendingAdvanced.put(name,b);state.setText("Unapplied Advanced fields: "+pendingAdvanced.keySet());saveButton.setDisable(true);});
-        final var error=new Label(preview==null?"":preview.validation().issues().stream().filter(issue->issue.message().toLowerCase(java.util.Locale.ROOT).contains(name)).map(ValidationIssue::message).collect(java.util.stream.Collectors.joining("\n"))); error.getStyleClass().add("validation-error");
-        final var apply=new Button("Apply"); apply.setOnAction(e->{
-            try {
-                if(input instanceof Spinner<?> spinner) spinner.commitValue();
-            } catch(RuntimeException invalid) { error.setText("Enter a valid value for "+name);return; }
-            final String valueText=pending.get(); final String current=raw.getText(); final long revision=session.revision();
-            tasks.submit(()->forms.patch(current,name,valueText),changed->{ if(!alive || revision!=session.revision()) return; if(Objects.equals(pendingAdvanced.get(name),valueText)) pendingAdvanced.remove(name); raw.setText(changed); },failure->{ if(alive) {error.setText(failure.getMessage());issues.setText(failure.getMessage());} }); }); advanced.getChildren().add(new VBox(4,new HBox(10,new Label(name),input,apply),error));
-    }
+  boolean hasPendingChanges() {
+    return saving || session.dirty() || !pendingAdvanced.isEmpty();
+  }
 
-    private Control fieldControl(final VanillaRecipeSchema.Field field,final javafx.beans.property.StringProperty value) {
-        try {
-            final var parsed=com.google.gson.JsonParser.parseString(value.get());
-            if (field.kind()==VanillaRecipeSchema.Kind.BOOLEAN && parsed.isJsonPrimitive() && parsed.getAsJsonPrimitive().isBoolean()) {
-                final var check=new CheckBox();
-                check.setSelected(parsed.getAsBoolean());
-                check.selectedProperty().addListener((o,a,b)->value.set(Boolean.toString(b)));
-                return check;
-            }
-            if (field.kind()==VanillaRecipeSchema.Kind.ENUM && parsed.isJsonPrimitive()
-                    && field.choices().contains(parsed.getAsString())) {
-                final var choices=new ComboBox<String>(javafx.collections.FXCollections.observableArrayList(field.choices()));
-                choices.setValue(parsed.getAsString());
-                choices.valueProperty().addListener((o,a,b)->value.set(new com.google.gson.JsonPrimitive(b).toString()));
-                return choices;
-            }
-            if (field.kind()==VanillaRecipeSchema.Kind.STRING && parsed.isJsonPrimitive() && parsed.getAsJsonPrimitive().isString()) {
-                final var text=new TextField(parsed.getAsString());
-                text.textProperty().addListener((o,a,b)->value.set(new com.google.gson.JsonPrimitive(b).toString()));
-                return text;
-            }
-            if (field.kind()==VanillaRecipeSchema.Kind.INTEGER && parsed.isJsonPrimitive() && parsed.getAsJsonPrimitive().isNumber()) {
-                final int number=parsed.getAsBigDecimal().intValueExact();
-                if(number>0) {
-                    final var spinner=new Spinner<Integer>(1,Integer.MAX_VALUE,number);
-                    spinner.setEditable(true);
-                    spinner.getEditor().textProperty().addListener((o,a,b)->value.set(b));
-                    spinner.valueProperty().addListener((o,a,b)->value.set(b.toString()));
-                    return spinner;
-                }
-            }
-        } catch (RuntimeException malformed) {
-            // Keep invalid or unrecognized input visible so the user can repair it.
+  boolean canSaveForExport() {
+    return !saveButton.isDisabled();
+  }
+
+  void saveForExport(final Runnable continuation) {
+    save(continuation);
+  }
+
+  void leaveFor(final Runnable continuation) {
+    if (saving) return;
+    if (!session.dirty() && pendingAdvanced.isEmpty()) {
+      continuation.run();
+      return;
+    }
+    final var save = new ButtonType("Save", ButtonBar.ButtonData.YES);
+    final var discard = new ButtonType("Discard", ButtonBar.ButtonData.NO);
+    final var alert = new UiTheme().apply(new Alert(Alert.AlertType.CONFIRMATION, "Save changes to this recipe before leaving?", save, discard, ButtonType.CANCEL));
+    alert.initOwner(getScene().getWindow());
+    alert.getDialogPane().lookupButton(save).setDisable(saveButton.isDisabled() || !pendingAdvanced.isEmpty());
+    final var selected = alert.showAndWait().orElse(ButtonType.CANCEL);
+    if (selected == discard) continuation.run();
+    else if (selected == save) save(continuation);
+  }
+
+  void language(final String value) {
+    language = Objects.requireNonNull(value);
+    if (preview != null) render(preview);
+  }
+
+  @Override
+  public void close() {
+    alive = false;
+    debounce.stop();
+    propertyDebounce.stop();
+    textures.close();
+  }
+
+  void action(final Node button) {
+    actions.getChildren().add(button);
+  }
+
+  void afterSave(final Runnable action) {
+    saved = action;
+  }
+
+  void afterCancel(final Runnable action) {
+    cancelled = action;
+  }
+
+  void machines(final List<GregTechMachineCatalog.Machine> values) {
+    machines = List.copyOf(values);
+    validateDraft();
+  }
+
+  void sourceMod(final String value) {
+    identity.setText("Recipe ID: " + session.id() + " · Source mod: " + value);
+  }
+
+  private TitledPane fold(final String name, final Node content) {
+    final var pane = new TitledPane(name, content);
+    pane.setExpanded(false);
+    return pane;
+  }
+
+  private boolean confirmDiscard() {
+    final var alert = new UiTheme().apply(new Alert(Alert.AlertType.CONFIRMATION, "Discard unsaved editor changes? Project changes already saved by this dialog remain in memory.", ButtonType.YES, ButtonType.NO));
+    alert.initOwner(getScene().getWindow());
+    return alert.showAndWait().orElse(ButtonType.NO) == ButtonType.YES;
+  }
+
+  private void validateDraft() {
+    final String text = raw.getText(), target = migrationId.getText();
+    final long revision = session.revision(), check = ++validationSequence;
+    final var catalog = machines;
+    saveButton.setDisable(true);
+    tasks.submit(() -> {
+      final var value = new RecipeDraftPreviewService().inspect(editor.validator(), session.id(), session.source(), session.originalJson(), text);
+      return new Checked(value, checkMigration(text, target, catalog));
+    }, checked -> {
+      if (!alive || revision != session.revision() || check != validationSequence) return;
+      final var value = checked.preview();
+      preview = value;
+      issues.setText((new RecipeValidationPresenter().format(value) + "\n" + String.join("\n", checked.migration().issues())).strip());
+      saveButton.setDisable(saving || migrationSaved || !creating && !session.dirty() || !canAuthor(value.validation().recipe()) || !value.validation().valid()
+          || !pendingAdvanced.isEmpty() || !checked.migration().issues().isEmpty());
+      raw.setEditable(!migrationSaved && canAuthor(value.validation().recipe()));
+      state.setText(!pendingAdvanced.isEmpty() ? "Unapplied Advanced fields: " + pendingAdvanced.keySet() + ". Apply them or Reset draft before Save." : session.dirty() ? "Unsaved editor changes" : "Draft matches last Apply/Save · project file may still need Save Project");
+      render(value);
+      diff.setText(value.diffError().isEmpty() ? value.differences().stream().map(d -> d.path() + "\n- " + d.before() + "\n+ " + d.after()).collect(java.util.stream.Collectors.joining("\n\n")) : value.diffError());
+    }, error -> {
+      if (alive && revision == session.revision()) issues.setText(error.getMessage());
+    });
+  }
+
+  private record Migration(ResourceLocation target, List<String> issues) {
+  }
+
+  private record Checked(RecipeEditPreview preview, Migration migration) {
+  }
+
+  private Migration checkMigration(final String text, final String targetText,
+                                   final List<GregTechMachineCatalog.Machine> catalog) {
+    try {
+      final String original = forms.type(session.originalJson()), changed = forms.type(text);
+      if ("7.1.4".equals(integration.mods().get("gtceu")) && original.equals(changed) && changed.startsWith("gtceu:") && (creating ||
+          editor.authoringBases().findById(session.id()).stream().anyMatch(base -> new RuntimeRecipeBase().matches(base.source())))) {
+        final var issues = new GregTechRecipeExporter().unsupported(new GregTechRecipeMapper().map(session.id(), text, false));
+        return new Migration(session.id(), issues);
+      }
+      if (original.equals(changed) || (!original.startsWith("gtceu:") && catalog.stream().noneMatch(m -> m.id().toString().equals(original))))
+        return new Migration(session.id(), List.of());
+      final var machine = catalog.stream().filter(row -> row.id().toString().equals(changed)).findFirst();
+      if (machine.isEmpty())
+        return new Migration(session.id(), List.of("The target machine is not confirmed in the runtime snapshot."));
+      final var target = ResourceLocation.parse(targetText.strip());
+      final var result = new RecipeTypeMigrationService().preview(text, target, machine.orElseThrow(), integration);
+      final var problems = new ArrayList<>(result.issues());
+      if (target.equals(session.id())) problems.add("The target KubeJS builder requires an explicit new recipe ID.");
+      return new Migration(target, problems);
+    } catch (RuntimeException failure) {
+      return new Migration(session.id(), List.of(Objects.toString(failure.getMessage(), "Invalid machine migration or target ID")));
+    }
+  }
+
+  private void render(final RecipeEditPreview value) {
+    visual.getChildren().clear();
+    advanced.getChildren().clear();
+    if (value.validation().recipe() == null) {
+      visual.getChildren().add(new Label("Repair the recipe using Raw JSON; validation details are shown below."));
+      return;
+    }
+    if (!canAuthor(value.validation().recipe())) {
+      visual.getChildren().add(new Label("Read-only mod adapter: authoring/export require a separately verified implementation."));
+      layoutResolver.resolve(value.validation().recipe()).ifPresent(model -> visual.getChildren().add(new RecipeLayoutRenderer(model, discovery, textures, slotSize, language, RecipeLayoutRenderer.Mode.VIEWER, null)));
+      return;
+    }
+    if (modEditor.supports(value.validation().recipe(), integration)) {
+      final var selected = ResourceLocation.parse(value.type());
+      final var selector = machineSelector(value.type(), machines, integration, this::convertMachine);
+      if (!migrationSaved && selector != null) visual.getChildren().add(selector);
+      else
+        visual.getChildren().add(new Label("Changing machine requires a compatible target and captured slot limits."));
+      final var target = machines.stream().filter(machine -> machine.id().equals(selected)).findFirst();
+      final var draft = value.validation().recipe();
+      final var presentation = new GregTechPresentation(target.map(GregTechMachineCatalog.Machine::metadata).orElse(Map.of()),
+          integration.mods().getOrDefault("gtceu", "UNKNOWN"));
+      new GregTechRecipeVisualization().project(draft.id(), draft.type().displayId(),
+              com.google.gson.JsonParser.parseString(draft.rawJson()).getAsJsonObject(), draft.source(), presentation)
+          .flatMap(layoutResolver::resolve)
+          .ifPresent(layout -> {
+            final var drawing = new RecipeLayoutRenderer(layout, discovery, textures, slotSize, language,
+                RecipeLayoutRenderer.Mode.VIEWER, null);
+            if (!migrationSaved)
+              target.ifPresent(machine -> configureMachineSlots(drawing, machine, draft.rawJson(), this::editMachineSlot));
+            visual.getChildren().add(drawing);
+            if (layout.machine().flatMap(RecipeMachineLayout::geometry).isEmpty())
+              target.ifPresent(machine -> visual.getChildren().add(slotLimits(machine, draft)));
+          });
+      if (!forms.type(session.originalJson()).equals(value.type())) {
+        if (migrationId.getParent() instanceof Pane pane) pane.getChildren().remove(migrationId);
+        visual.getChildren().add(new VBox(5, new Label("Target ID · namespace:" + selected.path() + "/name"), migrationId));
+      }
+      visual.getChildren().add(machineProperties(draft));
+      advanced.getChildren().add(modEditor.createEditor(new RecipeEditorContext(value.validation().recipe(), pendingAdvanced,
+          (name, text) -> {
+            pendingAdvanced.put(name, text);
+            state.setText("Unapplied GregTech fields: " + pendingAdvanced.keySet());
+            saveButton.setDisable(true);
+          },
+          this::applyGregTechField)));
+      advanced.getChildren().add(new Label("Unknown properties are preserved. Unsupported properties block export rather than being omitted."));
+      return;
+    }
+    if (!value.visualSupported()) {
+      visual.getChildren().add(new Label("Visual editing unavailable. Raw JSON is preserved; unknown recipes have limited semantic validation."));
+      advanced.getChildren().add(new Label("No adapter for this type. Inspect and edit Raw JSON explicitly."));
+      return;
+    }
+    final var selector = typeSelector(value.type(), language, integration, this::convertType);
+    if (selector != null) visual.getChildren().add(selector);
+    final var shared = layoutResolver.resolve(value.validation().recipe());
+    if (shared.isPresent()) {
+      final var actions = new RecipeLayoutRenderer.Actions(this::chooseInput, this::clearInput, this::chooseOutput);
+      visual.setAlignment(javafx.geometry.Pos.TOP_CENTER);
+      visual.getChildren().add(new RecipeLayoutRenderer(shared.get(), discovery, textures, slotSize, language, creating ? RecipeLayoutRenderer.Mode.CREATOR : RecipeLayoutRenderer.Mode.EDITOR, actions));
+      final var scale = new Spinner<Integer>(40, 80, (int) slotSize, 8);
+      scale.setPrefWidth(100);
+      scale.setAccessibleText("Recipe slot size in pixels");
+      scale.valueProperty().addListener((o, a, b) -> {
+        slotSize = b;
+        render(value);
+      });
+      final var sizing = new HBox(8, new Label("Slot size"), scale);
+      sizing.setAlignment(javafx.geometry.Pos.CENTER);
+      visual.getChildren().add(sizing);
+      renderAdvancedFields(value);
+      return;
+    }
+    visual.getChildren().add(new Label("No visual adapter for this recipe. Inspect Raw JSON."));
+    renderAdvancedFields(value);
+  }
+
+  private void renderAdvancedFields(final RecipeEditPreview value) {
+    final var schema = new VanillaRecipeSchema().fields(value.type());
+    final var fields = schema.stream().map(VanillaRecipeSchema.Field::key).collect(java.util.stream.Collectors.toSet());
+    for (final var field : schema) {
+      final var parent = new CookingRecipeLayoutProvider().find(value.type()).isPresent()
+          && Set.of("cookingtime", "experience").contains(field.key()) ? visual : advanced;
+      advancedField(parent, field, value.fields().getOrDefault(field.key(), field.defaultJson()));
+    }
+    advanced.getChildren().add(new Label("Other / unknown properties are preserved. Use Raw JSON for explicit changes:"));
+    value.fields().forEach((name, json) -> {
+      if (!fields.contains(name)) {
+        final var label = new Label(name + ": " + brief(json));
+        label.setWrapText(true);
+        label.setMaxWidth(850);
+        advanced.getChildren().add(label);
+      }
+    });
+  }
+
+  private void applyGregTechField(final String pointer, final String json) {
+    final String key = "GT" + pointer, pending = pendingAdvanced.get(key), current = raw.getText();
+    final long revision = session.revision();
+    tasks.submit(() -> new dev.recipeeditor.integrations.gregtech.GregTechRecipeEditing().replace(current, pointer, json), changed -> {
+      if (!alive || revision != session.revision()) return;
+      if (Objects.equals(pendingAdvanced.get(key), pending)) pendingAdvanced.remove(key);
+      raw.setText(changed);
+    }, failure -> {
+      if (alive) issues.setText(failure.getMessage());
+    });
+  }
+
+  private VBox machineProperties(final RecipeDefinition recipe) {
+    final var root = new GregTechRecipeMapper().object(recipe.rawJson());
+    final var fields = new VBox(6, new Label("Recipe Properties"));
+    machineProperties.clear();
+    machineProperty(fields, "Duration (ticks)", "/duration", root.at("/duration"));
+    final var energy = root.at("/tickInputs/eu/0/content");
+    if (root.at("/tickInputs/eu").size() == 1) {
+      if (energy.isIntegralNumber()) machineProperty(fields, "Energy (EU/t)", "/tickInputs/eu/0/content", energy);
+      else {
+        machineProperty(fields, "Voltage (EU)", "/tickInputs/eu/0/content/voltage", energy.path("voltage"));
+        machineProperty(fields, "Amperage", "/tickInputs/eu/0/content/amperage", energy.path("amperage"));
+      }
+    }
+    machineProperty(fields, "Temperature (K)", "/data/ebf_temp", root.at("/data/ebf_temp"));
+    return fields;
+  }
+
+  private void machineProperty(final VBox fields, final String label, final String pointer, final com.fasterxml.jackson.databind.JsonNode value) {
+    if (!value.isIntegralNumber()) return;
+    machineProperties.add(pointer);
+    final var field = new TextField(pendingAdvanced.getOrDefault("GT" + pointer, value.asText()));
+    field.setAccessibleText(label);
+    field.textProperty().addListener((observable, before, after) -> {
+      pendingAdvanced.put("GT" + pointer, after);
+      saveButton.setDisable(true);
+      state.setText("Checking recipe properties…");
+      propertyDebounce.playFromStart();
+    });
+    fields.getChildren().add(new HBox(8, new Label(label), field));
+  }
+
+  private void commitMachineProperties() {
+    final var changes = new LinkedHashMap<String, String>();
+    for (final var pointer : machineProperties) {
+      final String value = pendingAdvanced.get("GT" + pointer);
+      if (value == null) continue;
+      try {
+        final long number = Long.parseLong(value.strip());
+        final boolean energy = pointer.endsWith("/voltage") || pointer.equals("/tickInputs/eu/0/content");
+        if (number < (energy ? 0 : 1)) throw new IllegalArgumentException("out of range");
+        changes.put(pointer, Long.toString(number));
+      } catch (IllegalArgumentException invalid) {
+        issues.setText("Enter a valid integer for " + pointer);
+        return;
+      }
+    }
+    if (changes.isEmpty()) return;
+    final var pending = new LinkedHashMap<>(pendingAdvanced);
+    final long revision = session.revision();
+    final String current = raw.getText();
+    tasks.submit(() -> {
+      final var editing = new GregTechRecipeEditing();
+      String changed = current;
+      for (final var field : changes.entrySet()) changed = editing.replace(changed, field.getKey(), field.getValue());
+      return changed;
+    }, changed -> {
+      if (!alive || revision != session.revision()) return;
+      changes.keySet().forEach(pointer -> pendingAdvanced.remove("GT" + pointer, pending.get("GT" + pointer)));
+      raw.setText(changed);
+      if (current.equals(changed)) validateDraft();
+    }, error -> {
+      if (alive) issues.setText(error.getMessage());
+    });
+  }
+
+  void chooseInput(final String role, final int index) {
+    logger.debug("Ingredient picker opened: {} {}[{}] ({})", session.id(), role, index, forms.type(raw.getText()));
+    final String initial = role.equals("grid") ? forms.grid(raw.getText()).get(index) : role.equals("shapeless") ? (index < forms.ingredientList(raw.getText()).size() ? forms.ingredientList(raw.getText()).get(index) : "") : forms.fields(raw.getText()).getOrDefault(role, "");
+    pickIngredient(initial, json -> patch(text -> {
+      if (role.equals("grid")) {
+        final var values = new ArrayList<>(forms.grid(text));
+        values.set(index, json);
+        return forms.shaped(text, values);
+      }
+      if (role.equals("shapeless")) {
+        final var values = new ArrayList<>(forms.ingredientList(text));
+        if (index < values.size()) values.set(index, json);
+        else values.add(json);
+        return forms.shapeless(text, values);
+      }
+      return forms.patch(text, role, json);
+    }));
+  }
+
+  void clearInput(final String role, final int index) {
+    patch(text -> {
+      if (role.equals("grid")) {
+        final var values = new ArrayList<>(forms.grid(text));
+        values.set(index, "");
+        return forms.shaped(text, values);
+      }
+      if (role.equals("shapeless")) {
+        final var values = new ArrayList<>(forms.ingredientList(text));
+        if (index < values.size()) values.remove(index);
+        return forms.shapeless(text, values);
+      }
+      return forms.patch(text, role, "{}");
+    });
+  }
+
+  void chooseOutput() {
+    final String type = forms.type(raw.getText());
+    final var fields = forms.fields(raw.getText());
+    String initial = fields.getOrDefault("result", "");
+    final var output = RecipeSlotContent.parseResult(initial);
+    if (componentStack && output.id() != null)
+      initial = "{\"item\":\"" + output.id() + "\",\"count\":" + output.amount() + "}";
+    else if (type.equals("minecraft:stonecutting") && output.id() != null)
+      initial = "{\"item\":\"" + output.id() + "\",\"count\":" + fields.getOrDefault("count", "1") + "}";
+    final boolean cooking = new CookingRecipeLayoutProvider().find(type).isPresent();
+    final boolean objectOutput = initial.stripLeading().startsWith("{");
+    new IngredientPicker(getScene().getWindow(), discovery, ResourceKind.ITEM, false, componentStack || !cooking || objectOutput, initial, language)
+        .showAndWait().ifPresent(value -> patch(text -> forms.replaceResult(text, value.id(), value.amount())));
+  }
+
+  private void restoreDraft(final Deque<String> from, final Deque<String> to) {
+    if (saving || from.isEmpty()) return;
+    if (!pendingAdvanced.isEmpty()) {
+      issues.setText("Apply Advanced fields or Reset draft before Undo/Redo.");
+      return;
+    }
+    to.addFirst(raw.getText());
+    restoringDraft = true;
+    try {
+      raw.setText(from.removeFirst());
+    } finally {
+      restoringDraft = false;
+    }
+  }
+
+  void undoDraft(final boolean redo) {
+    if (redo) restoreDraft(draftRedo, draftUndo);
+    else restoreDraft(draftUndo, draftRedo);
+  }
+
+  private void pickIngredient(final String initial, final java.util.function.Consumer<String> selected) {
+    new IngredientPicker(getScene().getWindow(), discovery, ResourceKind.ITEM, true, false, initial, language).showAndWait().ifPresent(value -> selected.accept(value.json()));
+  }
+
+  private void advancedField(final Pane container, final VanillaRecipeSchema.Field field, final String value) {
+    final String name = field.key();
+    final var pending = new javafx.beans.property.SimpleStringProperty(pendingAdvanced.getOrDefault(name, value));
+    final var input = fieldControl(field, pending);
+    input.setAccessibleText(name);
+    pending.addListener((o, a, b) -> {
+      pendingAdvanced.put(name, b);
+      state.setText("Unapplied Advanced fields: " + pendingAdvanced.keySet());
+      saveButton.setDisable(true);
+    });
+    final var error = new Label(preview == null ? "" : preview.validation().issues().stream().filter(issue -> issue.message().toLowerCase(java.util.Locale.ROOT).contains(name)).map(ValidationIssue::message).collect(java.util.stream.Collectors.joining("\n")));
+    error.getStyleClass().add("validation-error");
+    final var apply = new Button("Apply");
+    apply.setOnAction(e -> {
+      try {
+        if (input instanceof Spinner<?> spinner) spinner.commitValue();
+      } catch (RuntimeException invalid) {
+        error.setText("Enter a valid value for " + name);
+        return;
+      }
+      final String valueText = pending.get();
+      final String current = raw.getText();
+      final long revision = session.revision();
+      tasks.submit(() -> forms.patch(current, name, valueText), changed -> {
+        if (!alive || revision != session.revision()) return;
+        if (Objects.equals(pendingAdvanced.get(name), valueText)) pendingAdvanced.remove(name);
+        raw.setText(changed);
+        if (current.equals(changed)) validateDraft();
+      }, failure -> {
+        if (alive) {
+          error.setText(failure.getMessage());
+          issues.setText(failure.getMessage());
         }
-        final var text=new TextField(value.get());
-        text.textProperty().bindBidirectional(value);
+      });
+    });
+    final String caption = switch (name) {
+      case "cookingtime" -> "Cooking time (ticks)";
+      case "experience" -> "Experience";
+      default -> name;
+    };
+    container.getChildren().add(new VBox(4, new HBox(10, new Label(caption), input, apply), error));
+  }
+
+  private Control fieldControl(final VanillaRecipeSchema.Field field, final javafx.beans.property.StringProperty value) {
+    try {
+      final var parsed = com.google.gson.JsonParser.parseString(value.get());
+      if (field.kind() == VanillaRecipeSchema.Kind.BOOLEAN && parsed.isJsonPrimitive() && parsed.getAsJsonPrimitive().isBoolean()) {
+        final var check = new CheckBox();
+        check.setSelected(parsed.getAsBoolean());
+        check.selectedProperty().addListener((o, a, b) -> value.set(Boolean.toString(b)));
+        return check;
+      }
+      if (field.kind() == VanillaRecipeSchema.Kind.ENUM && parsed.isJsonPrimitive()
+          && field.choices().contains(parsed.getAsString())) {
+        final var choices = new ComboBox<String>(javafx.collections.FXCollections.observableArrayList(field.choices()));
+        choices.setValue(parsed.getAsString());
+        choices.valueProperty().addListener((o, a, b) -> value.set(new com.google.gson.JsonPrimitive(b).toString()));
+        return choices;
+      }
+      if (field.kind() == VanillaRecipeSchema.Kind.STRING && parsed.isJsonPrimitive() && parsed.getAsJsonPrimitive().isString()) {
+        final var text = new TextField(parsed.getAsString());
+        text.textProperty().addListener((o, a, b) -> value.set(new com.google.gson.JsonPrimitive(b).toString()));
         return text;
-    }
-    private String brief(final String value) {return value.length()>180?value.substring(0,180)+"... (full value in Raw JSON)":value;}
-    private void patch(final java.util.function.UnaryOperator<String> work) {
-        final long revision=session.revision(); final String current=raw.getText(); tasks.submit(()->work.apply(current),value->{if(alive && revision==session.revision()) raw.setText(value);},error->{if(alive) issues.setText(error.getMessage());});
-    }
-    private boolean canAuthor(final RecipeDefinition recipe) {
-        if(recipe==null)return true;
-        if(recipe.type().displayId().startsWith("gtceu:"))
-            return new GregTechIntegration().capabilities(integration).enabled("Visual Editing");
-        return recipe.type().location().flatMap(new dev.recipeeditor.integrations.ProjectRecipeAdapters().registry()::find).map(adapter->adapter.capabilities(recipe).supports(dev.recipeeditor.integrations.api.RecipeTypeCapabilities.Feature.CAN_EDIT)).orElse(true);
-    }
-    private void save() {save(()->{});}
-    private void save(final Runnable afterSave) {
-        if(migrationSaved || preview==null || !canAuthor(preview.validation().recipe()) || !preview.validation().valid() || !pendingAdvanced.isEmpty()) return;
-        final String text=raw.getText(), target=migrationId.getText(); saving=true; saveButton.setDisable(true);
-        final var catalog=machines;
-        tasks.submit(()->{
-            final var migration=checkMigration(text,target,catalog);
-            if(!migration.issues().isEmpty())throw new IllegalArgumentException(String.join("\n",migration.issues()));
-            final var valid=editor.validator().validate(migration.target(),text,session.source());
-            if(!valid.valid())throw new IllegalArgumentException(valid.issues().toString());
-            final boolean moved=!session.id().equals(migration.target());
-            if(moved && (!creating || editor.status(session.id())==RecipeModificationStatus.CREATED)) editor.migrate(session.id(),valid.recipe());
-            else if(creating && editor.effective().findById(session.id()).isEmpty()) editor.create(valid.recipe());
-            else editor.update(session.id(),valid.recipe());
-            return moved;
-        },moved->{saving=false;migrationSaved=moved;session.markSaved(text);validateDraft();notifications.show(NotificationBanner.Kind.SUCCESS,"Recipe saved to project memory. Use Save Project to persist it to disk.");afterSave.run();},error->{saving=false;issues.setText(error.getMessage());saveButton.setDisable(false);notifications.show(NotificationBanner.Kind.ERROR,"Recipe could not be saved. Review validation details.");});
-    }
-
-    private VBox slotLimits(final GregTechMachineCatalog.Machine machine,final RecipeDefinition recipe) {
-        final var container=new VBox(6);
-        final var json=new GregTechRecipeMapper().object(recipe.rawJson());
-        final var editing=new GregTechSlotEditing();
-        for(final String role:List.of("inputs","outputs"))for(final String capability:List.of("item","fluid")) {
-            final var max=machine.limits().get(role+"."+capability);
-            if(max==null)continue;
-            final var entries=json.path(role).path(capability);
-            final int count=entries.size();
-            final var slots=new FlowPane(4,4);
-            for(int i=0;i<Math.min(32,Math.max(count,max));i++) {
-                final int index=i;
-                final String initial=i<count?editing.flat(entries.get(i).path("content"),capability):"";
-                final var slot=new Button();
-                if(!initial.isEmpty())slot.setGraphic(new RecipeSlotView(RecipeSlotContent.parse(initial),discovery,textures,40,language));
-                else slot.setText(i<count?"Complex":"＋");
-                slot.setAccessibleText(role+" "+capability+" slot "+(i+1));
-                slot.setDisable(migrationSaved || i>count || i>=max || (i<count && initial.isBlank()));
-                slot.setOnAction(event->{
-                    if(!pendingAdvanced.isEmpty()){issues.setText("Apply or reset pending fields first.");return;}
-                    final var kind=capability.equals("fluid")?ResourceKind.FLUID:ResourceKind.ITEM;
-                    new IngredientPicker(getScene().getWindow(),discovery,kind,true,true,initial,language)
-                            .showAndWait().ifPresent(pick->patch(text->editing.replace(text,role,capability,index,max,pick.json(),pick.amount())));
-                });
-                final var cell=new VBox(2,slot);
-                if(i<count&&!migrationSaved) {
-                    final var remove=new Button("Remove");
-                    remove.setOnAction(event->{
-                        if(pendingAdvanced.isEmpty())patch(text->editing.remove(text,role,capability,index));
-                        else issues.setText("Apply or reset pending fields first.");
-                    });
-                    cell.getChildren().add(remove);
-                }
-                slots.getChildren().add(cell);
-            }
-            container.getChildren().addAll(new Label(role+" · "+capability+"   "+count+" / "+max),slots);
+      }
+      if (field.kind() == VanillaRecipeSchema.Kind.INTEGER && parsed.isJsonPrimitive() && parsed.getAsJsonPrimitive().isNumber()) {
+        final int number = parsed.getAsBigDecimal().intValueExact();
+        if (number > 0) {
+          final var spinner = new Spinner<Integer>(1, Integer.MAX_VALUE, number);
+          spinner.setEditable(true);
+          spinner.getEditor().textProperty().addListener((o, a, b) -> value.set(b));
+          spinner.valueProperty().addListener((o, a, b) -> value.set(b.toString()));
+          return spinner;
         }
-        return container;
+      }
+    } catch (RuntimeException malformed) {
+      // Keep invalid or unrecognized input visible so the user can repair it.
     }
+    final var text = new TextField(value.get());
+    text.textProperty().bindBidirectional(value);
+    return text;
+  }
+
+  private String brief(final String value) {
+    return value.length() > 180 ? value.substring(0, 180) + "... (full value in Raw JSON)" : value;
+  }
+
+  private void patch(final java.util.function.UnaryOperator<String> work) {
+    final long revision = session.revision();
+    final String current = raw.getText();
+    tasks.submit(() -> {
+      final var value = work.apply(current);
+      return new RecipeDiffService().compare(current, value).isEmpty() ? current : value;
+    }, value -> {
+      if (alive && revision == session.revision()) raw.setText(value);
+    }, error -> {
+      if (alive) issues.setText(error.getMessage());
+    });
+  }
+
+  private boolean canAuthor(final RecipeDefinition recipe) {
+    if (recipe == null) return true;
+    if (recipe.type().displayId().startsWith("gtceu:"))
+      return new GregTechIntegration().capabilities(integration).enabled("Visual Editing");
+    return recipe.type().location().flatMap(new dev.recipeeditor.integrations.ProjectRecipeAdapters().registry()::find).map(adapter -> adapter.capabilities(recipe).supports(dev.recipeeditor.integrations.api.RecipeTypeCapabilities.Feature.CAN_EDIT)).orElse(true);
+  }
+
+  private void save() {
+    save(saved);
+  }
+
+  private void save(final Runnable afterSave) {
+    if (saving || saveButton.isDisabled() || migrationSaved || preview == null || !canAuthor(preview.validation().recipe()) || !preview.validation().valid() || !pendingAdvanced.isEmpty())
+      return;
+    final String text = raw.getText(), target = migrationId.getText();
+    saving = true;
+    saveButton.setDisable(true);
+    final var catalog = machines;
+    tasks.submit(() -> {
+      final var migration = checkMigration(text, target, catalog);
+      if (!migration.issues().isEmpty()) throw new IllegalArgumentException(String.join("\n", migration.issues()));
+      final var valid = editor.validator().validate(migration.target(), text, session.source());
+      if (!valid.valid()) throw new IllegalArgumentException(valid.issues().toString());
+      final boolean moved = !session.id().equals(migration.target());
+      if (moved && (!creating || editor.status(session.id()) == RecipeModificationStatus.CREATED))
+        editor.migrate(session.id(), valid.recipe());
+      else if (creating && editor.effective().findById(session.id()).isEmpty()) editor.create(valid.recipe());
+      else editor.update(session.id(), valid.recipe());
+      return moved;
+    }, moved -> {
+      saving = false;
+      migrationSaved = moved;
+      session.markSaved(text);
+      logger.debug("Recipe draft saved: {}", session.id());
+      notifications.show(NotificationBanner.Kind.SUCCESS, "Recipe saved to project memory. Use Save Project to persist it to disk.");
+      afterSave.run();
+      if (alive) validateDraft();
+    }, error -> {
+      saving = false;
+      issues.setText(error.getMessage());
+      saveButton.setDisable(false);
+      notifications.show(NotificationBanner.Kind.ERROR, "Recipe could not be saved. Review validation details.");
+    });
+  }
+
+  static HBox typeSelector(final String current, final String language,
+                           final dev.recipeeditor.integrations.api.IntegrationContext context,
+                           final java.util.function.Consumer<String> change) {
+    final var format = new dev.recipeeditor.integrations.MinecraftCompatibilityRegistry()
+        .find(context.minecraftVersion()).filter(dev.recipeeditor.integrations.RecipeFormatAdapter::editingSupported);
+    if (format.isEmpty()) return null;
+    final var targets = new VanillaRecipeConversion(format.get().vanillaSchema()).targets(current);
+    if (targets.isEmpty()) return null;
+    final var picker = new ComboBox<String>();
+    picker.setId("recipe-type-selector");
+    picker.getItems().add(current);
+    picker.getItems().addAll(targets);
+    final var names = new RecipeTypeDisplayNameResolver();
+    picker.setConverter(new javafx.util.StringConverter<>() {
+      @Override
+      public String toString(final String type) {
+        return type == null ? "" : names.name(type, language);
+      }
+
+      @Override
+      public String fromString(final String text) {
+        return text;
+      }
+    });
+    picker.setValue(current);
+    picker.setOnAction(event -> {
+      final var target = picker.getValue();
+      if (target != null && !current.equals(target)) {
+        picker.setValue(current);
+        change.accept(target);
+      }
+    });
+    return new HBox(8, new Label("Recipe Type"), picker);
+  }
+
+  static HBox machineSelector(final String type, final List<GregTechMachineCatalog.Machine> machines,
+                              final dev.recipeeditor.integrations.api.IntegrationContext context,
+                              final java.util.function.Consumer<GregTechMachineCatalog.Machine> change) {
+    if (!"7.1.4".equals(context.mods().get("gtceu"))
+        || !"2001.6.4-build.120".equals(context.mods().get("kubejs"))) return null;
+    final var selected = ResourceLocation.parse(type);
+    final var exporter = new GregTechRecipeExporter();
+    final var targets = machines.stream().filter(machine -> machine.id().equals(selected)
+        || "7.1.4".equals(machine.observedVersion()) && !machine.limits().isEmpty()
+        && machine.schemaObserved()
+        && exporter.supportsMachine(machine.id().toString())).toList();
+    return targets.stream().noneMatch(machine -> machine.id().equals(selected)) || targets.size() < 2
+        ? null : new GregTechMachineSelector(targets, selected, change);
+  }
+
+  void convertMachine(final GregTechMachineCatalog.Machine machine) {
+    if (saving || !pendingAdvanced.isEmpty()) {
+      issues.setText("Apply pending recipe properties before converting.");
+      return;
+    }
+    if (!machine.schemaObserved()) {
+      issues.setText("The snapshot does not contain a verified KubeJS schema for " + machine.id());
+      return;
+    }
+    final var result = new RecipeTypeMigrationService().preview(raw.getText(), session.id(), machine, integration);
+    if (!result.compatible()) {
+      issues.setText(String.join("\n", result.issues()));
+      return;
+    }
+    raw.setText(result.json());
+  }
+
+  record MachineEdit(String role, String capability, int index, int limit, String initial, int circuit,
+                     GregTechSlotChance chance,
+                     boolean arrayFluid) {
+    String configurationPath() {
+      return "/" + role + "/" + capability + "/" + index + "/content/configuration";
+    }
+  }
+
+  static void configureMachineSlots(final RecipeLayoutRenderer view, final GregTechMachineCatalog.Machine machine,
+                                    final String raw, final java.util.function.BiConsumer<MachineEdit, Boolean> action) {
+    final var root = new GregTechRecipeMapper().object(raw);
+    final var slots = new GregTechSlotEditing();
+    view.machineSlots((slot, address) -> {
+      final String role = switch (address.group()) {
+        case "Item inputs", "Fluid inputs" -> "inputs";
+        case "Item outputs", "Fluid outputs" -> "outputs";
+        default -> "";
+      };
+      if (role.isEmpty() || address.index() < 0) return;
+      final String capability = address.group().startsWith("Item ") ? "item" : "fluid";
+      final int index = address.index(), limit = machine.limits().getOrDefault(role + "." + capability, 0);
+      final var entries = root.path(role).path(capability);
+      if (index >= limit || index > entries.size()) return;
+      final var wrapper = entries.path(index);
+      final var content = wrapper.path("content");
+      final var circuit = GregTechCircuit.TYPE.equals(content.path("type").asText())
+          ? new GregTechCircuit().configuration(content) : OptionalInt.empty();
+      final String initial = slots.flat(content, capability);
+      if (index < entries.size() && initial.isEmpty() && circuit.isEmpty()) return;
+      final var chance = GregTechSlotChance.inspect(machine.observedVersion(), role.equals("inputs"), wrapper).orElse(null);
+      final var edit = new MachineEdit(role, capability, index, limit, initial, circuit.orElse(-1), chance,
+          index == entries.size() && "7.5.3".equals(machine.observedVersion()));
+      slot.editable(() -> action.accept(edit, false),
+          index < entries.size() && circuit.isEmpty() ? () -> action.accept(edit, true) : null);
+    });
+  }
+
+  void editMachineSlot(final MachineEdit slot, final boolean clear) {
+    if (saving || !pendingAdvanced.isEmpty()) {
+      issues.setText("Apply pending recipe properties first.");
+      return;
+    }
+    final var editing = new GregTechSlotEditing();
+    if (clear) {
+      patch(rawJson -> editing.remove(rawJson, slot.role(), slot.capability(), slot.index()));
+      return;
+    }
+    if (slot.circuit() >= 0) {
+      final var dialog = new Dialog<Integer>();
+      dialog.initOwner(getScene().getWindow());
+      dialog.setTitle("Integrated Circuit configuration");
+      new UiTheme().apply(dialog.getDialogPane());
+      final var value = new Spinner<Integer>(GregTechCircuit.MIN, GregTechCircuit.MAX, slot.circuit());
+      dialog.getDialogPane().setContent(value);
+      dialog.getDialogPane().getButtonTypes().setAll(ButtonType.OK, ButtonType.CANCEL);
+      dialog.setResultConverter(button -> button == ButtonType.OK ? value.getValue() : null);
+      dialog.showAndWait().ifPresent(selected -> patch(text -> new GregTechRecipeEditing()
+          .replace(text, slot.configurationPath(), selected.toString())));
+      return;
+    }
+    final var kind = slot.capability().equals("fluid") ? ResourceKind.FLUID : ResourceKind.ITEM;
+    logger.debug("GregTech visual slot editor opened: {} {}.{}[{}]", session.id(), slot.role(), slot.capability(), slot.index());
+    new IngredientPicker(getScene().getWindow(), discovery, kind, slot.role().equals("inputs"), true, slot.initial(), language, slot.chance())
+        .showAndWait().ifPresent(pick -> patch(text -> {
+          final var reference = (com.fasterxml.jackson.databind.node.ObjectNode) new GregTechRecipeMapper().object(pick.json()).deepCopy();
+          reference.remove("amount");
+          if (pick.chance() != null) logger.debug("GregTech slot chance updated: {} {}.{}[{}] {} {}% boost={}",
+              session.id(), slot.role(), slot.capability(), slot.index(), pick.chance().mode(), pick.chance().percent(), pick.chance().boost());
+          return editing.replace(text, slot.role(), slot.capability(), slot.index(), slot.limit(), reference.toString(), pick.amount(), pick.chance(), slot.arrayFluid());
+        }));
+  }
+
+  void convertType(final String target) {
+    if (saving || !pendingAdvanced.isEmpty()) {
+      issues.setText("Apply pending recipe properties before converting.");
+      return;
+    }
+    if (!alive || getScene() == null) return;
+    final var owner = getScene().getWindow();
+    final String original = raw.getText();
+    try {
+      logger.debug("Recipe conversion started: {} {} -> {}", session.id(), forms.type(original), target);
+      final var inputs = conversion.inputs(original);
+      int chosen = -1;
+      if (conversion.needsInputChoice(target, inputs)) {
+        logger.debug("Recipe conversion requires user input: {} -> {}", session.id(), target);
+        final var options = new ArrayList<String>();
+        for (int index = 0; index < inputs.size(); index++) options.add((index + 1) + " · " + inputs.get(index));
+        final var choose = new ChoiceDialog<String>(null, options);
+        choose.initOwner(owner);
+        new UiTheme().apply(choose.getDialogPane());
+        choose.setTitle("Convert Recipe");
+        choose.setHeaderText(target + " has one input slot");
+        choose.setContentText("Input to keep:");
+        final var accept = choose.getDialogPane().lookupButton(ButtonType.OK);
+        accept.disableProperty().bind(choose.selectedItemProperty().isNull());
+        final var selected = choose.showAndWait();
+        if (!alive || selected.isEmpty()) return;
+        chosen = options.indexOf(selected.orElseThrow());
+      }
+      final var converted = conversion.preview(original, target, chosen);
+      if (!converted.unmapped().isEmpty()) {
+        final var apply = new ButtonType("Apply Conversion", ButtonBar.ButtonData.OK_DONE);
+        final var confirm = new UiTheme().apply(new Alert(Alert.AlertType.CONFIRMATION,
+            "From " + forms.type(original) + " to " + target + "\n\nWill not be carried over:\n" +
+                String.join("\n", converted.unmapped()), apply, ButtonType.CANCEL));
+        confirm.initOwner(owner);
+        confirm.setTitle("Confirm Conversion");
+        if (confirm.showAndWait().orElse(ButtonType.CANCEL) != apply || !alive) return;
+      }
+      raw.setText(converted.json());
+    } catch (IllegalArgumentException invalid) {
+      issues.setText(invalid.getMessage());
+    }
+  }
+
+  private VBox slotLimits(final GregTechMachineCatalog.Machine machine, final RecipeDefinition recipe) {
+    final var container = new VBox(6);
+    final var json = new GregTechRecipeMapper().object(recipe.rawJson());
+    for (final String role : List.of("inputs", "outputs"))
+      for (final String capability : List.of("item", "fluid")) {
+        final var max = machine.limits().get(role + "." + capability);
+        if (max == null) continue;
+        final var entries = json.path(role).path(capability);
+        final int count = entries.size();
+        if (migrationSaved || count >= max) continue;
+        final var slot = new RecipeSlotView(RecipeSlotContent.parse(""), discovery, textures, slotSize, language);
+        final String label = "Add " + capability + " " + (role.equals("inputs") ? "input" : "output");
+        slot.setAccessibleText(label);
+        final var chance = GregTechSlotChance.inspect(machine.observedVersion(), role.equals("inputs"), entries.path(count)).orElse(null);
+        slot.editable(() -> editMachineSlot(new MachineEdit(role, capability, count, max, "", -1, chance,
+            "7.5.3".equals(machine.observedVersion())), false), null);
+        container.getChildren().add(new HBox(8, slot, new Label(label)));
+      }
+    return container;
+  }
 }

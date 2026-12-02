@@ -1,8 +1,11 @@
 package dev.recipeeditor.recipeanalyzer.conflict;
 
 import dev.recipeeditor.recipeanalyzer.api.*;
-import dev.recipeeditor.recipeanalyzer.graph.*;
-import dev.recipeeditor.recipeanalyzer.model.*;
+import dev.recipeeditor.recipeanalyzer.graph.AnalysisTagResolver;
+import dev.recipeeditor.recipeanalyzer.graph.NodeKey;
+import dev.recipeeditor.recipeanalyzer.model.CanonicalJson;
+import dev.recipeeditor.recipeanalyzer.model.RecipeFacts;
+
 import java.util.*;
 
 public final class RecipeConflictAnalyzer implements RecipeAnalyzer {
@@ -106,8 +109,8 @@ public final class RecipeConflictAnalyzer implements RecipeAnalyzer {
                   rule.confirmedOverlap() && !match.uncertain(),
                   rule.evidence()
                       + (match.uncertain()
-                          ? "; unresolved/static tag evidence limits certainty"
-                          : ""));
+                      ? "; unresolved/static tag evidence limits certainty"
+                      : ""));
           if (result.confirmedOverlap()) confirmed++;
           else potential++;
           out.add(overlap(groupPair, result, context));
@@ -174,9 +177,9 @@ public final class RecipeConflictAnalyzer implements RecipeAnalyzer {
     if (matching.size() > 1) throw new IllegalArgumentException("Ambiguous conflict strategies");
     return matching.isEmpty()
         ? new RecipeConflictStrategy.Assessment(
-            false,
-            "No verified selection strategy for this type; overlapping declarations are not a"
-                + " confirmed machine conflict")
+        false,
+        "No verified selection strategy for this type; overlapping declarations are not a"
+            + " confirmed machine conflict")
         : matching.getFirst().assess(recipes);
   }
 

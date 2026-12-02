@@ -155,6 +155,9 @@ tasks.register("releaseWindows") {
 // Independent ForgeGradle 6 / Gradle 8.8 build; never evaluated by the desktop Gradle 9 build.
 val companionVersion = providers.gradleProperty("companionVersion").get()
 val companionArtifact = layout.projectDirectory.file("minecraft-companions/forge-1.20.1/build/libs/mre_companion-forge-1.20.1-$companionVersion.jar")
+val neoCompanionVersion = providers.gradleProperty("neoForgeCompanionVersion").get()
+val neoCompanionArtifact = layout.projectDirectory.file(
+    "minecraft-companions/neoforge-1.21.1/build/libs/mre_companion-neoforge-1.21.1-$neoCompanionVersion.jar")
 tasks.register<Exec>("buildCompanion") {
     group = "build"
     description = "Builds the installable Minecraft 1.20.1 Forge Companion with Java 17."
@@ -174,12 +177,43 @@ tasks.register<Exec>("buildCompanion") {
     }
 }
 
+tasks.register<Exec>("buildNeoForgeCompanion") {
+    group = "build"
+    description = "Builds the installable Minecraft 1.21.1 NeoForge Companion with Java 21."
+    commandLine("cmd", "/d", "/c", "gradlew.bat", "-p", "minecraft-companions/neoforge-1.21.1", "build")
+    if (gradle.startParameter.isOffline) args("--offline")
+    doLast {
+        ZipFile(neoCompanionArtifact.asFile).use { jar ->
+            check(jar.getEntry("META-INF/neoforge.mods.toml") != null)
+            check(jar.getEntry("dev/recipeeditor/neoforge/ClientInventoryCapture.class") != null)
+        }
+    }
+}
+
 val stageCompanion by tasks.registering(Sync::class) {
     group = "distribution"
-    description = "Stages the current Forge Companion beside the desktop distribution."
-    dependsOn("buildCompanion")
-    from(companionArtifact)
-    into(layout.buildDirectory.dir("distributions/companion"))
+    description = "Stages installable Companion JARs and their checksum manifest."
+    dependsOn("buildCompanion", "buildNeoForgeCompanion")
+    from(companionArtifact) { into("forge/1.20.1") }
+    from(neoCompanionArtifact) { into("neoforge/1.21.1") }
+    val staged = layout.buildDirectory.dir("distributions/companion")
+    into(staged)
+    val protocol = providers.gradleProperty("protocolVersion")
+    inputs.property("protocolVersion", protocol)
+    doLast {
+        fun record(minecraft: String, loader: String, loaderPrefix: String, version: String, javaMajor: Int, file: File): String {
+            val hash = file.inputStream().use { input ->
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                java.security.DigestInputStream(input, digest).use { it.transferTo(java.io.OutputStream.nullOutputStream()) }
+                java.util.HexFormat.of().formatHex(digest.digest())
+            }
+            val relative = "${loader.lowercase(java.util.Locale.ROOT)}/$minecraft/${file.name}"
+            return """{"minecraftVersion":"$minecraft","loader":"$loader","loaderVersionPrefix":"$loaderPrefix","companionVersion":"$version","protocolVersion":${protocol.get()},"javaVersion":$javaMajor,"artifact":"$relative","sha256":"$hash"}"""
+        }
+        val forge = record("1.20.1", "FORGE", "47.", companionVersion, 17, companionArtifact.asFile)
+        val neo = record("1.21.1", "NEOFORGE", "21.1.", neoCompanionVersion, 21, neoCompanionArtifact.asFile)
+        staged.get().file("companion-manifest.json").asFile.writeText("""{"schemaVersion":1,"companions":[$forge,$neo]}""" + "\n")
+    }
 }
 
 

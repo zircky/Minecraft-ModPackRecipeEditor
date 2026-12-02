@@ -1,10 +1,13 @@
 package dev.recipeeditor.recipeanalyzer.model;
 
 import dev.recipeeditor.recipeanalyzer.graph.NodeKey;
-import java.math.BigDecimal;
-import java.util.*;
 
-/** Recursive AND-slot/OR-choice operand. Unknown quantities are null, not fabricated defaults. */
+import java.math.BigDecimal;
+import java.util.List;
+
+/**
+ * Recursive AND-slot/OR-choice operand. Unknown quantities are null, not fabricated defaults.
+ */
 public record DependencyIngredient(
     NodeKey resource,
     BigDecimal quantity,

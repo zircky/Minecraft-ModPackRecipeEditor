@@ -1,104 +1,147 @@
 package dev.recipeeditor.ui;
 
-import dev.recipeeditor.registry.*;
-import java.io.ByteArrayInputStream;
-import java.nio.file.Path;
-import java.util.function.*;
+import dev.recipeeditor.registry.DiscoveryConfidence;
+import dev.recipeeditor.registry.RegistryEntry;
+import dev.recipeeditor.registry.ResourceVisual;
+import dev.recipeeditor.registry.TextureResourceService;
 import javafx.application.Platform;
-import javafx.scene.control.*;
-import javafx.scene.image.*;
+import javafx.scene.control.Label;
+import javafx.scene.control.Tooltip;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
 import javafx.scene.layout.StackPane;
 
-/** Loads only mounted resource cells, sharing the application's bounded texture worker/cache. */
+import java.io.ByteArrayInputStream;
+import java.nio.file.Path;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+
+/**
+ * Loads only mounted resource cells, sharing the application's bounded texture worker/cache.
+ */
 final class ResourcePreview extends StackPane {
-    ResourcePreview(final ResourceVisual visual,final Path root,final TextureResourceService textures,
-            final int size,final BooleanSupplier current,final Consumer<TextureResourceService.Preview> completed) {
-        setMinSize(size,size);setPrefSize(size,size);setMaxSize(size,size);
-        final var placeholder=new Label("?");getChildren().add(placeholder);
-        Tooltip.install(this,new Tooltip(visual.status()+"\n"+visual.explanation()));
-        sceneProperty().addListener((observable,oldScene,newScene)->{
-            if(newScene!=null)load(visual,root,textures,size,current,completed);
-        });
-    }
-    private java.util.concurrent.CompletableFuture<?> inventoryTask;
-    private java.util.concurrent.CompletableFuture<?> decodeTask;
-    private javafx.beans.InvalidationListener inventoryListener;
-    private final javafx.beans.property.ReadOnlyObjectWrapper<dev.recipeeditor.companionprotocol.ItemPreviewResponse.LocalizedName> localizedName=new javafx.beans.property.ReadOnlyObjectWrapper<>();
-    javafx.beans.property.ReadOnlyObjectProperty<dev.recipeeditor.companionprotocol.ItemPreviewResponse.LocalizedName> localizedName(){return localizedName.getReadOnlyProperty();}
-    void localize(final Label label,final String language,final String suffix){
-        final String fallback=label.getText();
-        localizedName.addListener((observable,old,name)->label.setText(name!=null&&name.language().equals(language)?name.displayName()+suffix:fallback));
-    }
-    ResourcePreview(final RegistryEntry entry,final dev.recipeeditor.recipeengine.DiscoveryResult discovery,final TextureResourceService textures,
-            final int size,final BooleanSupplier current,final Consumer<TextureResourceService.Preview> completed){this(entry,discovery,textures,size,current,completed,"");}
-    ResourcePreview(final RegistryEntry entry,final dev.recipeeditor.recipeengine.DiscoveryResult discovery,final TextureResourceService textures,
-            final int size,final BooleanSupplier current,final Consumer<TextureResourceService.Preview> completed,final String nbt){
-        this(entry,discovery,textures,size,current,completed,nbt,true);
-    }
-    ResourcePreview(final RegistryEntry entry,final dev.recipeeditor.recipeengine.DiscoveryResult discovery,final TextureResourceService textures,
-            final int size,final BooleanSupplier current,final Consumer<TextureResourceService.Preview> completed,final String nbt,final boolean allowClient){
-        getProperties().put("inventory.registry.status",entry.confidence()==DiscoveryConfidence.CONFIRMED_BY_RUNTIME?"REGISTRY_CONFIRMED":"STATIC_CANDIDATE");
-        final var placeholder=new Label("?");
-        final var imageView=view(null,size);
-        final var tooltip=new Tooltip();
-        Tooltip.install(this,tooltip);
-        getStyleClass().add("inventory-preview");setMinSize(size,size);setPrefSize(size,size);setMaxSize(size,size);getChildren().add(placeholder);
-        final var provider=dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared();
-        final Runnable refresh=()->{
-            if(getScene()==null||!current.getAsBoolean())return;if(inventoryTask!=null)inventoryTask.cancel(false);
-            if(decodeTask!=null)decodeTask.cancel(false);
-            if(!"PREVIEW_AVAILABLE".equals(getProperties().get("inventory.preview.status"))){
-                getProperties().remove("inventory.preview");
-                getProperties().put("inventory.preview.status","PREVIEW_REQUESTED");
-            }
-            final var task=allowClient?provider.preview(entry,discovery.registry(),discovery.selectedRoot(),size,nbt)
-                    :provider.previewOffline(entry,discovery.registry(),discovery.selectedRoot(),size,nbt);
-            inventoryTask=task;
-            task.whenComplete((image,error)->Platform.runLater(()->{
-                if(inventoryTask!=task||getScene()==null||!current.getAsBoolean()||task.isCancelled())return;
-                final byte[] png=image==null?new byte[0]:image.png();final String diagnostic=image==null?"Inventory preview timed out or was cancelled":image.source()+": "+image.diagnostic();
-                final var decoding=provider.decodePreview(png,size);
-                decodeTask=decoding;
-                decoding.whenComplete((decoded,problem)->Platform.runLater(()->{
-                    if(inventoryTask!=task||decodeTask!=decoding||getScene()==null||!current.getAsBoolean()||decoding.isCancelled())return;
-                    final boolean valid=decoded!=null&&!decoded.isError();
-                    getProperties().put("inventory.preview",image);
-                    localizedName.set(image==null?null:image.localizedName());
-                    getProperties().put("inventory.preview.status",valid?"PREVIEW_AVAILABLE":"PREVIEW_FAILED");
-                    imageView.setImage(valid?decoded:null);
-                    getChildren().setAll(valid?imageView:placeholder);
-                    tooltip.setText(diagnostic);
-                    completed.accept(new TextureResourceService.Preview(png,valid?ResourceVisual.Status.READY:ResourceVisual.Status.RENDERING_UNSUPPORTED,diagnostic));
-                }));
-            }));
-        };
-        inventoryListener=observable->refresh.run();final var weak=new javafx.beans.WeakInvalidationListener(inventoryListener);
-        sceneProperty().addListener((observable,oldScene,newScene)->{
-            if(oldScene!=null)provider.revisionProperty().removeListener(weak);
-            if(newScene!=null){provider.revisionProperty().addListener(weak);refresh.run();}
-            else{
-                if(inventoryTask!=null)inventoryTask.cancel(false);
-                if(decodeTask!=null)decodeTask.cancel(false);
-            }
-        });
-    }
-    private void load(final ResourceVisual visual,final Path root,final TextureResourceService textures,
-            final int size,final BooleanSupplier current,final Consumer<TextureResourceService.Preview> completed) {
-        textures.previewAsync(visual,root).thenAccept(preview->{
-            final byte[] bytes=preview.png();
-            final var image=bytes.length==0?null:new Image(new ByteArrayInputStream(bytes),size,size,true,false);
-            Platform.runLater(()->{
-                if(!current.getAsBoolean())return;
-                Tooltip.install(this,new Tooltip(preview.status()+"\n"+preview.explanation()));
-                if(image!=null&&!image.isError())getChildren().setAll(view(image,size));
-                completed.accept(preview);
-            });
-        });
-    }
-    private ImageView view(final Image image,final int size){
-        final var node=new ImageView(image);
-        node.setFitWidth(size);node.setFitHeight(size);
-        node.setPreserveRatio(true);node.setSmooth(false);
-        return node;
-    }
+  ResourcePreview(final ResourceVisual visual, final Path root, final TextureResourceService textures,
+                  final int size, final BooleanSupplier current, final Consumer<TextureResourceService.Preview> completed) {
+    setMinSize(size, size);
+    setPrefSize(size, size);
+    setMaxSize(size, size);
+    final var placeholder = new Label("?");
+    getChildren().add(placeholder);
+    Tooltip.install(this, new Tooltip(visual.status() + "\n" + visual.explanation()));
+    sceneProperty().addListener((observable, oldScene, newScene) -> {
+      if (newScene != null) load(visual, root, textures, size, current, completed);
+    });
+  }
+
+  private java.util.concurrent.CompletableFuture<?> inventoryTask;
+  private java.util.concurrent.CompletableFuture<?> decodeTask;
+  private javafx.beans.InvalidationListener inventoryListener;
+  private final javafx.beans.property.ReadOnlyObjectWrapper<dev.recipeeditor.companionprotocol.ItemPreviewResponse.LocalizedName> localizedName = new javafx.beans.property.ReadOnlyObjectWrapper<>();
+
+  javafx.beans.property.ReadOnlyObjectProperty<dev.recipeeditor.companionprotocol.ItemPreviewResponse.LocalizedName> localizedName() {
+    return localizedName.getReadOnlyProperty();
+  }
+
+  void localize(final Label label, final String language, final String suffix) {
+    final String fallback = label.getText();
+    localizedName.addListener((observable, old, name) -> label.setText(name != null && name.language().equals(language) ? name.displayName() + suffix : fallback));
+  }
+
+  ResourcePreview(final RegistryEntry entry, final dev.recipeeditor.recipeengine.DiscoveryResult discovery, final TextureResourceService textures,
+                  final int size, final BooleanSupplier current, final Consumer<TextureResourceService.Preview> completed) {
+    this(entry, discovery, textures, size, current, completed, "");
+  }
+
+  ResourcePreview(final RegistryEntry entry, final dev.recipeeditor.recipeengine.DiscoveryResult discovery, final TextureResourceService textures,
+                  final int size, final BooleanSupplier current, final Consumer<TextureResourceService.Preview> completed, final String nbt) {
+    this(entry, discovery, textures, size, current, completed, nbt, true);
+  }
+
+  ResourcePreview(final RegistryEntry entry, final dev.recipeeditor.recipeengine.DiscoveryResult discovery, final TextureResourceService textures,
+                  final int size, final BooleanSupplier current, final Consumer<TextureResourceService.Preview> completed, final String nbt, final boolean allowClient) {
+    this(entry, discovery, textures, size, current, completed, nbt, "", allowClient);
+  }
+
+  ResourcePreview(final RegistryEntry entry, final dev.recipeeditor.recipeengine.DiscoveryResult discovery, final TextureResourceService textures,
+                  final int size, final BooleanSupplier current, final Consumer<TextureResourceService.Preview> completed,
+                  final String nbt, final String components, final boolean allowClient) {
+    getProperties().put("inventory.registry.status", entry.confidence() == DiscoveryConfidence.CONFIRMED_BY_RUNTIME ? "REGISTRY_CONFIRMED" : "STATIC_CANDIDATE");
+    final var placeholder = new Label("?");
+    final var imageView = view(null, size);
+    final var tooltip = new Tooltip();
+    Tooltip.install(this, tooltip);
+    getStyleClass().add("inventory-preview");
+    setMinSize(size, size);
+    setPrefSize(size, size);
+    setMaxSize(size, size);
+    getChildren().add(placeholder);
+    final var provider = dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared();
+    final Runnable refresh = () -> {
+      if (getScene() == null || !current.getAsBoolean()) return;
+      if (inventoryTask != null) inventoryTask.cancel(false);
+      if (decodeTask != null) decodeTask.cancel(false);
+      if (!"PREVIEW_AVAILABLE".equals(getProperties().get("inventory.preview.status"))) {
+        getProperties().remove("inventory.preview");
+        getProperties().put("inventory.preview.status", "PREVIEW_REQUESTED");
+      }
+      final var task = !components.isEmpty() ? provider.previewComponents(entry, discovery.registry(), discovery.selectedRoot(), size, components, allowClient)
+          : allowClient ? provider.preview(entry, discovery.registry(), discovery.selectedRoot(), size, nbt)
+          : provider.previewOffline(entry, discovery.registry(), discovery.selectedRoot(), size, nbt);
+      inventoryTask = task;
+      task.whenComplete((image, error) -> Platform.runLater(() -> {
+        if (inventoryTask != task || getScene() == null || !current.getAsBoolean() || task.isCancelled()) return;
+        final byte[] png = image == null ? new byte[0] : image.png();
+        final String diagnostic = image == null ? "Inventory preview timed out or was cancelled" : image.source() + ": " + image.diagnostic();
+        final var decoding = provider.decodePreview(png, size);
+        decodeTask = decoding;
+        decoding.whenComplete((decoded, problem) -> Platform.runLater(() -> {
+          if (inventoryTask != task || decodeTask != decoding || getScene() == null || !current.getAsBoolean() || decoding.isCancelled())
+            return;
+          final boolean valid = decoded != null && !decoded.isError();
+          getProperties().put("inventory.preview", image);
+          localizedName.set(image == null ? null : image.localizedName());
+          getProperties().put("inventory.preview.status", valid ? "PREVIEW_AVAILABLE" : "PREVIEW_FAILED");
+          imageView.setImage(valid ? decoded : null);
+          getChildren().setAll(valid ? imageView : placeholder);
+          tooltip.setText(diagnostic);
+          completed.accept(new TextureResourceService.Preview(png, valid ? ResourceVisual.Status.READY : ResourceVisual.Status.RENDERING_UNSUPPORTED, diagnostic));
+        }));
+      }));
+    };
+    inventoryListener = observable -> refresh.run();
+    final var weak = new javafx.beans.WeakInvalidationListener(inventoryListener);
+    sceneProperty().addListener((observable, oldScene, newScene) -> {
+      if (oldScene != null) provider.revisionProperty().removeListener(weak);
+      if (newScene != null) {
+        provider.revisionProperty().addListener(weak);
+        refresh.run();
+      } else {
+        if (inventoryTask != null) inventoryTask.cancel(false);
+        if (decodeTask != null) decodeTask.cancel(false);
+      }
+    });
+  }
+
+  private void load(final ResourceVisual visual, final Path root, final TextureResourceService textures,
+                    final int size, final BooleanSupplier current, final Consumer<TextureResourceService.Preview> completed) {
+    textures.previewAsync(visual, root).thenAccept(preview -> {
+      final byte[] bytes = preview.png();
+      final var image = bytes.length == 0 ? null : new Image(new ByteArrayInputStream(bytes), size, size, true, false);
+      Platform.runLater(() -> {
+        if (!current.getAsBoolean()) return;
+        Tooltip.install(this, new Tooltip(preview.status() + "\n" + preview.explanation()));
+        if (image != null && !image.isError()) getChildren().setAll(view(image, size));
+        completed.accept(preview);
+      });
+    });
+  }
+
+  private ImageView view(final Image image, final int size) {
+    final var node = new ImageView(image);
+    node.setFitWidth(size);
+    node.setFitHeight(size);
+    node.setPreserveRatio(true);
+    node.setSmooth(false);
+    return node;
+  }
 }

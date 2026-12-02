@@ -1,0 +1,94 @@
+package dev.recipeeditor.neoforge;
+
+import dev.recipeeditor.companionprotocol.RuntimeData.Kind;
+import dev.recipeeditor.companionprotocol.RuntimeData.Tag;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.level.material.FlowingFluid;
+
+import java.util.*;
+import java.util.function.Consumer;
+
+final class RegistryCollector {
+  void schedule(final MinecraftServer server, final List<Runnable> jobs,
+                final Consumer<dev.recipeeditor.companionprotocol.RuntimeData.Registry> output,
+                final Consumer<Tag> tags, final Map<String, Map<String, String>> names) {
+    final var blocksWithItems = new HashSet<Block>();
+    final var registry = server.registryAccess();
+    final var items = registry.registryOrThrow(Registries.ITEM);
+    final var blocks = registry.registryOrThrow(Registries.BLOCK);
+    final var fluids = registry.registryOrThrow(Registries.FLUID);
+    items.forEach(item -> {
+      if (item instanceof BlockItem blockItem) blocksWithItems.add(blockItem.getBlock());
+    });
+    items.forEach(item -> jobs.add(() -> {
+      final var data = new HashMap<String, String>();
+      data.put("localizationKey", item.getDescriptionId());
+      data.put("blockItem", Boolean.toString(item instanceof BlockItem));
+      if (item instanceof BlockItem blockItem) data.put("blockId", blocks.getKey(blockItem.getBlock()).toString());
+      row(output, names, Kind.ITEM, items, item, item.getDescription().getString(), data, Map.of());
+    }));
+    blocks.forEach(block -> jobs.add(() -> {
+      final var properties = new TreeMap<String, List<String>>();
+      for (final var property : block.getStateDefinition().getProperties()) {
+        properties.put(property.getName(), values(property));
+      }
+      row(output, names, Kind.BLOCK, blocks, block, block.getName().getString(),
+          Map.of("localizationKey", block.getDescriptionId(),
+              "hasBlockItem", Boolean.toString(blocksWithItems.contains(block))), properties);
+    }));
+    fluids.forEach(fluid -> jobs.add(() -> {
+      final var data = new HashMap<String, String>();
+      if (fluid instanceof FlowingFluid flowing) {
+        data.put("source", Boolean.toString(flowing.getSource() == fluid));
+        data.put("flowing", Boolean.toString(flowing.getFlowing() == fluid));
+        data.put("sourceFluid", fluids.getKey(flowing.getSource()).toString());
+        data.put("flowingFluid", fluids.getKey(flowing.getFlowing()).toString());
+      }
+      final var description = fluid.getFluidType().getDescription();
+      if (description.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents text) {
+        data.put("localizationKey", text.getKey());
+      }
+      row(output, names, Kind.FLUID, fluids, fluid, description.getString(), data, Map.of());
+    }));
+    metadata(BuiltInRegistries.RECIPE_TYPE, Kind.RECIPE_TYPE, jobs, output);
+    metadata(BuiltInRegistries.RECIPE_SERIALIZER, Kind.RECIPE_SERIALIZER, jobs, output);
+    tags(items, Kind.ITEM, jobs, tags);
+    tags(blocks, Kind.BLOCK, jobs, tags);
+    tags(fluids, Kind.FLUID, jobs, tags);
+  }
+
+  private <T> void row(final Consumer<dev.recipeeditor.companionprotocol.RuntimeData.Registry> output,
+                       final Map<String, Map<String, String>> names, final Kind kind, final Registry<T> registry,
+                       final T value, final String name, final Map<String, String> extras,
+                       final Map<String, List<String>> states) {
+    final var id = Objects.requireNonNull(registry.getKey(value));
+    final var data = new TreeMap<>(extras);
+    data.put("namespace", id.getNamespace());
+    data.putAll(names.getOrDefault(kind + ":" + id, Map.of()));
+    final var display = data.getOrDefault("name." + data.getOrDefault("runtimeNameLanguage", ""), name);
+    output.accept(new dev.recipeeditor.companionprotocol.RuntimeData.Registry(kind, id.toString(),
+        display, value.getClass().getName(), data, states));
+  }
+
+  private <T> void metadata(final Registry<T> registry, final Kind kind, final List<Runnable> jobs,
+                            final Consumer<dev.recipeeditor.companionprotocol.RuntimeData.Registry> output) {
+    registry.forEach(value -> jobs.add(() -> row(output, Map.of(), kind, registry, value,
+        registry.getKey(value).toString(), Map.of(), Map.of())));
+  }
+
+  private <T> void tags(final Registry<T> registry, final Kind kind, final List<Runnable> jobs,
+                        final Consumer<Tag> output) {
+    registry.getTags().forEach(pair -> jobs.add(() -> output.accept(new Tag(kind, pair.getFirst().location().toString(),
+        pair.getSecond().stream().map(holder -> registry.getKey(holder.value()).toString()).sorted().toList()))));
+  }
+
+  private <T extends Comparable<T>> List<String> values(final Property<T> property) {
+    return property.getPossibleValues().stream().map(property::getName).toList();
+  }
+}

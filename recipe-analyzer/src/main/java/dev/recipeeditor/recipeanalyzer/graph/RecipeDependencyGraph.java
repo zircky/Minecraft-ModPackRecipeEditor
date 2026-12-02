@@ -1,6 +1,7 @@
 package dev.recipeeditor.recipeanalyzer.graph;
 
 import dev.recipeeditor.recipeanalyzer.api.AnalysisDiagnostic;
+
 import java.util.*;
 
 /**

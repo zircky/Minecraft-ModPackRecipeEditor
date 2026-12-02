@@ -2,7 +2,9 @@ package dev.recipeeditor.recipeanalyzer.api;
 
 import java.time.Duration;
 
-/** Explicit safety budgets, not promises about modpack performance. */
+/**
+ * Explicit safety budgets, not promises about modpack performance.
+ */
 public record AnalysisSettings(
     int maxRecipes,
     int maxNodes,

@@ -1,14 +1,21 @@
 package dev.recipeeditor.recipeanalyzer;
 
-import static org.junit.jupiter.api.Assertions.*;
-
-import dev.recipeeditor.recipeanalyzer.api.*;
-import dev.recipeeditor.recipeanalyzer.conflict.*;
-import dev.recipeeditor.recipeanalyzer.graph.*;
-import dev.recipeeditor.recipeengine.editor.*;
-import dev.recipeeditor.registry.*;
-import java.util.*;
+import dev.recipeeditor.recipeanalyzer.api.AnalysisContext;
+import dev.recipeeditor.recipeanalyzer.api.AnalysisSettings;
+import dev.recipeeditor.recipeanalyzer.api.DefaultAnalyzers;
+import dev.recipeeditor.recipeanalyzer.conflict.DuplicateRecipeDetector;
+import dev.recipeeditor.recipeanalyzer.graph.RecipeGraphIndex;
+import dev.recipeeditor.recipeengine.editor.RecipeChangeSet;
+import dev.recipeeditor.recipeengine.editor.RecipeEditorService;
+import dev.recipeeditor.recipeengine.editor.RecipeValidator;
+import dev.recipeeditor.registry.RegistryIndex;
+import dev.recipeeditor.registry.TagIndex;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 final class AnalysisFrameworkTest {
   private final AnalysisFixtures f = new AnalysisFixtures();

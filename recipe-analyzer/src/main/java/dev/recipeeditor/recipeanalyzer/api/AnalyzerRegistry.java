@@ -2,7 +2,9 @@ package dev.recipeeditor.recipeanalyzer.api;
 
 import java.util.*;
 
-/** Independent passes share a captured context/dataset; the registry performs no UI or file IO. */
+/**
+ * Independent passes share a captured context/dataset; the registry performs no UI or file IO.
+ */
 public final class AnalyzerRegistry {
   private final Map<String, RecipeAnalyzer> analyzers = new LinkedHashMap<>();
 

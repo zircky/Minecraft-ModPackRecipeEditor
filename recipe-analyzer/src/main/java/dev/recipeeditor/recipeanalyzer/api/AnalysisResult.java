@@ -1,7 +1,8 @@
 package dev.recipeeditor.recipeanalyzer.api;
 
 import java.time.Instant;
-import java.util.*;
+import java.util.List;
+import java.util.Map;
 
 /**
  * complete means the requested pass finished within its budgets, never that a modpack is fully

@@ -1,13 +1,21 @@
 package dev.recipeeditor.recipeanalyzer.model;
 
-import dev.recipeeditor.companionprotocol.*;
+import dev.recipeeditor.companionprotocol.ProtocolCodec;
+import dev.recipeeditor.companionprotocol.RuntimeData;
 import dev.recipeeditor.integrations.ProjectRecipeParsers;
 import dev.recipeeditor.integrations.api.SupportLevel;
-import dev.recipeeditor.integrations.gregtech.*;
-import dev.recipeeditor.recipeanalyzer.api.*;
-import dev.recipeeditor.recipeengine.*;
-import dev.recipeeditor.recipeengine.editor.*;
-import java.util.*;
+import dev.recipeeditor.recipeanalyzer.api.AnalysisContext;
+import dev.recipeeditor.recipeanalyzer.api.AnalysisDiagnostic;
+import dev.recipeeditor.recipeanalyzer.api.DiagnosticCollector;
+import dev.recipeeditor.recipeengine.RecipeDefinition;
+import dev.recipeeditor.recipeengine.editor.RecipeChangeType;
+import dev.recipeeditor.recipeengine.editor.RecipeEditorService;
+import dev.recipeeditor.recipeengine.editor.RecipeValidator;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * Reuses the editor's overlay/quarantine semantics. Runtime preference is explicit and time-scoped.
@@ -150,7 +158,8 @@ public final class EffectiveAnalysisInput {
     return new AnalysisDataset(facts, diagnostics.values(), limited || diagnostics.truncated());
   }
 
-  private record SourceRecipe(RecipeDefinition recipe, String origin) {}
+  private record SourceRecipe(RecipeDefinition recipe, String origin) {
+  }
 
   private void addRuntime(
       final RuntimeData.Recipe dto,
@@ -181,7 +190,7 @@ public final class EffectiveAnalysisInput {
         final var time =
             java.time.Instant.parse(context.runtimeSnapshot().environment().collectedAt());
         if (time.plus(context.settings().snapshotMaxAge())
-                .isBefore(context.environment().timestamp())
+            .isBefore(context.environment().timestamp())
             || time.isAfter(context.environment().timestamp().plusSeconds(300)))
           diagnostics.add(
               warning(

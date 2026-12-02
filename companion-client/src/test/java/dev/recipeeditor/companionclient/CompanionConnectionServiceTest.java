@@ -1,42 +1,234 @@
 package dev.recipeeditor.companionclient;
-import dev.recipeeditor.companionprotocol.*;
-import dev.recipeeditor.companionserver.*;
+
+import dev.recipeeditor.companionprotocol.ProtocolCodec;
+import dev.recipeeditor.companionprotocol.RuntimeData;
+import dev.recipeeditor.companionprotocol.SessionCredentials;
+import dev.recipeeditor.companionserver.ReadOnlyCompanionServer;
+import dev.recipeeditor.companionserver.SnapshotProvider;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
 import java.nio.file.Path;
 import java.util.concurrent.*;
-import java.util.concurrent.atomic.*;
-import org.junit.jupiter.api.*;
-import org.junit.jupiter.api.io.TempDir;
+
 import static org.junit.jupiter.api.Assertions.*;
+
 @org.junit.jupiter.api.Tag("integration")
 final class CompanionConnectionServiceTest {
-    @TempDir Path source;
-    @Test void sessionFileFromAnotherInstanceIsRejectedBeforeAuthentication() throws Exception {
-        final var expected=java.nio.file.Files.createDirectory(source.resolve("selected"));
-        final var foreign=source.resolve("other/config/mre_companion/session.json");
-        new SessionCredentials(1,"127.0.0.1",1,SessionCredentials.nonce(),"foreign").save(foreign);
-        try(final var client=new CompanionConnectionService()) {
-            final var failure=assertThrows(ExecutionException.class,()->client.connect(foreign,expected).get(5,TimeUnit.SECONDS));
-            assertTrue(failure.getCause().toString().contains("does not belong to the selected Minecraft instance"));
-        }
+  @TempDir
+  Path source;
+
+  @Test
+  void sessionFileFromAnotherInstanceIsRejectedBeforeAuthentication() throws Exception {
+    final var expected = java.nio.file.Files.createDirectory(source.resolve("selected"));
+    final var foreign = source.resolve("other/config/mre_companion/session.json");
+    new SessionCredentials(1, "127.0.0.1", 1, SessionCredentials.nonce(), "foreign").save(foreign);
+    try (final var client = new CompanionConnectionService()) {
+      final var failure = assertThrows(ExecutionException.class, () -> client.connect(foreign, expected).get(5, TimeUnit.SECONDS));
+      assertTrue(failure.getCause().toString().contains("does not belong to the selected Minecraft instance"));
     }
-    private SnapshotProvider provider(){return new SnapshotProvider(){public long generation(){return 1;}public boolean ready(){return true;}public CompletableFuture<RuntimeData.Snapshot> capture(final String session,final java.util.function.BooleanSupplier cancelled,final java.util.function.Consumer<String> progress){return CompletableFuture.completedFuture(new RuntimeFixtures().snapshot(source,session,1));}};}
-    @Test void authenticatesSynchronizesAndReconnectsOverActualTcp()throws Exception {try(final var server=new ReadOnlyCompanionServer(provider());final var client=new CompanionConnectionService()){server.start();client.connect(server.credentials()).get(5,TimeUnit.SECONDS);assertEquals(CompanionConnectionStatus.CONNECTED,client.status());final var data=client.synchronize(x->{}).get(5,TimeUnit.SECONDS);assertEquals(1,data.recipes().size());assertTrue(data.complete());client.disconnect();assertEquals(CompanionConnectionStatus.DISCONNECTED,client.status());Thread.sleep(100);client.connect(server.credentials()).get(5,TimeUnit.SECONDS);assertTrue(client.synchronize(x->{}).get(5,TimeUnit.SECONDS).complete());}}
-    @Test void wrongTokenFailsMutualAuthenticationWithoutSharingToken()throws Exception {try(final var server=new ReadOnlyCompanionServer(provider());final var client=new CompanionConnectionService()){server.start();final var c=server.credentials();assertThrows(ExecutionException.class,()->client.connect(new SessionCredentials(1,c.host(),c.port(),SessionCredentials.nonce(),c.sessionId())).get(5,TimeUnit.SECONDS));assertEquals(CompanionConnectionStatus.ERROR,client.status());}}
-    @Test void connectionLossFailsRequestAndLeavesNoCompleteSnapshot()throws Exception {final var server=new ReadOnlyCompanionServer(provider());try(final var client=new CompanionConnectionService()){server.start();client.connect(server.credentials()).get(5,TimeUnit.SECONDS);server.close();assertThrows(ExecutionException.class,()->client.synchronize(x->{}).get(5,TimeUnit.SECONDS));assertEquals(CompanionConnectionStatus.ERROR,client.status());}finally{server.close();}}
-    @Test void cancellationReleasesBlockedCollection()throws Exception {final var entered=new CountDownLatch(1);final var capture=new CompletableFuture<RuntimeData.Snapshot>();final var provider=new SnapshotProvider(){public long generation(){return 1;}public boolean ready(){return true;}public CompletableFuture<RuntimeData.Snapshot> capture(String session,java.util.function.BooleanSupplier cancelled,java.util.function.Consumer<String> p){entered.countDown();return capture;}};try(final var server=new ReadOnlyCompanionServer(provider);final var client=new CompanionConnectionService()){server.start();client.connect(server.credentials()).get(5,TimeUnit.SECONDS);final var future=client.synchronize(x->{});assertTrue(entered.await(3,TimeUnit.SECONDS));client.cancelSynchronization();assertThrows(ExecutionException.class,()->future.get(3,TimeUnit.SECONDS));assertEquals(CompanionConnectionStatus.DISCONNECTED,client.status());}}
-    @Test void unknownProtocolAndStalledHandshakeAreRejected()throws Exception {try(final var listener=new java.net.ServerSocket(0,1,java.net.InetAddress.getByName("127.0.0.1"));final var client=new CompanionConnectionService()){final var task=CompletableFuture.runAsync(()->{try(final var socket=listener.accept()){new ProtocolCodec().read(socket.getInputStream());final var out=new java.io.DataOutputStream(socket.getOutputStream());final byte[] bad="{\"protocolVersion\":2,\"messageType\":\"HANDSHAKE_RESPONSE\",\"requestId\":\"x\",\"payload\":{}}".getBytes(java.nio.charset.StandardCharsets.UTF_8);out.writeInt(bad.length);out.write(bad);}catch(java.io.IOException failure){throw new CompletionException(failure);}});assertThrows(ExecutionException.class,()->client.connect(new SessionCredentials(1,"127.0.0.1",listener.getLocalPort(),SessionCredentials.nonce(),"test")).get(8,TimeUnit.SECONDS));task.get(5,TimeUnit.SECONDS);}}
-    @Test void keepaliveProtectsSlowCollectionAndDoesNotMixPongWithDatasetFrames() throws Exception {
-        final var slow=new SnapshotProvider() {
-            public long generation(){return 1;}
-            public boolean ready(){return true;}
-            public CompletableFuture<RuntimeData.Snapshot> capture(final String session,final java.util.function.BooleanSupplier cancelled,final java.util.function.Consumer<String> progress) {
-                return CompletableFuture.supplyAsync(()->new RuntimeFixtures().snapshot(source,session,1),CompletableFuture.delayedExecutor(3500,TimeUnit.MILLISECONDS));
-            }
-        };
-        try(final var server=new ReadOnlyCompanionServer(slow,2000);final var client=new CompanionConnectionService(java.time.Duration.ofMillis(100))) {
-            server.start();client.connect(server.credentials()).get(5,TimeUnit.SECONDS);
-            final var result=client.synchronize(p->{}).get(9,TimeUnit.SECONDS);
-            assertTrue(result.complete());assertEquals(1,result.recipes().size());assertEquals(CompanionConnectionStatus.CONNECTED,client.status());
-        }
+  }
+
+  @Test
+  void negotiatesNeoForgeAndPreservesModernPayloadWithoutAdvertisingForgeFeatures() throws Exception {
+    final var output = com.google.gson.JsonParser.parseString("""
+        {"type":"minecraft:crafting_shapeless","ingredients":[{"tag":"minecraft:planks"}],
+         "result":{"id":"minecraft:diamond_pickaxe","count":1,"components":{"minecraft:damage":7}}}
+        """).getAsJsonObject();
+    final var recipe = new RuntimeData.Recipe("example:pickaxe", "minecraft:crafting", "minecraft:crafting_shapeless",
+        "ShapelessRecipe", "vanilla-1.21.1", RuntimeData.Support.SUPPORTED,
+        new com.google.gson.JsonObject(), "UNKNOWN", java.util.List.of());
+    final var state = recipe.properties();
+    state.add("codecPayload", output);
+    final var observed = new RuntimeData.Recipe(recipe.id(), recipe.type(), recipe.serializer(), recipe.runtimeClass(),
+        recipe.adapter(), recipe.status(), state, recipe.sourceInformation(), recipe.diagnostics());
+    final var provider = new SnapshotProvider() {
+      public long generation() {
+        return 1;
+      }
+
+      public boolean ready() {
+        return true;
+      }
+
+      public java.util.Map<String, String> connectionMetadata() {
+        return java.util.Map.of("minecraftVersion", "1.21.1", "loader", "NEOFORGE", "loaderVersion", "21.1.268",
+            "sourceInstance", source.toString());
+      }
+
+      public java.util.List<String> datasetCapabilities() {
+        return java.util.List.of("recipes-v1", "tags-v1");
+      }
+
+      public CompletableFuture<RuntimeData.Snapshot> capture(final String session, final java.util.function.BooleanSupplier cancel,
+                                                             final java.util.function.Consumer<String> progress) {
+        final var env = new RuntimeData.Environment(session, source.toString(), "1.21.1", "NEOFORGE", "21.1.268", "0.1.0", 1,
+            java.time.Instant.now().toString());
+        return CompletableFuture.completedFuture(new RuntimeData.Snapshot(1, "sample", true, env,
+            java.util.List.of(), java.util.List.of(), java.util.List.of(observed), java.util.List.of(), java.util.List.of()));
+      }
+    };
+    final var file = source.resolve("config/mre_companion/session.json");
+    try (var server = new ReadOnlyCompanionServer(provider); var client = new CompanionConnectionService()) {
+      server.credentials().save(file);
+      server.start();
+      final var wrong = project("1.20.1", dev.recipeeditor.core.importing.ModLoaderType.FORGE, "47.4.10");
+      final var failure = assertThrows(ExecutionException.class, () -> client.connectToProject(file, wrong).get(5, TimeUnit.SECONDS));
+      assertTrue(failure.getCause().getMessage().contains("project is 1.20.1"));
+      final var modern = project("1.21.1", dev.recipeeditor.core.importing.ModLoaderType.NEOFORGE, "21.1.268");
+      client.connectToProject(file, modern).get(5, TimeUnit.SECONDS);
+      assertFalse(client.itemPreviewsAvailable());
+      assertFalse(client.gregTechRefreshAvailable());
+      final var snapshot = client.synchronize(ignored -> {
+      }).get(5, TimeUnit.SECONDS);
+      final var store = new RuntimeSnapshotService();
+      final var target = source.resolve("modern.mresnapshot");
+      store.save(target, snapshot);
+      client.disconnect();
+      final var loaded = store.load(target);
+      assertEquals(output, com.google.gson.JsonParser.parseString(new VanillaRuntimeDraft().copy(loaded.recipes().getFirst())));
     }
+  }
+
+  private dev.recipeeditor.core.importing.ModpackDefinition project(final String version,
+                                                                    final dev.recipeeditor.core.importing.ModLoaderType loader, final String loaderVersion) {
+    return new dev.recipeeditor.core.importing.ModpackDefinition(source, source, "test",
+        new dev.recipeeditor.core.importing.MinecraftVersion(version, java.util.List.of()),
+        new dev.recipeeditor.core.importing.ModLoaderDefinition(loader, loaderVersion, java.util.List.of()), java.util.List.of());
+  }
+
+  private SnapshotProvider provider() {
+    return new SnapshotProvider() {
+      public long generation() {
+        return 1;
+      }
+
+      public boolean ready() {
+        return true;
+      }
+
+      public CompletableFuture<RuntimeData.Snapshot> capture(final String session, final java.util.function.BooleanSupplier cancelled, final java.util.function.Consumer<String> progress) {
+        return CompletableFuture.completedFuture(new RuntimeFixtures().snapshot(source, session, 1));
+      }
+    };
+  }
+
+  @Test
+  void authenticatesSynchronizesAndReconnectsOverActualTcp() throws Exception {
+    try (final var server = new ReadOnlyCompanionServer(provider()); final var client = new CompanionConnectionService()) {
+      server.start();
+      client.connect(server.credentials()).get(5, TimeUnit.SECONDS);
+      assertEquals(CompanionConnectionStatus.CONNECTED, client.status());
+      final var data = client.synchronize(x -> {
+      }).get(5, TimeUnit.SECONDS);
+      assertEquals(1, data.recipes().size());
+      assertTrue(data.complete());
+      client.disconnect();
+      assertEquals(CompanionConnectionStatus.DISCONNECTED, client.status());
+      Thread.sleep(100);
+      client.connect(server.credentials()).get(5, TimeUnit.SECONDS);
+      assertTrue(client.synchronize(x -> {
+      }).get(5, TimeUnit.SECONDS).complete());
+    }
+  }
+
+  @Test
+  void wrongTokenFailsMutualAuthenticationWithoutSharingToken() throws Exception {
+    try (final var server = new ReadOnlyCompanionServer(provider()); final var client = new CompanionConnectionService()) {
+      server.start();
+      final var c = server.credentials();
+      assertThrows(ExecutionException.class, () -> client.connect(new SessionCredentials(1, c.host(), c.port(), SessionCredentials.nonce(), c.sessionId())).get(5, TimeUnit.SECONDS));
+      assertEquals(CompanionConnectionStatus.ERROR, client.status());
+    }
+  }
+
+  @Test
+  void connectionLossFailsRequestAndLeavesNoCompleteSnapshot() throws Exception {
+    final var server = new ReadOnlyCompanionServer(provider());
+    try (final var client = new CompanionConnectionService()) {
+      server.start();
+      client.connect(server.credentials()).get(5, TimeUnit.SECONDS);
+      server.close();
+      assertThrows(ExecutionException.class, () -> client.synchronize(x -> {
+      }).get(5, TimeUnit.SECONDS));
+      assertEquals(CompanionConnectionStatus.ERROR, client.status());
+    } finally {
+      server.close();
+    }
+  }
+
+  @Test
+  void cancellationReleasesBlockedCollection() throws Exception {
+    final var entered = new CountDownLatch(1);
+    final var capture = new CompletableFuture<RuntimeData.Snapshot>();
+    final var provider = new SnapshotProvider() {
+      public long generation() {
+        return 1;
+      }
+
+      public boolean ready() {
+        return true;
+      }
+
+      public CompletableFuture<RuntimeData.Snapshot> capture(String session, java.util.function.BooleanSupplier cancelled, java.util.function.Consumer<String> p) {
+        entered.countDown();
+        return capture;
+      }
+    };
+    try (final var server = new ReadOnlyCompanionServer(provider); final var client = new CompanionConnectionService()) {
+      server.start();
+      client.connect(server.credentials()).get(5, TimeUnit.SECONDS);
+      final var future = client.synchronize(x -> {
+      });
+      assertTrue(entered.await(3, TimeUnit.SECONDS));
+      client.cancelSynchronization();
+      assertThrows(ExecutionException.class, () -> future.get(3, TimeUnit.SECONDS));
+      assertEquals(CompanionConnectionStatus.DISCONNECTED, client.status());
+    }
+  }
+
+  @Test
+  void unknownProtocolAndStalledHandshakeAreRejected() throws Exception {
+    try (final var listener = new java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")); final var client = new CompanionConnectionService()) {
+      final var task = CompletableFuture.runAsync(() -> {
+        try (final var socket = listener.accept()) {
+          new ProtocolCodec().read(socket.getInputStream());
+          final var out = new java.io.DataOutputStream(socket.getOutputStream());
+          final byte[] bad = "{\"protocolVersion\":2,\"messageType\":\"HANDSHAKE_RESPONSE\",\"requestId\":\"x\",\"payload\":{}}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+          out.writeInt(bad.length);
+          out.write(bad);
+        } catch (java.io.IOException failure) {
+          throw new CompletionException(failure);
+        }
+      });
+      assertThrows(ExecutionException.class, () -> client.connect(new SessionCredentials(1, "127.0.0.1", listener.getLocalPort(), SessionCredentials.nonce(), "test")).get(8, TimeUnit.SECONDS));
+      task.get(5, TimeUnit.SECONDS);
+    }
+  }
+
+  @Test
+  void keepaliveProtectsSlowCollectionAndDoesNotMixPongWithDatasetFrames() throws Exception {
+    final var slow = new SnapshotProvider() {
+      public long generation() {
+        return 1;
+      }
+
+      public boolean ready() {
+        return true;
+      }
+
+      public CompletableFuture<RuntimeData.Snapshot> capture(final String session, final java.util.function.BooleanSupplier cancelled, final java.util.function.Consumer<String> progress) {
+        return CompletableFuture.supplyAsync(() -> new RuntimeFixtures().snapshot(source, session, 1), CompletableFuture.delayedExecutor(3500, TimeUnit.MILLISECONDS));
+      }
+    };
+    try (final var server = new ReadOnlyCompanionServer(slow, 2000); final var client = new CompanionConnectionService(java.time.Duration.ofMillis(100))) {
+      server.start();
+      client.connect(server.credentials()).get(5, TimeUnit.SECONDS);
+      final var result = client.synchronize(p -> {
+      }).get(9, TimeUnit.SECONDS);
+      assertTrue(result.complete());
+      assertEquals(1, result.recipes().size());
+      assertEquals(CompanionConnectionStatus.CONNECTED, client.status());
+    }
+  }
 }

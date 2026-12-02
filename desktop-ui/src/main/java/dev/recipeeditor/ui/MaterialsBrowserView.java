@@ -2,7 +2,6 @@ package dev.recipeeditor.ui;
 
 import dev.recipeeditor.recipeengine.DiscoveryResult;
 import dev.recipeeditor.registry.MaterialDefinition;
-import dev.recipeeditor.registry.RegistryEntry;
 import dev.recipeeditor.registry.ResourceVisual;
 import dev.recipeeditor.registry.TextureResourceService;
 import javafx.collections.transformation.FilteredList;
@@ -51,11 +50,15 @@ public final class MaterialsBrowserView extends BorderPane {
         : filtered.size() + " runtime materials. Forms link only to actual registrations; availability reflects this snapshot.");
     status.setWrapText(true);
     formSource.setAccessibleText("Material form source mod");
-    formSource.getItems().add("All form sources");formSource.getItems().addAll(result.installedMods().filterIds());
-    new ModFilterCells().install(formSource,result.installedMods(),()->true);
+    formSource.getItems().add("All form sources");
+    formSource.getItems().addAll(result.installedMods().filterIds());
+    new ModFilterCells().install(formSource, result.installedMods(), () -> true);
     formSource.getSelectionModel().selectFirst();
-    final var filters=new javafx.scene.layout.FlowPane(search,formSource,language);filters.getStyleClass().add("filter-row");
-    final var header=new VBox(status,filters);header.getStyleClass().add("view-header");setTop(header);
+    final var filters = new javafx.scene.layout.FlowPane(search, formSource, language);
+    filters.getStyleClass().add("filter-row");
+    final var header = new VBox(status, filters);
+    header.getStyleClass().add("view-header");
+    setTop(header);
     details.setPadding(new Insets(12));
     final var scroll = new ScrollPane(details);
     scroll.setFitToWidth(true);
@@ -64,16 +67,16 @@ public final class MaterialsBrowserView extends BorderPane {
     setCenter(split);
     search.textProperty().addListener((o, a, b) -> filter());
     language.valueProperty().addListener((o, a, b) -> filter());
-    formSource.valueProperty().addListener((o,a,b)->filter());
+    formSource.valueProperty().addListener((o, a, b) -> filter());
     filter();
   }
 
   private void filter() {
     final String query = search.getText().strip().toLowerCase(Locale.ROOT);
-    final var searchService=new dev.recipeeditor.registry.RegistrySearchService(result.registry());
+    final var searchService = new dev.recipeeditor.registry.RegistrySearchService(result.registry());
     filtered.setPredicate(material -> (material.id().toString().contains(query) || model.displayName(material, language.getValue()).toLowerCase(Locale.ROOT).contains(query))
-        &&(formSource.getSelectionModel().getSelectedIndex()<=0||material.forms().stream().map(model::form)
-            .flatMap(java.util.Optional::stream).anyMatch(entry->searchService.fromMod(entry,formSource.getValue()))));
+        && (formSource.getSelectionModel().getSelectedIndex() <= 0 || material.forms().stream().map(model::form)
+        .flatMap(java.util.Optional::stream).anyMatch(entry -> searchService.fromMod(entry, formSource.getValue()))));
     generation++;
     select(null);
     pages.setPageCount((filtered.size() + 59) / 60);
@@ -82,8 +85,9 @@ public final class MaterialsBrowserView extends BorderPane {
   }
 
   private Node page(final Integer number) {
-    if(filtered.isEmpty())return new EmptyStateView(result.registry().materials().isEmpty()?"No runtime materials":"No matching materials",
-        result.registry().materials().isEmpty()?"Open Runtime and synchronize a supported materials-v1 snapshot. Static resources remain available in Items, Blocks and Fluids.":"Change the search query or display language.");
+    if (filtered.isEmpty())
+      return new EmptyStateView(result.registry().materials().isEmpty() ? "No runtime materials" : "No matching materials",
+          result.registry().materials().isEmpty() ? "Open Runtime and synchronize a supported materials-v1 snapshot. Static resources remain available in Items, Blocks and Fluids." : "Change the search query or display language.");
     final var list = new ListView<MaterialDefinition>();
     list.setFixedCellSize(150);
     final int start = Math.min(number * 60, filtered.size());
@@ -96,7 +100,7 @@ public final class MaterialsBrowserView extends BorderPane {
         setGraphic(null);
         setTooltip(null);
         if (empty || material == null) return;
-        final var image = materialPreview(material,48, () -> active, preview -> {
+        final var image = materialPreview(material, 48, () -> active, preview -> {
         });
         final var box = new VBox(4, image, line(model.displayName(material, language.getValue())), line(material.id().toString()), line("Namespace: " + material.id().namespace()), line("Runtime confirmed · " + material.forms().size() + " registered forms"));
         setGraphic(box);
@@ -116,13 +120,13 @@ public final class MaterialsBrowserView extends BorderPane {
     return label;
   }
 
-  private ResourcePreview materialPreview(final MaterialDefinition material,final int size,
-          final java.util.function.BooleanSupplier current,final java.util.function.Consumer<TextureResourceService.Preview> completed) {
-    return material.forms().stream().sorted(java.util.Comparator.comparing(form->!form.prefix().equals("ingot")))
+  private ResourcePreview materialPreview(final MaterialDefinition material, final int size,
+                                          final java.util.function.BooleanSupplier current, final java.util.function.Consumer<TextureResourceService.Preview> completed) {
+    return material.forms().stream().sorted(java.util.Comparator.comparing(form -> !form.prefix().equals("ingot")))
         .map(model::form).flatMap(Optional::stream).findFirst()
-        .map(entry->new ResourcePreview(entry,result,textures,size,current,completed))
-        .orElseGet(()->new ResourcePreview(ResourceVisual.unavailable(ResourceVisual.Status.RUNTIME_TEXTURE_REQUIRED,
-            "No preview for confirmed forms"),result.selectedRoot(),textures,size,current,completed));
+        .map(entry -> new ResourcePreview(entry, result, textures, size, current, completed))
+        .orElseGet(() -> new ResourcePreview(ResourceVisual.unavailable(ResourceVisual.Status.RUNTIME_TEXTURE_REQUIRED,
+            "No preview for confirmed forms"), result.selectedRoot(), textures, size, current, completed));
   }
 
   private void select(final MaterialDefinition material) {
@@ -134,7 +138,7 @@ public final class MaterialsBrowserView extends BorderPane {
     }
     final var previewStatus = new Label("Image is a sample of a registered form.");
     previewStatus.setWrapText(true);
-    details.getChildren().addAll(materialPreview(material,96, () -> active && generation == request,
+    details.getChildren().addAll(materialPreview(material, 96, () -> active && generation == request,
         preview -> previewStatus.setText(preview.status() + ": " + preview.explanation())), previewStatus);
     final var text = new TextArea(model.displayName(material, language.getValue()) + "\nMaterial ID: " + material.id() + "\nLocalization key: " + material.localizationKey()
         + "\nRuntime-reported name (may include game fallback): " + material.name() + "\nProperties: " + material.properties() + "\nFlags: " + material.flags()

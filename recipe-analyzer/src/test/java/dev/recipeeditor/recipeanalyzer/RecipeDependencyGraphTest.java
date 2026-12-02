@@ -1,15 +1,20 @@
 package dev.recipeeditor.recipeanalyzer;
 
-import static org.junit.jupiter.api.Assertions.*;
-
-import dev.recipeeditor.recipeanalyzer.api.*;
+import dev.recipeeditor.recipeanalyzer.api.AnalysisDiagnostic;
+import dev.recipeeditor.recipeanalyzer.api.AnalysisSettings;
 import dev.recipeeditor.recipeanalyzer.graph.*;
-import dev.recipeeditor.recipeanalyzer.model.*;
-import dev.recipeeditor.recipeengine.editor.*;
-import dev.recipeeditor.registry.*;
-import java.math.BigDecimal;
-import java.util.*;
+import dev.recipeeditor.recipeanalyzer.model.DependencyIngredient;
+import dev.recipeeditor.recipeanalyzer.model.RecipeDependencyAdapter;
+import dev.recipeeditor.recipeanalyzer.model.RecipePort;
+import dev.recipeeditor.recipeengine.editor.RecipeChangeSet;
+import dev.recipeeditor.registry.TagIndex;
 import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 final class RecipeDependencyGraphTest {
   private final AnalysisFixtures f = new AnalysisFixtures();

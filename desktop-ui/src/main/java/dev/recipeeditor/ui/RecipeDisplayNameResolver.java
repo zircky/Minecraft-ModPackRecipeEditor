@@ -1,75 +1,108 @@
 package dev.recipeeditor.ui;
 
 import dev.recipeeditor.core.ResourceLocation;
-import dev.recipeeditor.recipeengine.*;
-import dev.recipeeditor.registry.*;
-import java.util.*;
+import dev.recipeeditor.recipeengine.IngredientDefinition;
+import dev.recipeeditor.recipeengine.RecipeDefinition;
+import dev.recipeeditor.recipeengine.RecipeOutput;
+import dev.recipeeditor.registry.LocalizationService;
+import dev.recipeeditor.registry.RegistryIndex;
+import dev.recipeeditor.registry.ResourceKind;
+import dev.recipeeditor.registry.SourceType;
 
-/** Presentation comes from declared domain outputs, never from spelling the Recipe ID. */
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * Presentation comes from declared domain outputs, never from spelling the Recipe ID.
+ */
 public final class RecipeDisplayNameResolver {
-    public record Output(ResourceKind kind,ResourceLocation id,long amount,String nbt) {
-        public Output(final ResourceKind kind,final ResourceLocation id,final long amount){this(kind,id,amount,"");}
+  public record Output(ResourceKind kind, ResourceLocation id, long amount, String nbt) {
+    public Output(final ResourceKind kind, final ResourceLocation id, final long amount) {
+      this(kind, id, amount, "");
     }
-    public record Display(String name,String type,String machine,Optional<Output> previewOutput,int additionalOutputs) { }
-    private final RegistryIndex registry;
-    private final RecipeTypeDisplayNameResolver types;
-    private final ResourceBrowserViewModel resources;
-    private final Map<String,String> machines;
-    private final LocalizationService localization;
-    public RecipeDisplayNameResolver(final RegistryIndex registry,final RecipeTypeDisplayNameResolver types){this(registry,types,Map.of());}
-    public RecipeDisplayNameResolver(final RegistryIndex registry, final RecipeTypeDisplayNameResolver types, final Map<String,String> machines) {
-        this.registry=registry;this.types=types;this.machines=Map.copyOf(machines);resources=new ResourceBrowserViewModel(registry);
-        localization=new LocalizationService(registry.assets().documents());
+  }
+
+  public record Display(String name, String type, String machine, Optional<Output> previewOutput,
+                        int additionalOutputs) {
+  }
+
+  private final RegistryIndex registry;
+  private final RecipeTypeDisplayNameResolver types;
+  private final ResourceBrowserViewModel resources;
+  private final Map<String, String> machines;
+  private final LocalizationService localization;
+
+  public RecipeDisplayNameResolver(final RegistryIndex registry, final RecipeTypeDisplayNameResolver types) {
+    this(registry, types, Map.of());
+  }
+
+  public RecipeDisplayNameResolver(final RegistryIndex registry, final RecipeTypeDisplayNameResolver types, final Map<String, String> machines) {
+    this.registry = registry;
+    this.types = types;
+    this.machines = Map.copyOf(machines);
+    resources = new ResourceBrowserViewModel(registry);
+    localization = new LocalizationService(registry.assets().documents());
+  }
+
+  public Display resolve(final RecipeDefinition recipe, final String language) {
+    if (recipe.outputs().size() == 1 && recipe.outputs().getFirst() instanceof RecipeOutput.Brew value)
+      return new Display((language.equals("ru_ru") ? "Напиток: " : "Brew: ") + value.definition().displayName(language), types.name(recipe.type().displayId(), language), types.machine(recipe.type().displayId(), language), Optional.empty(), 0);
+    final var previews = recipe.outputs().stream().map(this::reference).flatMap(Optional::stream).toList();
+    final var output = previews.stream().filter(value -> value.kind() == ResourceKind.ITEM).findFirst()
+        .or(() -> previews.stream().findFirst());
+    final String name = output.map(value -> registry.find(value.id()).stream().filter(entry -> entry.kind() == value.kind()).findFirst()
+            .map(entry -> resources.displayName(entry, language)).orElse(value.id().toString()))
+        .orElseGet(() -> fallback(recipe, language));
+    final String type = recipe.type().displayId();
+    final String machine = typeName(type, language);
+    final String category = types.name(type, language);
+    return new Display(name.equals(type) ? machine : name, category.equals(type) ? machine : category, machine, output, Math.max(0, recipe.outputs().size() - 1));
+  }
+
+  String typeName(final String type, final String language) {
+    if (type.startsWith("gtceu:") || machines.containsKey(type)) {
+      final var id = ResourceLocation.parse(type);
+      final var names = localization.translations(id.namespace() + "." + id.path().replace('/', '.'));
+      final String observed = machines.getOrDefault(type, type);
+      return names.getOrDefault(language, observed.equals(type) ? names.getOrDefault("en_us", type) : observed);
     }
-    public Display resolve(final RecipeDefinition recipe,final String language) {
-        if(recipe.outputs().size()==1&&recipe.outputs().getFirst() instanceof RecipeOutput.Brew value)
-            return new Display((language.equals("ru_ru")?"Напиток: ":"Brew: ")+value.definition().displayName(language),types.name(recipe.type().displayId(),language),types.machine(recipe.type().displayId(),language),Optional.empty(),0);
-        final var previews=recipe.outputs().stream().map(this::reference).flatMap(Optional::stream).toList();
-        final var output=previews.stream().filter(value->value.kind()==ResourceKind.ITEM).findFirst()
-                .or(()->previews.stream().findFirst());
-        final String name=output.map(value->registry.find(value.id()).stream().filter(entry->entry.kind()==value.kind()).findFirst()
-                .map(entry->resources.displayName(entry,language)).orElse(value.id().toString()))
-                .orElseGet(()->fallback(recipe,language));
-        final String type=recipe.type().displayId();
-        final String machine=typeName(type,language);
-        final String category=types.name(type,language);
-        return new Display(name.equals(type)?machine:name,category.equals(type)?machine:category,machine,output,Math.max(0,recipe.outputs().size()-1));
+    return types.machine(type, language, registry);
+  }
+
+  private String fallback(final RecipeDefinition recipe, final String language) {
+    final String type = recipe.type().displayId();
+    if (type.startsWith("gtceu:") || machines.containsKey(type))
+      return language.equals("ru_ru") ? "Неизвестный результат" : "Unknown result";
+    if (type.startsWith("minecraft:crafting_special_") || type.equals("minecraft:crafting_decorated_pot"))
+      return language.equals("ru_ru") ? "Особый крафт" : "Special Crafting";
+    if (recipe.source().type() == SourceType.RUNTIME || recipe.type().displayId().equals("bloodmagic:array")
+        || recipe.layout().machine().isPresent()) return types.name(recipe.type().displayId(), language);
+    final boolean ru = language.equals("ru_ru");
+    return recipe.outputs().stream().anyMatch(RecipeOutput.Dynamic.class::isInstance)
+        ? ru ? "Динамический результат" : "Dynamic result" : ru ? "Неизвестный результат" : "Unknown result";
+  }
+
+  private Optional<Output> reference(final RecipeOutput value) {
+    if (value instanceof RecipeOutput.Fixed fixed)
+      return Optional.of(new Output(ResourceKind.ITEM, fixed.id(), fixed.count(),
+          fixed.rawDetails().contains("\"nbt") ? RecipeSlotContent.parse(fixed.rawDetails()).nbt() : ""));
+    if (value instanceof RecipeOutput.Capability capability) {
+      final var kind = capability.capability().equals("item") ? ResourceKind.ITEM : capability.capability().equals("fluid") ? ResourceKind.FLUID : null;
+      if (kind == null && capability.capability().equals("block")) {
+        final var slot = RecipeSlotContent.parse(capability.rawDetails());
+        return slot.kind() == RecipeSlotContent.Kind.BLOCK ? Optional.of(new Output(ResourceKind.BLOCK, slot.id(), slot.amount())) : Optional.empty();
+      }
+      if (kind == null) return Optional.empty();
+      var ingredient = capability.ingredient();
+      long amount = 1;
+      if (ingredient instanceof IngredientDefinition.Sized sized) {
+        ingredient = sized.ingredient();
+        amount = sized.amount();
+      }
+      if (ingredient instanceof IngredientDefinition.Item item) return Optional.of(new Output(kind, item.id(), amount));
+      if (ingredient instanceof IngredientDefinition.Fluid fluid && !fluid.tag())
+        return Optional.of(new Output(kind, fluid.id(), fluid.amount()));
     }
-    String typeName(final String type,final String language) {
-        if(type.startsWith("gtceu:")||machines.containsKey(type)) {
-            final var id=ResourceLocation.parse(type);
-            final var names=localization.translations(id.namespace()+"."+id.path().replace('/','.'));
-            final String observed=machines.getOrDefault(type,type);
-            return names.getOrDefault(language,observed.equals(type)?names.getOrDefault("en_us",type):observed);
-        }
-        return types.machine(type,language,registry);
-    }
-    private String fallback(final RecipeDefinition recipe,final String language) {
-        final String type=recipe.type().displayId();
-        if(type.startsWith("gtceu:")||machines.containsKey(type))return language.equals("ru_ru")?"Неизвестный результат":"Unknown result";
-        if(type.startsWith("minecraft:crafting_special_")||type.equals("minecraft:crafting_decorated_pot"))
-            return language.equals("ru_ru")?"Особый крафт":"Special Crafting";
-        if(recipe.source().type()==SourceType.RUNTIME||recipe.type().displayId().equals("bloodmagic:array")
-                ||recipe.layout().machine().isPresent())return types.name(recipe.type().displayId(),language);
-        final boolean ru=language.equals("ru_ru");
-        return recipe.outputs().stream().anyMatch(RecipeOutput.Dynamic.class::isInstance)
-                ? ru?"Динамический результат":"Dynamic result" : ru?"Неизвестный результат":"Unknown result";
-    }
-    private Optional<Output> reference(final RecipeOutput value) {
-        if(value instanceof RecipeOutput.Fixed fixed&&!fixed.rawDetails().contains("\"components\""))return Optional.of(new Output(ResourceKind.ITEM,fixed.id(),fixed.count(),
-                fixed.rawDetails().contains("\"nbt")?RecipeSlotContent.parse(fixed.rawDetails()).nbt():""));
-        if(value instanceof RecipeOutput.Capability capability) {
-            final var kind=capability.capability().equals("item")?ResourceKind.ITEM:capability.capability().equals("fluid")?ResourceKind.FLUID:null;
-            if(kind==null && capability.capability().equals("block")){
-                final var slot=RecipeSlotContent.parse(capability.rawDetails());
-                return slot.kind()==RecipeSlotContent.Kind.BLOCK?Optional.of(new Output(ResourceKind.BLOCK,slot.id(),slot.amount())):Optional.empty();
-            }
-            if(kind==null)return Optional.empty();
-            var ingredient=capability.ingredient();long amount=1;
-            if(ingredient instanceof IngredientDefinition.Sized sized){ingredient=sized.ingredient();amount=sized.amount();}
-            if(ingredient instanceof IngredientDefinition.Item item)return Optional.of(new Output(kind,item.id(),amount));
-            if(ingredient instanceof IngredientDefinition.Fluid fluid&&!fluid.tag())return Optional.of(new Output(kind,fluid.id(),fluid.amount()));
-        }
-        return Optional.empty();
-    }
+    return Optional.empty();
+  }
 }

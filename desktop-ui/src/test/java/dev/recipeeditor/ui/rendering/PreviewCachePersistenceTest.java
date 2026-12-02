@@ -2,275 +2,351 @@ package dev.recipeeditor.ui.rendering;
 
 import dev.recipeeditor.companionclient.CompanionConnectionService;
 import dev.recipeeditor.companionclient.PreviewBatchException;
-import dev.recipeeditor.companionprotocol.*;
-import dev.recipeeditor.companionserver.*;
+import dev.recipeeditor.companionprotocol.ItemPreviewRequest;
+import dev.recipeeditor.companionprotocol.ItemPreviewResponse;
+import dev.recipeeditor.companionprotocol.RuntimeData;
+import dev.recipeeditor.companionserver.ItemPreviewProvider;
+import dev.recipeeditor.companionserver.ReadOnlyCompanionServer;
+import dev.recipeeditor.companionserver.SnapshotProvider;
 import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.registry.*;
-import java.awt.image.BufferedImage;
-import java.io.*;
-import java.nio.file.*;
-import java.util.*;
-import java.util.concurrent.*;
-import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 @Tag("integration")
 final class PreviewCachePersistenceTest {
-    @TempDir Path directory;
+  @TempDir
+  Path directory;
 
-    @Test void collectsMissingPreviewsAndReopensNativeAlphaOffline() throws Exception {
-        final var captures=new java.util.concurrent.atomic.AtomicInteger();
-        final var temporary=new java.util.concurrent.atomic.AtomicBoolean(true);
-        final var bridge=new ItemPreviewProvider(){
-            public boolean available(){return true;}
-            public boolean localizedNames(){return true;}
-            public String clientLanguage(){return "ru_ru";}
-            public String context(){return "fixture-pack-context";}
-            public CompletableFuture<List<ItemPreviewResponse>> capture(final List<ItemPreviewRequest> rows,
-                    final java.util.function.BooleanSupplier cancelled){
-                captures.addAndGet(rows.size());
-                return CompletableFuture.completedFuture(rows.stream().map(row->row.nbt().equals("{Damage:2}")&&temporary.getAndSet(false)
-                        ?ItemPreviewResponse.error(row,context(),"PNG_ENCODER_BUSY"):new ItemPreviewResponse(row,
-                        "MINECRAFT_CLIENT_INVENTORY","READY",context(),Base64.getEncoder().encodeToString(png(row.size())),"fixture",
-                        new ItemPreviewResponse.LocalizedName("ru_ru","item.test.native",row.nbt().isEmpty()?"Образец":"Вариант"))).toList());
-            }
-        };
-        final var snapshots=new SnapshotProvider(){
-            public boolean ready(){return false;}
-            public long generation(){return 0;}
-            public CompletableFuture<RuntimeData.Snapshot> capture(final String id,final java.util.function.BooleanSupplier cancel,
-                    final java.util.function.Consumer<String> progress){throw new UnsupportedOperationException();}
-        };
-        final var item=entry();
-        final RuntimeData.Snapshot snapshot;
-        try(final var server=new ReadOnlyCompanionServer(snapshots,bridge);final var client=new CompanionConnectionService();
-                final var provider=new InventoryPreviewProvider(directory)){
-            server.start();client.connect(server.credentials()).get(5,TimeUnit.SECONDS);
-            snapshot=new RuntimeData.Snapshot(2,"capture",true,new RuntimeData.Environment(server.credentials().sessionId(),
-                    directory.toString(),"1.20.1","FORGE","47","0.1",0,"2026-11-27"),List.of(),List.of(),List.of(),List.of(),List.of());
-            final var index=new RegistryIndex(List.of(item));
-            provider.client(client);provider.bindSnapshot(index,snapshot,"fixture");
-            provider.recipeVariants(List.of(new ItemPreviewRequest(item.id().toString(),64,"nbt","{Damage:2}")));
-            assertEquals("MINECRAFT_CLIENT_INVENTORY",provider.requestClientPreview(item.id().toString(),128).get(5,TimeUnit.SECONDS).source());
-            final var partial=provider.collect(InventoryPreviewProvider.CollectionMode.MISSING,()->false,()->false,ignored->{});
-            assertEquals(1,partial.cached());
-            assertEquals(1,partial.temporary());
-            assertEquals(1,partial.defaults());
-            assertEquals(1,partial.variants());
-            final var recovered=provider.collect(InventoryPreviewProvider.CollectionMode.MISSING,()->false,()->false,ignored->{});
-            assertEquals(2,recovered.cached());
-            assertEquals(2,recovered.breakdown().get("Namespace / test").ready());
-            assertEquals(2,provider.collect(InventoryPreviewProvider.CollectionMode.NAMES,()->false,()->false,ignored->{}).cached());
-            assertEquals(2,provider.collect(InventoryPreviewProvider.CollectionMode.MISSING,()->false,()->false,ignored->{}).cached());
-            assertEquals(3,captures.get());
-            assertEquals("PERSISTENT_PREVIEW_CACHE",provider.preview(item,index,directory,64).get(5,TimeUnit.SECONDS).source());
-        }
-        try(final var reopened=new InventoryPreviewProvider(directory)){
-            final var index=new RegistryIndex(List.of(item));
-            final var nextSnapshot=new RuntimeData.Snapshot(2,"new-capture",true,new RuntimeData.Environment("new-session",
-                    directory.toString(),"1.20.1","FORGE","47","0.1",0,"2026-11-29"),List.of(),List.of(),List.of(),List.of(),List.of());
-            reopened.bindSnapshot(index,nextSnapshot,"fixture");
-            final var result=reopened.preview(item,index,directory,128).get(5,TimeUnit.SECONDS);
-            assertEquals("PERSISTENT_PREVIEW_CACHE",result.source());
-            assertEquals("PERSISTENT_PREVIEW_CACHE",reopened.preview(item,index,directory,64).get(5,TimeUnit.SECONDS).source());
-            assertEquals(new ItemPreviewResponse.LocalizedName("ru_ru","item.test.native","Образец"),result.localizedName());
-            final var decoded=ImageIO.read(new ByteArrayInputStream(result.png()));
-            assertEquals(0,decoded.getRGB(0,0)>>>24);
-            assertEquals(0xff12abcd,decoded.getRGB(31,31));
-            assertEquals("PERSISTENT_PREVIEW_CACHE",reopened.preview(item,index,directory,64,"{Damage:2}").get(5,TimeUnit.SECONDS).source());
-            assertEquals("Вариант",reopened.preview(item,index,directory,64,"{Damage:2}").get(5,TimeUnit.SECONDS).localizedName().displayName());
-            assertEquals("PLACEHOLDER",reopened.preview(item,index,directory,64,"{Damage:1}").get(5,TimeUnit.SECONDS).source());
-            reopened.bindSnapshot(index,nextSnapshot,"changed-pack");
-            assertEquals("PLACEHOLDER",reopened.preview(item,index,directory,64).get(5,TimeUnit.SECONDS).source());
-        }
-    }
+  @Test
+  void collectsMissingPreviewsAndReopensNativeAlphaOffline() throws Exception {
+    final var captures = new java.util.concurrent.atomic.AtomicInteger();
+    final var temporary = new java.util.concurrent.atomic.AtomicBoolean(true);
+    final var bridge = new ItemPreviewProvider() {
+      public boolean available() {
+        return true;
+      }
 
-    @Test void detectsCorruptionAndSeparatesPackContexts() throws Exception {
-        final var store=new PersistentItemPreviews(directory);
-        store.write("pack-a","variant","resources-a",64,png(64),"");
-        assertEquals(PersistentItemPreviews.Status.STALE,store.read("pack-a","variant",64,"resources-b").status());
-        assertEquals(PersistentItemPreviews.Status.NOT_COLLECTED,store.read("pack-b","variant",64,null).status());
-        final Path record;
-        try(final var files=Files.walk(directory)){record=files.filter(Files::isRegularFile).findFirst().orElseThrow();}
-        Files.write(record,new byte[]{1,2,3});
-        assertEquals(PersistentItemPreviews.Status.CORRUPTED,store.read("pack-a","variant",64,null).status());
-        store.write("pack-a","variant","resources-a",64,png(64),"");
-        assertEquals(PersistentItemPreviews.Status.READY,store.read("pack-a","variant",64,null).status());
-        assertEquals(PersistentItemPreviews.Status.READY,
-                store.recordFailure("pack-a","variant","new-session",64,"ITEM_RENDER_FAILED").status());
-        assertEquals(PersistentItemPreviews.Status.READY,store.read("pack-a","variant",64,null).status());
-    }
+      public boolean localizedNames() {
+        return true;
+      }
 
-    @Test void transportLossKeepsCompletedBatchAndResumesOnlyMissingOnTheSameInstance() throws Exception {
-        final var game=Files.createDirectory(directory.resolve("game"));
-        final var sessionFile=game.resolve("config/mre_companion/session.json");
-        final var cache=directory.resolve("cache");
-        final var rows=java.util.stream.IntStream.range(0,6).mapToObj(i->new RegistryEntry(
-                ResourceLocation.parse("test:item_"+i),ResourceKind.ITEM,"Item "+i,"",Map.of(),List.of(),List.of(),
-                DiscoveryConfidence.CONFIRMED_BY_RUNTIME,"fixture")).toList();
-        final var index=new RegistryIndex(rows);
-        final var requested=new CopyOnWriteArrayList<ItemPreviewRequest>();
-        final var calls=new java.util.concurrent.atomic.AtomicInteger();
-        final var firstServer=new java.util.concurrent.atomic.AtomicReference<ReadOnlyCompanionServer>();
-        final var bridge=new ItemPreviewProvider(){
-            public boolean available(){return true;}
-            public String context(){return "running-test-client";}
-            public CompletableFuture<List<ItemPreviewResponse>> capture(final List<ItemPreviewRequest> items,
-                    final java.util.function.BooleanSupplier cancelled){
-                final int call=calls.incrementAndGet();
-                if(call==2){
-                    firstServer.get().close();
-                    return new CompletableFuture<>();
-                }
-                requested.addAll(items);
-                return CompletableFuture.completedFuture(items.stream().map(item->new ItemPreviewResponse(
-                        item,"MINECRAFT_CLIENT_INVENTORY","READY",context(),Base64.getEncoder().encodeToString(png(item.size())),"fixture")).toList());
-            }
-        };
-        final var snapshots=new SnapshotProvider(){
-            public boolean ready(){return false;}
-            public long generation(){return 0;}
-            public CompletableFuture<RuntimeData.Snapshot> capture(final String id,final java.util.function.BooleanSupplier cancel,
-                    final java.util.function.Consumer<String> progress){throw new AssertionError("Preview resume must not collect recipes");}
-        };
-        final RuntimeData.Snapshot snapshot;
-        try(final var server=new ReadOnlyCompanionServer(snapshots,bridge);final var client=new CompanionConnectionService();
-                final var provider=new InventoryPreviewProvider(cache)){
-            firstServer.set(server);
-            server.credentials().save(sessionFile);
-            snapshot=new RuntimeData.Snapshot(2,"capture",true,new RuntimeData.Environment(server.credentials().sessionId(),
-                    game.toString(),"1.20.1","FORGE","47","0.1",0,"2026-11-29"),List.of(),List.of(),List.of(),List.of(),List.of());
-            provider.client(client);
-            provider.bindSnapshot(index,snapshot,"fixture");
-            assertEquals(PreviewBatchException.Kind.CLIENT_UNAVAILABLE,assertThrows(PreviewBatchException.class,
-                    ()->provider.collect(InventoryPreviewProvider.CollectionMode.MISSING,()->false,()->false,ignored->{})).kind());
-            assertEquals(0,calls.get());
-            server.start();
-            client.connect(sessionFile,game).get(5,TimeUnit.SECONDS);
-            assertTrue(provider.canCollect());
-            provider.collect(InventoryPreviewProvider.CollectionMode.MISSING,()->false,()->true,ignored->{});
-            assertEquals(0,calls.get(),"Cancelled collection must not start a batch");
-            // Binding another saved view of the same snapshot leaves the authenticated connection intact.
-            provider.bindSnapshot(index,snapshot,"fixture");
-            assertTrue(provider.canCollect());
-            final var last=new java.util.concurrent.atomic.AtomicReference<InventoryPreviewProvider.CollectionProgress>();
-            assertEquals(PreviewBatchException.Kind.CONNECTION_LOST,assertThrows(PreviewBatchException.class,
-                    ()->provider.collect(InventoryPreviewProvider.CollectionMode.MISSING,()->false,()->false,last::set)).kind());
-            assertEquals(4,last.get().cached());
-            assertEquals(2,last.get().missing());
-            assertEquals(0,last.get().failed());
+      public String clientLanguage() {
+        return "ru_ru";
+      }
 
-            try(final var restarted=new ReadOnlyCompanionServer(snapshots,bridge)){
-                restarted.start();
-                final var foreign=Files.createDirectory(directory.resolve("foreign"));
-                final var foreignFile=foreign.resolve("config/mre_companion/session.json");
-                restarted.credentials().save(foreignFile);
-                client.connect(foreignFile,foreign).get(5,TimeUnit.SECONDS);
-                assertFalse(provider.canCollect());
-                client.disconnect();
-            }
-            try(final var restarted=new ReadOnlyCompanionServer(snapshots,bridge)){
-                restarted.start();
-                restarted.credentials().save(sessionFile);
-                client.connect(sessionFile,game).get(5,TimeUnit.SECONDS);
-                assertTrue(provider.canCollect());
-                final var resumed=provider.collect(InventoryPreviewProvider.CollectionMode.MISSING,()->false,()->false,ignored->{});
-                assertEquals(6,resumed.cached());
-                assertEquals(6,requested.stream().distinct().count());
-                assertEquals(6,requested.size(),"Only missing previews should be requested after reconnecting");
-            }
-        }
-        try(final var offline=new InventoryPreviewProvider(cache)){
-            offline.bindSnapshot(index,snapshot,"fixture");
-            for(final var row:rows)assertEquals("PERSISTENT_PREVIEW_CACHE",offline.preview(row,index,game,64).get(5,TimeUnit.SECONDS).source());
-        }
-    }
+      public String context() {
+        return "fixture-pack-context";
+      }
 
-    @Test void legacyImagesSurviveMigrationAndAnotherSnapshotWithTheSameFingerprint() throws Exception {
-        final var item=entry();
-        final var index=new RegistryIndex(List.of(item));
-        final var environment=new RuntimeData.Environment("old-session",directory.toString(),"1.20.1","FORGE","47","0.1",0,"2026-11-29");
-        final var first=new RuntimeData.Snapshot(2,"old-capture",true,environment,List.of(),List.of(),List.of(),List.of(),List.of());
-        final var second=new RuntimeData.Snapshot(2,"new-capture",true,environment,List.of(),List.of(),List.of(),List.of(),List.of());
-        final var hash=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(new byte[0]));
-        final var store=new PersistentItemPreviews(directory);
-        store.write("1.20.1|pack|old-capture|native-renderer-1",item.id()+"|default|"+hash+"|64","old-client:1",64,png(64),"");
-        try(final var provider=new InventoryPreviewProvider(directory)){
-            provider.bindSnapshot(index,first,"pack");
-            assertEquals("PERSISTENT_PREVIEW_CACHE",provider.preview(item,index,directory,64).get(5,TimeUnit.SECONDS).source());
-        }
-        try(final var provider=new InventoryPreviewProvider(directory)){
-            provider.bindSnapshot(index,second,"pack");
-            assertEquals("PERSISTENT_PREVIEW_CACHE",provider.preview(item,index,directory,64).get(5,TimeUnit.SECONDS).source());
-        }
-    }
+      public CompletableFuture<List<ItemPreviewResponse>> capture(final List<ItemPreviewRequest> rows,
+                                                                  final java.util.function.BooleanSupplier cancelled) {
+        captures.addAndGet(rows.size());
+        return CompletableFuture.completedFuture(rows.stream().map(row -> row.nbt().equals("{Damage:2}") && temporary.getAndSet(false)
+            ? ItemPreviewResponse.error(row, context(), "PNG_ENCODER_BUSY") : new ItemPreviewResponse(row,
+            "MINECRAFT_CLIENT_INVENTORY", "READY", context(), Base64.getEncoder().encodeToString(png(row.size())), "fixture",
+            new ItemPreviewResponse.LocalizedName("ru_ru", "item.test.native", row.nbt().isEmpty() ? "Образец" : "Вариант"))).toList());
+      }
+    };
+    final var snapshots = new SnapshotProvider() {
+      public boolean ready() {
+        return false;
+      }
 
-    @Test void aPngHeaderWithACorrectRecordChecksumIsNotCoverage() throws Exception {
-        final var store=new PersistentItemPreviews(directory);
-        final byte[] headerOnly=Arrays.copyOf(png(64),33);
-        ItemPreviewResponse.validatePng(headerOnly,64);
-        assertThrows(IOException.class,()->store.write("pack","item","context",64,headerOnly,""));
-        assertEquals(PersistentItemPreviews.Status.NOT_COLLECTED,store.read("pack","item",64,null).status());
-        final var empty=new ByteArrayOutputStream();
-        ImageIO.write(new BufferedImage(64,64,BufferedImage.TYPE_INT_ARGB),"PNG",empty);
-        assertThrows(IOException.class,()->store.write("pack","item","context",64,empty.toByteArray(),""));
-    }
+      public long generation() {
+        return 0;
+      }
 
-    @Test void spriteSamplesCannotReplaceUnverifiedDynamicItemRendering() throws Exception {
-        Files.write(directory.resolve("sprite.png"),png(64));
-        final var source=new ResourceSource(SourceType.LOCAL_RESOURCE,List.of(),directory,"sprite.png","fixture");
-        final var visual=new ResourceVisual(ResourceVisual.Status.READY,List.of(new ResourceVisual.Layer(source,null)),"fixture sprite");
-        final var side=previewEntry("test:pipe","SAMPLE",visual);
-        final var flat=previewEntry("test:plate","LAYERS",visual);
-        final var index=new RegistryIndex(List.of(side,flat));
-        try(final var provider=new InventoryPreviewProvider(directory.resolve("cache"))){
-            assertEquals("PLACEHOLDER",provider.preview(side,index,directory,64).get(5,TimeUnit.SECONDS).source());
-            assertEquals("PLACEHOLDER",provider.preview(flat,index,directory,64).get(5,TimeUnit.SECONDS).source());
-        }
+      public CompletableFuture<RuntimeData.Snapshot> capture(final String id, final java.util.function.BooleanSupplier cancel,
+                                                             final java.util.function.Consumer<String> progress) {
+        throw new UnsupportedOperationException();
+      }
+    };
+    final var item = entry();
+    final RuntimeData.Snapshot snapshot;
+    try (final var server = new ReadOnlyCompanionServer(snapshots, bridge); final var client = new CompanionConnectionService();
+         final var provider = new InventoryPreviewProvider(directory)) {
+      server.start();
+      client.connect(server.credentials()).get(5, TimeUnit.SECONDS);
+      snapshot = new RuntimeData.Snapshot(2, "capture", true, new RuntimeData.Environment(server.credentials().sessionId(),
+          directory.toString(), "1.20.1", "FORGE", "47", "0.1", 0, "2026-11-27"), List.of(), List.of(), List.of(), List.of(), List.of());
+      final var index = new RegistryIndex(List.of(item));
+      provider.client(client);
+      provider.bindSnapshot(index, snapshot, "fixture");
+      provider.recipeVariants(List.of(new ItemPreviewRequest(item.id().toString(), 64, "nbt", "{Damage:2}")));
+      assertEquals("MINECRAFT_CLIENT_INVENTORY", provider.requestClientPreview(item.id().toString(), 128).get(5, TimeUnit.SECONDS).source());
+      final var partial = provider.collect(InventoryPreviewProvider.CollectionMode.MISSING, () -> false, () -> false, ignored -> {
+      });
+      assertEquals(1, partial.cached());
+      assertEquals(1, partial.temporary());
+      assertEquals(1, partial.defaults());
+      assertEquals(1, partial.variants());
+      final var recovered = provider.collect(InventoryPreviewProvider.CollectionMode.MISSING, () -> false, () -> false, ignored -> {
+      });
+      assertEquals(2, recovered.cached());
+      assertEquals(2, recovered.breakdown().get("Namespace / test").ready());
+      assertEquals(2, provider.collect(InventoryPreviewProvider.CollectionMode.NAMES, () -> false, () -> false, ignored -> {
+      }).cached());
+      assertEquals(2, provider.collect(InventoryPreviewProvider.CollectionMode.MISSING, () -> false, () -> false, ignored -> {
+      }).cached());
+      assertEquals(3, captures.get());
+      assertEquals("PERSISTENT_PREVIEW_CACHE", provider.preview(item, index, directory, 64).get(5, TimeUnit.SECONDS).source());
     }
+    try (final var reopened = new InventoryPreviewProvider(directory)) {
+      final var index = new RegistryIndex(List.of(item));
+      final var nextSnapshot = new RuntimeData.Snapshot(2, "new-capture", true, new RuntimeData.Environment("new-session",
+          directory.toString(), "1.20.1", "FORGE", "47", "0.1", 0, "2026-11-29"), List.of(), List.of(), List.of(), List.of(), List.of());
+      reopened.bindSnapshot(index, nextSnapshot, "fixture");
+      final var result = reopened.preview(item, index, directory, 128).get(5, TimeUnit.SECONDS);
+      assertEquals("PERSISTENT_PREVIEW_CACHE", result.source());
+      assertEquals("PERSISTENT_PREVIEW_CACHE", reopened.preview(item, index, directory, 64).get(5, TimeUnit.SECONDS).source());
+      assertEquals(new ItemPreviewResponse.LocalizedName("ru_ru", "item.test.native", "Образец"), result.localizedName());
+      final var decoded = ImageIO.read(new ByteArrayInputStream(result.png()));
+      assertEquals(0, decoded.getRGB(0, 0) >>> 24);
+      assertEquals(0xff12abcd, decoded.getRGB(31, 31));
+      assertEquals("PERSISTENT_PREVIEW_CACHE", reopened.preview(item, index, directory, 64, "{Damage:2}").get(5, TimeUnit.SECONDS).source());
+      assertEquals("Вариант", reopened.preview(item, index, directory, 64, "{Damage:2}").get(5, TimeUnit.SECONDS).localizedName().displayName());
+      assertEquals("PLACEHOLDER", reopened.preview(item, index, directory, 64, "{Damage:1}").get(5, TimeUnit.SECONDS).source());
+      reopened.bindSnapshot(index, nextSnapshot, "changed-pack");
+      assertEquals("PLACEHOLDER", reopened.preview(item, index, directory, 64).get(5, TimeUnit.SECONDS).source());
+    }
+  }
 
-    @Test void persistsFluidSpriteIndependentlyFromAStackWithTheSameId() throws Exception {
-        final var item=entry();
-        final var sprite=directory.resolve("fluid.png");
-        Files.write(sprite,png(64));
-        final var source=new ResourceSource(SourceType.LOCAL_RESOURCE,List.of(),directory,"fluid.png","fixture");
-        final var visual=new ResourceVisual(ResourceVisual.Status.READY,List.of(new ResourceVisual.Layer(source,null)),"verified fluid");
-        final var runtime=new ResourceSource(SourceType.RUNTIME,List.of(),directory.resolve("snapshot.db"),"snapshot/capture/test:native","fixture");
-        final var fluid=new RegistryEntry(item.id(),ResourceKind.FLUID,"Fluid","",Map.of(),List.of(runtime),List.of(source),
-                DiscoveryConfidence.CONFIRMED_BY_RUNTIME,"fixture",visual,Map.of());
-        final var snapshot=new RuntimeData.Snapshot(2,"capture",true,new RuntimeData.Environment("offline",
-                directory.toString(),"1.20.1","FORGE","47","0.1",0,"2026-11-29"),List.of(),List.of(),List.of(),List.of(),List.of());
-        final var index=new RegistryIndex(List.of(item,fluid));
-        try(final var collector=new InventoryPreviewProvider(directory.resolve("cache"))){
-            collector.bindSnapshot(index,snapshot,"pack");
-            final var coverage=collector.collect(InventoryPreviewProvider.CollectionMode.VALIDATE,()->false,()->false,ignored->{});
-            assertEquals(0,coverage.cached());
-            assertEquals(1,coverage.fluidReady());
-        }
-        Files.delete(sprite);
-        try(final var reopened=new InventoryPreviewProvider(directory.resolve("cache"))){
-            reopened.bindSnapshot(index,snapshot,"pack");
-            assertEquals("PERSISTENT_FLUID_SPRITE",reopened.preview(fluid,index,directory,128).get(5,TimeUnit.SECONDS).source());
-            assertEquals("PLACEHOLDER",reopened.preview(item,index,directory,64).get(5,TimeUnit.SECONDS).source());
-        }
+  @Test
+  void detectsCorruptionAndSeparatesPackContexts() throws Exception {
+    final var store = new PersistentItemPreviews(directory);
+    store.write("pack-a", "variant", "resources-a", 64, png(64), "");
+    assertEquals(PersistentItemPreviews.Status.STALE, store.read("pack-a", "variant", 64, "resources-b").status());
+    assertEquals(PersistentItemPreviews.Status.NOT_COLLECTED, store.read("pack-b", "variant", 64, null).status());
+    final Path record;
+    try (final var files = Files.walk(directory)) {
+      record = files.filter(Files::isRegularFile).findFirst().orElseThrow();
     }
-    private RegistryEntry previewEntry(final String id,final String mode,final ResourceVisual visual){
-        return new RegistryEntry(ResourceLocation.parse(id),ResourceKind.ITEM,id,"",Map.of(),List.of(),List.of(),
-                DiscoveryConfidence.CONFIRMED_BY_RUNTIME,"fixture",visual,Map.of("previewMode",mode));
-    }
+    Files.write(record, new byte[]{1, 2, 3});
+    assertEquals(PersistentItemPreviews.Status.CORRUPTED, store.read("pack-a", "variant", 64, null).status());
+    store.write("pack-a", "variant", "resources-a", 64, png(64), "");
+    assertEquals(PersistentItemPreviews.Status.READY, store.read("pack-a", "variant", 64, null).status());
+    assertEquals(PersistentItemPreviews.Status.READY,
+        store.recordFailure("pack-a", "variant", "new-session", 64, "ITEM_RENDER_FAILED").status());
+    assertEquals(PersistentItemPreviews.Status.READY, store.read("pack-a", "variant", 64, null).status());
+  }
 
-    private RegistryEntry entry(){
-        return new RegistryEntry(ResourceLocation.parse("test:native"),ResourceKind.ITEM,"Native","",Map.of(),List.of(),List.of(),
-                DiscoveryConfidence.CONFIRMED_BY_RUNTIME,"fixture");
+  @Test
+  void transportLossKeepsCompletedBatchAndResumesOnlyMissingOnTheSameInstance() throws Exception {
+    final var game = Files.createDirectory(directory.resolve("game"));
+    final var sessionFile = game.resolve("config/mre_companion/session.json");
+    final var cache = directory.resolve("cache");
+    final var rows = java.util.stream.IntStream.range(0, 6).mapToObj(i -> new RegistryEntry(
+        ResourceLocation.parse("test:item_" + i), ResourceKind.ITEM, "Item " + i, "", Map.of(), List.of(), List.of(),
+        DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture")).toList();
+    final var index = new RegistryIndex(rows);
+    final var requested = new CopyOnWriteArrayList<ItemPreviewRequest>();
+    final var calls = new java.util.concurrent.atomic.AtomicInteger();
+    final var firstServer = new java.util.concurrent.atomic.AtomicReference<ReadOnlyCompanionServer>();
+    final var bridge = new ItemPreviewProvider() {
+      public boolean available() {
+        return true;
+      }
+
+      public String context() {
+        return "running-test-client";
+      }
+
+      public CompletableFuture<List<ItemPreviewResponse>> capture(final List<ItemPreviewRequest> items,
+                                                                  final java.util.function.BooleanSupplier cancelled) {
+        final int call = calls.incrementAndGet();
+        if (call == 2) {
+          firstServer.get().close();
+          return new CompletableFuture<>();
+        }
+        requested.addAll(items);
+        return CompletableFuture.completedFuture(items.stream().map(item -> new ItemPreviewResponse(
+            item, "MINECRAFT_CLIENT_INVENTORY", "READY", context(), Base64.getEncoder().encodeToString(png(item.size())), "fixture")).toList());
+      }
+    };
+    final var snapshots = new SnapshotProvider() {
+      public boolean ready() {
+        return false;
+      }
+
+      public long generation() {
+        return 0;
+      }
+
+      public CompletableFuture<RuntimeData.Snapshot> capture(final String id, final java.util.function.BooleanSupplier cancel,
+                                                             final java.util.function.Consumer<String> progress) {
+        throw new AssertionError("Preview resume must not collect recipes");
+      }
+    };
+    final RuntimeData.Snapshot snapshot;
+    try (final var server = new ReadOnlyCompanionServer(snapshots, bridge); final var client = new CompanionConnectionService();
+         final var provider = new InventoryPreviewProvider(cache)) {
+      firstServer.set(server);
+      server.credentials().save(sessionFile);
+      snapshot = new RuntimeData.Snapshot(2, "capture", true, new RuntimeData.Environment(server.credentials().sessionId(),
+          game.toString(), "1.20.1", "FORGE", "47", "0.1", 0, "2026-11-29"), List.of(), List.of(), List.of(), List.of(), List.of());
+      provider.client(client);
+      provider.bindSnapshot(index, snapshot, "fixture");
+      assertEquals(PreviewBatchException.Kind.CLIENT_UNAVAILABLE, assertThrows(PreviewBatchException.class,
+          () -> provider.collect(InventoryPreviewProvider.CollectionMode.MISSING, () -> false, () -> false, ignored -> {
+          })).kind());
+      assertEquals(0, calls.get());
+      server.start();
+      client.connect(sessionFile, game).get(5, TimeUnit.SECONDS);
+      assertTrue(provider.canCollect());
+      provider.collect(InventoryPreviewProvider.CollectionMode.MISSING, () -> false, () -> true, ignored -> {
+      });
+      assertEquals(0, calls.get(), "Cancelled collection must not start a batch");
+      // Binding another saved view of the same snapshot leaves the authenticated connection intact.
+      provider.bindSnapshot(index, snapshot, "fixture");
+      assertTrue(provider.canCollect());
+      final var last = new java.util.concurrent.atomic.AtomicReference<InventoryPreviewProvider.CollectionProgress>();
+      assertEquals(PreviewBatchException.Kind.CONNECTION_LOST, assertThrows(PreviewBatchException.class,
+          () -> provider.collect(InventoryPreviewProvider.CollectionMode.MISSING, () -> false, () -> false, last::set)).kind());
+      assertEquals(4, last.get().cached());
+      assertEquals(2, last.get().missing());
+      assertEquals(0, last.get().failed());
+
+      try (final var restarted = new ReadOnlyCompanionServer(snapshots, bridge)) {
+        restarted.start();
+        final var foreign = Files.createDirectory(directory.resolve("foreign"));
+        final var foreignFile = foreign.resolve("config/mre_companion/session.json");
+        restarted.credentials().save(foreignFile);
+        client.connect(foreignFile, foreign).get(5, TimeUnit.SECONDS);
+        assertFalse(provider.canCollect());
+        client.disconnect();
+      }
+      try (final var restarted = new ReadOnlyCompanionServer(snapshots, bridge)) {
+        restarted.start();
+        restarted.credentials().save(sessionFile);
+        client.connect(sessionFile, game).get(5, TimeUnit.SECONDS);
+        assertTrue(provider.canCollect());
+        final var resumed = provider.collect(InventoryPreviewProvider.CollectionMode.MISSING, () -> false, () -> false, ignored -> {
+        });
+        assertEquals(6, resumed.cached());
+        assertEquals(6, requested.stream().distinct().count());
+        assertEquals(6, requested.size(), "Only missing previews should be requested after reconnecting");
+      }
     }
-    private byte[] png(final int size){
-        try {
-            final var image=new BufferedImage(size,size,BufferedImage.TYPE_INT_ARGB);
-            image.setRGB(31,31,0xff12abcd);
-            final var bytes=new ByteArrayOutputStream();ImageIO.write(image,"PNG",bytes);return bytes.toByteArray();
-        } catch(IOException e){throw new UncheckedIOException(e);}
+    try (final var offline = new InventoryPreviewProvider(cache)) {
+      offline.bindSnapshot(index, snapshot, "fixture");
+      for (final var row : rows)
+        assertEquals("PERSISTENT_PREVIEW_CACHE", offline.preview(row, index, game, 64).get(5, TimeUnit.SECONDS).source());
     }
+  }
+
+  @Test
+  void legacyImagesSurviveMigrationAndAnotherSnapshotWithTheSameFingerprint() throws Exception {
+    final var item = entry();
+    final var index = new RegistryIndex(List.of(item));
+    final var environment = new RuntimeData.Environment("old-session", directory.toString(), "1.20.1", "FORGE", "47", "0.1", 0, "2026-11-29");
+    final var first = new RuntimeData.Snapshot(2, "old-capture", true, environment, List.of(), List.of(), List.of(), List.of(), List.of());
+    final var second = new RuntimeData.Snapshot(2, "new-capture", true, environment, List.of(), List.of(), List.of(), List.of(), List.of());
+    final var hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(new byte[0]));
+    final var store = new PersistentItemPreviews(directory);
+    store.write("1.20.1|pack|old-capture|native-renderer-1", item.id() + "|default|" + hash + "|64", "old-client:1", 64, png(64), "");
+    try (final var provider = new InventoryPreviewProvider(directory)) {
+      provider.bindSnapshot(index, first, "pack");
+      assertEquals("PERSISTENT_PREVIEW_CACHE", provider.preview(item, index, directory, 64).get(5, TimeUnit.SECONDS).source());
+    }
+    try (final var provider = new InventoryPreviewProvider(directory)) {
+      provider.bindSnapshot(index, second, "pack");
+      assertEquals("PERSISTENT_PREVIEW_CACHE", provider.preview(item, index, directory, 64).get(5, TimeUnit.SECONDS).source());
+    }
+  }
+
+  @Test
+  void aPngHeaderWithACorrectRecordChecksumIsNotCoverage() throws Exception {
+    final var store = new PersistentItemPreviews(directory);
+    final byte[] headerOnly = Arrays.copyOf(png(64), 33);
+    ItemPreviewResponse.validatePng(headerOnly, 64);
+    assertThrows(IOException.class, () -> store.write("pack", "item", "context", 64, headerOnly, ""));
+    assertEquals(PersistentItemPreviews.Status.NOT_COLLECTED, store.read("pack", "item", 64, null).status());
+    final var empty = new ByteArrayOutputStream();
+    ImageIO.write(new BufferedImage(64, 64, BufferedImage.TYPE_INT_ARGB), "PNG", empty);
+    assertThrows(IOException.class, () -> store.write("pack", "item", "context", 64, empty.toByteArray(), ""));
+  }
+
+  @Test
+  void spriteSamplesCannotReplaceUnverifiedDynamicItemRendering() throws Exception {
+    Files.write(directory.resolve("sprite.png"), png(64));
+    final var source = new ResourceSource(SourceType.LOCAL_RESOURCE, List.of(), directory, "sprite.png", "fixture");
+    final var visual = new ResourceVisual(ResourceVisual.Status.READY, List.of(new ResourceVisual.Layer(source, null)), "fixture sprite");
+    final var side = previewEntry("test:pipe", "SAMPLE", visual);
+    final var flat = previewEntry("test:plate", "LAYERS", visual);
+    final var index = new RegistryIndex(List.of(side, flat));
+    try (final var provider = new InventoryPreviewProvider(directory.resolve("cache"))) {
+      assertEquals("PLACEHOLDER", provider.preview(side, index, directory, 64).get(5, TimeUnit.SECONDS).source());
+      assertEquals("PLACEHOLDER", provider.preview(flat, index, directory, 64).get(5, TimeUnit.SECONDS).source());
+    }
+  }
+
+  @Test
+  void persistsFluidSpriteIndependentlyFromAStackWithTheSameId() throws Exception {
+    final var item = entry();
+    final var sprite = directory.resolve("fluid.png");
+    Files.write(sprite, png(64));
+    final var source = new ResourceSource(SourceType.LOCAL_RESOURCE, List.of(), directory, "fluid.png", "fixture");
+    final var visual = new ResourceVisual(ResourceVisual.Status.READY, List.of(new ResourceVisual.Layer(source, null)), "verified fluid");
+    final var runtime = new ResourceSource(SourceType.RUNTIME, List.of(), directory.resolve("snapshot.db"), "snapshot/capture/test:native", "fixture");
+    final var fluid = new RegistryEntry(item.id(), ResourceKind.FLUID, "Fluid", "", Map.of(), List.of(runtime), List.of(source),
+        DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture", visual, Map.of());
+    final var snapshot = new RuntimeData.Snapshot(2, "capture", true, new RuntimeData.Environment("offline",
+        directory.toString(), "1.20.1", "FORGE", "47", "0.1", 0, "2026-11-29"), List.of(), List.of(), List.of(), List.of(), List.of());
+    final var index = new RegistryIndex(List.of(item, fluid));
+    try (final var collector = new InventoryPreviewProvider(directory.resolve("cache"))) {
+      collector.bindSnapshot(index, snapshot, "pack");
+      final var coverage = collector.collect(InventoryPreviewProvider.CollectionMode.VALIDATE, () -> false, () -> false, ignored -> {
+      });
+      assertEquals(0, coverage.cached());
+      assertEquals(1, coverage.fluidReady());
+    }
+    Files.delete(sprite);
+    try (final var reopened = new InventoryPreviewProvider(directory.resolve("cache"))) {
+      reopened.bindSnapshot(index, snapshot, "pack");
+      assertEquals("PERSISTENT_FLUID_SPRITE", reopened.preview(fluid, index, directory, 128).get(5, TimeUnit.SECONDS).source());
+      assertEquals("PLACEHOLDER", reopened.preview(item, index, directory, 64).get(5, TimeUnit.SECONDS).source());
+    }
+  }
+
+  private RegistryEntry previewEntry(final String id, final String mode, final ResourceVisual visual) {
+    return new RegistryEntry(ResourceLocation.parse(id), ResourceKind.ITEM, id, "", Map.of(), List.of(), List.of(),
+        DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture", visual, Map.of("previewMode", mode));
+  }
+
+  private RegistryEntry entry() {
+    return new RegistryEntry(ResourceLocation.parse("test:native"), ResourceKind.ITEM, "Native", "", Map.of(), List.of(), List.of(),
+        DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture");
+  }
+
+  private byte[] png(final int size) {
+    try {
+      final var image = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+      image.setRGB(31, 31, 0xff12abcd);
+      final var bytes = new ByteArrayOutputStream();
+      ImageIO.write(image, "PNG", bytes);
+      return bytes.toByteArray();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
 }

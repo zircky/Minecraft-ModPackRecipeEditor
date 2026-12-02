@@ -1,11 +1,16 @@
 package dev.recipeeditor.recipeanalyzer.model;
 
-import dev.recipeeditor.integrations.gregtech.*;
-import dev.recipeeditor.recipeanalyzer.graph.DependencyEdge.*;
-import dev.recipeeditor.recipeengine.*;
-import java.util.*;
+import dev.recipeeditor.integrations.gregtech.GregTechRecipeMapper;
+import dev.recipeeditor.recipeanalyzer.graph.DependencyEdge.Cadence;
+import dev.recipeeditor.recipeanalyzer.graph.DependencyEdge.Consumption;
+import dev.recipeeditor.recipeengine.RecipeDefinition;
+import dev.recipeeditor.recipeengine.RecipeParseStatus;
 
-/** Registered only for the context's verified GTCEu 7.1.4 capability. Reuses the Phase 7 mapper. */
+import java.util.ArrayList;
+
+/**
+ * Registered only for the context's verified GTCEu 7.1.4 capability. Reuses the Phase 7 mapper.
+ */
 public final class GregTechDependencyAdapter implements RecipeDependencyAdapter {
   @Override
   public boolean supports(final RecipeDefinition recipe) {
@@ -28,12 +33,12 @@ public final class GregTechDependencyAdapter implements RecipeDependencyAdapter 
           !input
               ? Consumption.NOT_APPLICABLE
               : content.nonConsumable()
-                  ? Consumption.CATALYST
-                  : content.chance().isPresent()
-                          && content.maxChance().isPresent()
-                          && content.chance().getAsInt() == content.maxChance().getAsInt()
-                      ? Consumption.CONSUMED
-                      : Consumption.UNKNOWN;
+              ? Consumption.CATALYST
+              : content.chance().isPresent()
+              && content.maxChance().isPresent()
+              && content.chance().getAsInt() == content.maxChance().getAsInt()
+              ? Consumption.CONSUMED
+              : Consumption.UNKNOWN;
       final var port =
           new RecipePort(
               content.role() + "/" + content.capability() + "/" + slot++,

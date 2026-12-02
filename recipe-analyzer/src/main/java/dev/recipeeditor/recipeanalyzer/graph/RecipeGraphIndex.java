@@ -1,6 +1,9 @@
 package dev.recipeeditor.recipeanalyzer.graph;
 
-import dev.recipeeditor.recipeanalyzer.api.*;
+import dev.recipeeditor.recipeanalyzer.api.AnalysisDiagnostic;
+import dev.recipeeditor.recipeanalyzer.api.AnalysisSettings;
+import dev.recipeeditor.recipeanalyzer.api.DiagnosticCollector;
+
 import java.util.*;
 
 /**
@@ -86,11 +89,11 @@ public final class RecipeGraphIndex {
         skipped > 0
             || upstreamTruncated
             || diagnostics.stream()
-                .anyMatch(
-                    d ->
-                        d.code().equals("TAG_EXPANSION_LIMIT")
-                            || d.code().equals("ANALYSIS_LIMIT")
-                            || d.code().equals("GRAPH_PREPARATION_LIMIT")),
+            .anyMatch(
+                d ->
+                    d.code().equals("TAG_EXPANSION_LIMIT")
+                        || d.code().equals("ANALYSIS_LIMIT")
+                        || d.code().equals("GRAPH_PREPARATION_LIMIT")),
         accepted.values().stream().anyMatch(GraphFragment::unknown),
         added,
         removed,

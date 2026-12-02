@@ -1,6 +1,7 @@
 package dev.recipeeditor.recipeanalyzer.api;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Keeps one slot for a visible truncation notice; never claims an exhaustive result after a budget
