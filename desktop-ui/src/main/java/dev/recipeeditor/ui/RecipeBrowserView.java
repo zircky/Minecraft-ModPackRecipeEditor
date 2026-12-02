@@ -1524,7 +1524,10 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
             (role, index) -> edit(recipe, draft -> draft.clearInput(role, index)),
             () -> edit(recipe, RecipeEditorSidebar::chooseOutput)) : null;
         final Runnable render = () -> {
-          final var view = new RecipeLayoutRenderer(layout.get(), editorDiscovery, textures, scale.getValue(), language.getValue(),
+          final var rendered = gregTech
+              ? machine.map(value -> new GregTechMachineSlots().apply(layout.get(), value)).orElse(layout.get())
+              : layout.get();
+          final var view = new RecipeLayoutRenderer(rendered, editorDiscovery, textures, scale.getValue(), language.getValue(),
               editable ? RecipeLayoutRenderer.Mode.EDITOR : RecipeLayoutRenderer.Mode.VIEWER, actions, presentation.machine());
           view.resourceNavigation(resourceNavigation);
           if (editableMachine) RecipeEditorSidebar.configureMachineSlots(view, machine.orElseThrow(), recipe.rawJson(),

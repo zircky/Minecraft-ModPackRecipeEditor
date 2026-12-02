@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.12.2-alpha — Unreleased
+
+### Fixed
+
+- Enable all captured GregTech item and fluid slots, independent of the number of ingredients already present.
+- Validate draft capacity separately for item inputs, fluid inputs, item outputs and fluid outputs.
+
 ## 1.12.1-alpha — Unreleased
 
 ### Fixed

@@ -117,6 +117,15 @@ public final class RecipeSlotView extends ToggleButton {
     return isDisabled() ? RecipeSlotState.DISABLED : isSelected() ? RecipeSlotState.SELECTED : baseState;
   }
 
+  void emptyAvailable() {
+    if (getGraphic() instanceof StackPane graphic) {
+      final var add = new Label("+");
+      add.setMouseTransparent(true);
+      graphic.getChildren().add(add);
+    }
+    describeTooltip("", "\nClick to add an ingredient");
+  }
+
   void showChance(final String chance, final double size) {
     showChance(chance, size, false);
   }

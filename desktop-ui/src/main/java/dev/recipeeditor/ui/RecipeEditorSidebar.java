@@ -4,7 +4,6 @@ import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.integrations.gregtech.*;
 import dev.recipeeditor.recipeengine.DiscoveryResult;
 import dev.recipeeditor.recipeengine.RecipeDefinition;
-import dev.recipeeditor.recipeengine.RecipeMachineLayout;
 import dev.recipeeditor.recipeengine.editor.*;
 import dev.recipeeditor.registry.ResourceKind;
 import dev.recipeeditor.registry.TextureResourceService;
@@ -270,19 +269,23 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
                                    final List<GregTechMachineCatalog.Machine> catalog) {
     try {
       final String original = forms.type(session.originalJson()), changed = forms.type(text);
+      final var machine = catalog.stream().filter(row -> row.id().toString().equals(changed)).findFirst();
+      final var capacityIssues = machine.map(row -> new GregTechMachineSlots().violations(row,
+          new GregTechRecipeMapper().object(text))).orElse(List.of());
       if ("7.1.4".equals(integration.mods().get("gtceu")) && original.equals(changed) && changed.startsWith("gtceu:") && (creating ||
           editor.authoringBases().findById(session.id()).stream().anyMatch(base -> new RuntimeRecipeBase().matches(base.source())))) {
-        final var issues = new GregTechRecipeExporter().unsupported(new GregTechRecipeMapper().map(session.id(), text, false));
+        final var issues = new ArrayList<>(capacityIssues);
+        issues.addAll(new GregTechRecipeExporter().unsupported(new GregTechRecipeMapper().map(session.id(), text, false)));
         return new Migration(session.id(), issues);
       }
       if (original.equals(changed) || (!original.startsWith("gtceu:") && catalog.stream().noneMatch(m -> m.id().toString().equals(original))))
-        return new Migration(session.id(), List.of());
-      final var machine = catalog.stream().filter(row -> row.id().toString().equals(changed)).findFirst();
+        return new Migration(session.id(), capacityIssues);
       if (machine.isEmpty())
         return new Migration(session.id(), List.of("The target machine is not confirmed in the runtime snapshot."));
       final var target = ResourceLocation.parse(targetText.strip());
       final var result = new RecipeTypeMigrationService().preview(text, target, machine.orElseThrow(), integration);
       final var problems = new ArrayList<>(result.issues());
+      problems.addAll(capacityIssues);
       if (target.equals(session.id())) problems.add("The target KubeJS builder requires an explicit new recipe ID.");
       return new Migration(target, problems);
     } catch (RuntimeException failure) {
@@ -316,13 +319,12 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
               com.google.gson.JsonParser.parseString(draft.rawJson()).getAsJsonObject(), draft.source(), presentation)
           .flatMap(layoutResolver::resolve)
           .ifPresent(layout -> {
-            final var drawing = new RecipeLayoutRenderer(layout, discovery, textures, slotSize, language,
+            final var expanded = target.map(machine -> new GregTechMachineSlots().apply(layout, machine)).orElse(layout);
+            final var drawing = new RecipeLayoutRenderer(expanded, discovery, textures, slotSize, language,
                 RecipeLayoutRenderer.Mode.VIEWER, null);
             if (!migrationSaved)
               target.ifPresent(machine -> configureMachineSlots(drawing, machine, draft.rawJson(), this::editMachineSlot));
             visual.getChildren().add(drawing);
-            if (layout.machine().flatMap(RecipeMachineLayout::geometry).isEmpty())
-              target.ifPresent(machine -> visual.getChildren().add(slotLimits(machine, draft)));
           });
       if (!forms.type(session.originalJson()).equals(value.type())) {
         if (migrationId.getParent() instanceof Pane pane) pane.getChildren().remove(migrationId);
@@ -761,28 +763,36 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
                                     final String raw, final java.util.function.BiConsumer<MachineEdit, Boolean> action) {
     final var root = new GregTechRecipeMapper().object(raw);
     final var slots = new GregTechSlotEditing();
+    final var capacities = new GregTechMachineSlots();
     view.machineSlots((slot, address) -> {
-      final String role = switch (address.group()) {
-        case "Item inputs", "Fluid inputs" -> "inputs";
-        case "Item outputs", "Fluid outputs" -> "outputs";
-        default -> "";
-      };
-      if (role.isEmpty() || address.index() < 0) return;
-      final String capability = address.group().startsWith("Item ") ? "item" : "fluid";
-      final int index = address.index(), limit = machine.limits().getOrDefault(role + "." + capability, 0);
-      final var entries = root.path(role).path(capability);
-      if (index >= limit || index > entries.size()) return;
+      final var category = capacities.category(address.group()).orElse(null);
+      if (category == null || address.index() < 0) return;
+      final var editIndex = capacities.editIndex(category, machine, root, address.index());
+      final var limit = category.limit(machine);
+      final var entries = category.entries(root);
+      if (editIndex.isEmpty()) {
+        slot.describeTooltip("", limit == null ? "\nRead only: capacity was not captured" :
+            "\nUnavailable for editing · Used: " + entries.size() + " / " + limit);
+        return;
+      }
+      final String role = category.role, capability = category.capability;
+      final int index = editIndex.getAsInt();
       final var wrapper = entries.path(index);
       final var content = wrapper.path("content");
       final var circuit = GregTechCircuit.TYPE.equals(content.path("type").asText())
           ? new GregTechCircuit().configuration(content) : OptionalInt.empty();
       final String initial = slots.flat(content, capability);
-      if (index < entries.size() && initial.isEmpty() && circuit.isEmpty()) return;
+      if (index < entries.size() && initial.isEmpty() && circuit.isEmpty()) {
+        slot.describeTooltip("", "\nRead only: unsupported occupied ingredient. Original JSON is preserved.");
+        return;
+      }
       final var chance = GregTechSlotChance.inspect(machine.observedVersion(), role.equals("inputs"), wrapper).orElse(null);
       final var edit = new MachineEdit(role, capability, index, limit, initial, circuit.orElse(-1), chance,
           index == entries.size() && "7.5.3".equals(machine.observedVersion()));
+      slot.describeTooltip("", "\n" + category.label + " · Used: " + entries.size() + " / " + limit);
+      if (index == entries.size()) slot.emptyAvailable();
       slot.editable(() -> action.accept(edit, false),
-          index < entries.size() && circuit.isEmpty() ? () -> action.accept(edit, true) : null);
+          index < entries.size() ? () -> action.accept(edit, true) : null);
     });
   }
 
@@ -863,26 +873,5 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     } catch (IllegalArgumentException invalid) {
       issues.setText(invalid.getMessage());
     }
-  }
-
-  private VBox slotLimits(final GregTechMachineCatalog.Machine machine, final RecipeDefinition recipe) {
-    final var container = new VBox(6);
-    final var json = new GregTechRecipeMapper().object(recipe.rawJson());
-    for (final String role : List.of("inputs", "outputs"))
-      for (final String capability : List.of("item", "fluid")) {
-        final var max = machine.limits().get(role + "." + capability);
-        if (max == null) continue;
-        final var entries = json.path(role).path(capability);
-        final int count = entries.size();
-        if (migrationSaved || count >= max) continue;
-        final var slot = new RecipeSlotView(RecipeSlotContent.parse(""), discovery, textures, slotSize, language);
-        final String label = "Add " + capability + " " + (role.equals("inputs") ? "input" : "output");
-        slot.setAccessibleText(label);
-        final var chance = GregTechSlotChance.inspect(machine.observedVersion(), role.equals("inputs"), entries.path(count)).orElse(null);
-        slot.editable(() -> editMachineSlot(new MachineEdit(role, capability, count, max, "", -1, chance,
-            "7.5.3".equals(machine.observedVersion())), false), null);
-        container.getChildren().add(new HBox(8, slot, new Label(label)));
-      }
-    return container;
   }
 }
