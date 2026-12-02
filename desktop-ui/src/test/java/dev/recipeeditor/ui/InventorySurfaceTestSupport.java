@@ -30,6 +30,7 @@ final class InventorySurfaceTestSupport {
     volatile String context = UUID.randomUUID().toString();
     volatile boolean available = true;
     volatile boolean rejectVariants;
+    volatile Set<String> rejectedItems = Set.of();
 
     public boolean itemPreviewsAvailable() {
       return available;
@@ -45,7 +46,7 @@ final class InventorySurfaceTestSupport {
       try {
         final var result = new ArrayList<ItemPreviewResponse>();
         for (final var request : items) {
-          if (rejectVariants && !request.variant().equals("default")) {
+          if (rejectedItems.contains(request.resourceId()) || rejectVariants && !request.variant().equals("default")) {
             result.add(ItemPreviewResponse.error(request, context, "Variant unavailable"));
             continue;
           }

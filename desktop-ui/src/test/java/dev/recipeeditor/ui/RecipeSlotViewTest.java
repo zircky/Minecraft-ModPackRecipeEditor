@@ -17,7 +17,8 @@ final class RecipeSlotViewTest {
       try (final var textures = new dev.recipeeditor.registry.TextureResourceService()) {
         final var slot = new RecipeSlotView(RecipeSlotContent.parse("{\"tag\":\"test:tag\"}"), discovery, textures, 64);
         assertTrue(slot.getTooltip().getText().startsWith("Tag #test:tag"));
-        assertTrue(slot.getTooltip().getText().contains("Preview variant (indexed member): test:member"));
+        assertTrue(slot.getTooltip().getText().contains("Displayed item ID: test:member"));
+        assertTrue(slot.getTooltip().getText().contains("Accepted indexed members: 1"));
         assertTrue(slot.getTooltip().getText().contains("Ingredient type: TAG"));
       }
     });
