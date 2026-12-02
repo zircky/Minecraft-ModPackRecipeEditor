@@ -200,12 +200,24 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
       suggestions.getItems().clear();
       details.getChildren().clear();
       try {
+        final var selectedIngredient = pickerContent(Objects.toString(choices.getSelectionModel().getSelectedItem(), ""));
+        if (id.getText().isBlank() && selectedIngredient.kind() == RecipeSlotContent.Kind.DIFFERENCE) {
+          details.getChildren().add(new Label("Current ingredient · NeoForge difference"));
+          variants.getChildren().add(new RecipeSlotView(selectedIngredient, result, textures, 40, language, kind));
+          return;
+        }
         final var location = ResourceLocation.parse(id.getText());
         if (tag.isSelected()) {
           details.getChildren().add(new Label("#" + location));
-          final var members = result.recipes().tagIndex().members(kind, location).stream().sorted().toList();
-          variants.getChildren().add(new Label("Indexed tag members: " + members.size() + " (static load order may be unresolved)"));
-          members.stream().limit(8).forEach(member -> variants.getChildren().add(new RecipeSlotView(RecipeSlotContent.parse(new RecipeFormService().ingredient(member, false)), result, textures, 40)));
+          final var content = RecipeSlotContent.parse(new RecipeFormService().ingredient(location, true));
+          final var indexed = new RecipeIngredientPreviewResolver().resolve(content, result, kind);
+          variants.getChildren().add(new Label(indexed.resolved()
+              ? "Accepted indexed members: " + indexed.candidates().size() : "Tag missing from this index"));
+          variants.getChildren().add(new RecipeSlotView(content, result, textures, 40, language, kind));
+          final var members = new Label(indexed.candidates().stream().limit(16)
+              .map(candidate -> candidate.entry().id().toString()).collect(java.util.stream.Collectors.joining("\n")));
+          if (indexed.candidates().size() > 16) members.setText(members.getText() + "\n…");
+          variants.getChildren().add(members);
         } else {
           if (allowTag) result.recipes().tagIndex().containing(kind, location).stream().sorted()
               .map(Object::toString).forEach(suggestions.getItems()::add);
@@ -254,6 +266,7 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
       } finally {
         loading[0] = false;
       }
+      preview.run();
     });
     addChoice.setOnAction(event -> {
       try {

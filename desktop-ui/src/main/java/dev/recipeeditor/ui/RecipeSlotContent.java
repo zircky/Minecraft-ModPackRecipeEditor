@@ -14,7 +14,7 @@ public record RecipeSlotContent(Kind kind, ResourceLocation id, long amount, Lis
                                 RecipeSlotState state, String nbt, String components) {
   private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
 
-  public enum Kind {EMPTY, ITEM, BLOCK, FLUID, CHEMICAL, TAG, ALTERNATIVES, UNKNOWN}
+  public enum Kind {EMPTY, ITEM, BLOCK, FLUID, CHEMICAL, TAG, ALTERNATIVES, DIFFERENCE, UNKNOWN}
 
   public RecipeSlotContent(final Kind kind, final ResourceLocation id, final long amount, final List<RecipeSlotContent> alternatives, final RecipeSlotState state) {
     this(kind, id, amount, alternatives, state, "");
@@ -75,6 +75,11 @@ public record RecipeSlotContent(Kind kind, ResourceLocation id, long amount, Lis
     }
     final long amount = node.path("count").asLong(node.path("amount").asLong(1));
     if (amount < 1) throw new IllegalArgumentException("Positive amount required");
+    if (node.path("type").asText().equals("neoforge:difference")) {
+      final var base = read(node.path("base"), depth + 1);
+      final var subtracted = read(node.path("subtracted"), depth + 1);
+      return new RecipeSlotContent(Kind.DIFFERENCE, null, amount, List.of(base, subtracted), RecipeSlotState.FILLED);
+    }
     if (node.path("type").asText().equals("neoforge:components") && node.path("items").isTextual()) {
       final String items = node.path("items").textValue();
       if (!items.startsWith("#") && node.path("components").isObject())

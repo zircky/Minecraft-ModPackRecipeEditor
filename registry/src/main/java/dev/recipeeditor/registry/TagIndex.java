@@ -89,14 +89,20 @@ public final class TagIndex {
     if (limited)
       diagnostics.add(new ImportDiagnostic(ScanStatus.WARNING, "Tags", "Tag expansion work limit reached; membership index is incomplete"));
     members.forEach((key, values) -> values.forEach(id -> reverse.computeIfAbsent(new Key(key.kind(), id), k -> new HashSet<>()).add(key.id())));
+    members.replaceAll((key, values) -> Set.copyOf(values));
+    reverse.replaceAll((key, values) -> Set.copyOf(values));
   }
 
   public Set<ResourceLocation> containing(final ResourceKind kind, final ResourceLocation id) {
-    return Set.copyOf(reverse.getOrDefault(new Key(kind, id), Set.of()));
+    return reverse.getOrDefault(new Key(kind, id), Set.of());
   }
 
   public Set<ResourceLocation> members(final ResourceKind kind, final ResourceLocation tag) {
-    return Set.copyOf(members.getOrDefault(new Key(kind, tag), Set.of()));
+    return members.getOrDefault(new Key(kind, tag), Set.of());
+  }
+
+  public boolean hasTag(final ResourceKind kind, final ResourceLocation tag) {
+    return members.containsKey(new Key(kind, tag));
   }
 
   public List<TagDefinition> definitions() {

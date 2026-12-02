@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.12.1-alpha — Unreleased
+
+### Fixed
+
+- Resolve NeoForge difference ingredients against the indexed members of both operands and preserve their recipe JSON.
+- Cycle through available ingredient previews and distinguish unresolved tags from missing item images.
+
 ## 1.12.0-alpha — Unreleased
 
 ### Added

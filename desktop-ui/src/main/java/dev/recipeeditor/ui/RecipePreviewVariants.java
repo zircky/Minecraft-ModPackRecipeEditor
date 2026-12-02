@@ -44,6 +44,7 @@ final class RecipePreviewVariants {
         ingredient(sized.ingredient(), result, depth + 1);
       }
       case IngredientDefinition.Custom custom -> add(custom.rawJson(), result);
+      case IngredientDefinition.Unknown unknown -> add(unknown.rawJson(), result);
       default -> {
       }
     }

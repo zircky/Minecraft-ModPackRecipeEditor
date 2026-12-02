@@ -1,7 +1,6 @@
 package dev.recipeeditor.ui;
 
 import dev.recipeeditor.recipeengine.DiscoveryResult;
-import dev.recipeeditor.registry.RegistryEntry;
 import dev.recipeeditor.registry.ResourceKind;
 import dev.recipeeditor.registry.TextureResourceService;
 import javafx.css.PseudoClass;
@@ -10,10 +9,7 @@ import javafx.scene.control.*;
 import javafx.scene.layout.StackPane;
 import javafx.scene.text.Text;
 
-import java.util.Comparator;
-import java.util.List;
 import java.util.Locale;
-import java.util.Optional;
 
 /**
  * Shared read-only/editable slot, 36px by default; texture I/O stays in TextureResourceService.
@@ -45,86 +41,65 @@ public final class RecipeSlotView extends ToggleButton {
     setMnemonicParsing(false);
     final var graphic = new StackPane();
     graphic.setMinSize(size - 8, size - 8);
-    RecipeSlotContent sample = content;
-    if (content.kind() == RecipeSlotContent.Kind.ALTERNATIVES && !content.alternatives().isEmpty())
-      sample = content.alternatives().getFirst();
-    final var kind = sample.kind() == RecipeSlotContent.Kind.FLUID ? ResourceKind.FLUID : sample.kind() == RecipeSlotContent.Kind.BLOCK ? ResourceKind.BLOCK : ResourceKind.ITEM;
-    final var entries = sample.id() == null || sample.kind() == RecipeSlotContent.Kind.CHEMICAL ? List.<RegistryEntry>of() : discovery.registry().find(sample.id()).stream().filter(entry -> entry.kind() == kind).toList();
-    final Optional<RegistryEntry> entry;
-    if (sample.kind() == RecipeSlotContent.Kind.TAG) {
-      final var members = discovery.recipes().tagIndex().members(tagKind, sample.id());
-      final var tagId = sample.id();
-      entry = members.stream().sorted(Comparator.comparingInt((dev.recipeeditor.core.ResourceLocation id) -> {
-            if (id.equals(tagId)) return 0;
-            if (id.namespace().equals("minecraft")) return id.path().equals(tagId.path()) ? 1 : 2;
-            return 3;
-          }).thenComparing(id -> id))
-          .flatMap(id -> discovery.registry().find(id).stream()).filter(value -> value.kind() == tagKind).findFirst();
-    } else entry = entries.stream().findFirst();
-    baseState = content.state() == RecipeSlotState.FILLED && entry.isEmpty() && content.kind() != RecipeSlotContent.Kind.TAG && content.kind() != RecipeSlotContent.Kind.ALTERNATIVES ? RecipeSlotState.UNKNOWN : content.state();
-    String name = content.kind().name();
-    ResourcePreview image = null;
-    if (entry.isPresent()) {
-      name = content.kind() == RecipeSlotContent.Kind.TAG ? "Tag #" + content.id() : new ResourceBrowserViewModel(discovery.registry()).displayName(entry.get(), language);
-      image = new ResourcePreview(entry.get(), discovery, textures, (int) size - 8, () -> getScene() != null,
-          preview -> {
-          }, sample.nbt(), sample.components(), true);
-      graphic.getChildren().add(image);
+    final var selection = new RecipeIngredientPreviewResolver().resolve(content, discovery, tagKind);
+    final var candidates = selection.candidates();
+    final boolean tag = content.kind() == RecipeSlotContent.Kind.TAG;
+    final boolean multiple = content.kind() == RecipeSlotContent.Kind.ALTERNATIVES;
+    final boolean predicate = content.kind() == RecipeSlotContent.Kind.DIFFERENCE;
+    baseState = content.state() == RecipeSlotState.FILLED && candidates.isEmpty() ? RecipeSlotState.UNKNOWN : content.state();
+    final var names = new ResourceBrowserViewModel(discovery.registry());
+    final String heading = tag ? "Tag #" + content.id() : predicate ? "Ingredient difference" :
+        candidates.isEmpty() ? content.kind().name() : names.displayName(candidates.getFirst().entry(), language);
+    final var details = new StringBuilder(heading).append("\nAmount: ").append(content.amount());
+    if (tagKind == ResourceKind.FLUID) details.append(" mB");
+    details.append("\nIngredient type: ").append(tag && tagKind == ResourceKind.FLUID ? "FLUID TAG" : content.kind());
+    if (tag) details.append("\nTag ID: ").append(content.id());
+    else if (content.id() != null) details.append("\nResource ID: ").append(content.id());
+    if (predicate) details.append("\nBase: ").append(ingredientId(content.alternatives().getFirst()))
+        .append("\nExcluded: ").append(ingredientId(content.alternatives().getLast()));
+    if (tag || predicate || multiple) {
+      details.append("\nAccepted indexed members: ").append(candidates.size());
+      if (!selection.resolved()) details.append("\nTag or ingredient could not be fully resolved");
+      else if (candidates.isEmpty()) details.append("\nNo indexed members");
+      if (!candidates.isEmpty()) details.append("\n").append(candidates.stream().limit(16)
+          .map(candidate -> candidate.entry().id().toString()).collect(java.util.stream.Collectors.joining(", ")))
+          .append(candidates.size() > 16 ? ", …" : "");
+    }
+    final String description = details.toString();
+    setTooltip(new Tooltip(description));
+    if (!candidates.isEmpty()) {
+      final var carousel = new IngredientPreviewCarousel(candidates, discovery, textures, (int) size - 8,
+          (candidate, image) -> bindPreviewTooltip(description + "\nDisplayed item: " +
+              names.displayName(candidate.entry(), language) + "\nDisplayed item ID: " + candidate.entry().id() +
+              "\n" + names.source(candidate.entry()) + "\n" + candidate.entry().confidence(), image));
+      graphic.getChildren().add(carousel);
+      if (candidates.size() > 1) {
+        final var next = new MenuItem("Next ingredient preview");
+        next.setOnAction(event -> carousel.advance());
+        setContextMenu(new ContextMenu(next));
+      }
     } else if (content.kind() != RecipeSlotContent.Kind.EMPTY)
-      graphic.getChildren().add(new Label(content.kind() == RecipeSlotContent.Kind.TAG ? "#" : content.kind() == RecipeSlotContent.Kind.CHEMICAL ? "C" : "?"));
+      graphic.getChildren().add(new Label(content.kind() == RecipeSlotContent.Kind.CHEMICAL ? "C" : "?"));
     if (content.amount() > 1) {
       final var quantity = new Label(Long.toString(content.amount()));
       quantity.getStyleClass().add("slot-quantity");
       StackPane.setAlignment(quantity, Pos.BOTTOM_RIGHT);
       graphic.getChildren().add(quantity);
     }
-    if (content.kind() == RecipeSlotContent.Kind.ALTERNATIVES) {
-      final var badge = new Label("◇");
-      StackPane.setAlignment(badge, Pos.TOP_LEFT);
-      graphic.getChildren().add(badge);
-    }
-    if (content.kind() == RecipeSlotContent.Kind.TAG && entry.isPresent()) {
-      final var badge = new Label("#");
+    if (tag || predicate || multiple) {
+      final var badge = new Label(multiple ? "◇" : "#");
       StackPane.setAlignment(badge, Pos.TOP_LEFT);
       graphic.getChildren().add(badge);
     }
     setGraphic(graphic);
-    final var tooltip = new StringBuilder(name).append(content.id() == null || name.equals(content.id().toString()) ? "" : "\n" + content.id()).append("\nAmount: ").append(content.amount());
-    if (tagKind == ResourceKind.FLUID) tooltip.append(" mB");
-    tooltip.append("\nIngredient type: ").append(content.kind());
-    entry.ifPresent(value -> tooltip.append("\n").append(new ResourceBrowserViewModel(discovery.registry()).source(value)).append("\n").append(value.confidence()));
-    if (content.kind() == RecipeSlotContent.Kind.TAG) {
-      entry.ifPresent(value -> tooltip.append("\nPreview variant (indexed member): ").append(value.id()));
-      final var members = discovery.recipes().tagIndex().members(tagKind, content.id());
-      final long available = members.stream().filter(id -> discovery.registry().find(id).stream().anyMatch(value -> value.kind() == tagKind)).count();
-      tooltip.append("\nIndexed variants: ").append(available).append(available == 0 ? "; unresolved tag" : "; registration confidence depends on index");
-    }
-    if (content.kind() == RecipeSlotContent.Kind.ALTERNATIVES)
-      tooltip.append("\nAlternatives: ").append(content.alternatives());
-    setTooltip(new Tooltip(tooltip.toString()));
-    if (image != null) bindPreviewTooltip(tooltip.toString(), image);
     selectedProperty().addListener((o, a, b) -> refreshState());
     disabledProperty().addListener((o, a, b) -> refreshState());
     refreshState();
-    if (content.kind() == RecipeSlotContent.Kind.TAG && entry.isPresent()) {
-      final var variants = discovery.recipes().tagIndex().members(tagKind, content.id()).stream().sorted()
-          .flatMap(id -> discovery.registry().find(id).stream()).filter(value -> value.kind() == tagKind).toList();
-      if (variants.size() > 1) {
-        final var next = new MenuItem("Next tag preview");
-        final int[] selected = {variants.indexOf(entry.get())};
-        final var names = new ResourceBrowserViewModel(discovery.registry());
-        next.setOnAction(event -> {
-          selected[0] = (selected[0] + 1) % variants.size();
-          final var value = variants.get(selected[0]);
-          final var replacement = new ResourcePreview(value, discovery, textures, (int) size - 8, () -> getScene() != null, preview -> {
-          });
-          graphic.getChildren().set(0, replacement);
-          bindPreviewTooltip("Tag #" + content.id() + "\n" + names.displayName(value, language) + "\n" + value.id()
-              + " · " + (selected[0] + 1) + "/" + variants.size(), replacement);
-        });
-        setContextMenu(new ContextMenu(next));
-      }
-    }
+  }
+
+  private String ingredientId(final RecipeSlotContent content) {
+    return content.id() == null ? content.kind().name() :
+        (content.kind() == RecipeSlotContent.Kind.TAG ? "#" : "") + content.id();
   }
 
   private void bindPreviewTooltip(final String details, final ResourcePreview preview) {
