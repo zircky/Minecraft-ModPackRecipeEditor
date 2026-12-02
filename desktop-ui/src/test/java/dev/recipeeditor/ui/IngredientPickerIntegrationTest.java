@@ -53,7 +53,7 @@ final class IngredientPickerIntegrationTest {
     FxLayoutTestSupport.run(() -> {
       javafx.application.Platform.setImplicitExit(false);
       final var initial = new dev.recipeeditor.integrations.gregtech.GregTechSlotChance(false, 2500, 10000, 0);
-      final var picker = new IngredientPicker(null, FxLayoutTestSupport.discovery(), ResourceKind.ITEM, false, true,
+      final var picker = new IngredientPicker(null, context(List.of(entry("test:crystal"))), ResourceKind.ITEM, false, true,
           "{\"item\":\"test:crystal\",\"count\":2}", "en_us", initial);
       try {
         picker.show();
@@ -122,7 +122,7 @@ final class IngredientPickerIntegrationTest {
     FxLayoutTestSupport.run(() -> {
       javafx.application.Platform.setImplicitExit(false);
       final String json = "[{\"item\":\"test:a\",\"custom\":true},{\"tag\":\"forge:ingots\"}]";
-      final var picker = new IngredientPicker(null, FxLayoutTestSupport.discovery(), dev.recipeeditor.registry.ResourceKind.ITEM, true, false, json);
+      final var picker = new IngredientPicker(null, context(List.of(entry("test:a"))), ResourceKind.ITEM, true, false, json);
       try {
         picker.show();
         ((javafx.scene.control.Button) picker.getDialogPane().lookupButton(javafx.scene.control.ButtonType.OK)).fire();
@@ -148,6 +148,77 @@ final class IngredientPickerIntegrationTest {
         assertTrue(picker.isShowing());
       } finally {
         picker.hide();
+      }
+    });
+  }
+
+  private DiscoveryResult context(final List<RegistryEntry> entries) {
+    final var base = FxLayoutTestSupport.discovery();
+    final var source = new dev.recipeeditor.registry.ResourceSource(dev.recipeeditor.registry.SourceType.MOD_JAR,
+        List.of(), java.nio.file.Path.of("fixture.jar"), "data/forge/tags/items/ingots.json", "fixture");
+    final var tags = new dev.recipeeditor.registry.TagIndex(List.of(
+        new dev.recipeeditor.registry.ResourceDocument(source, "{\"values\":[\"test:a\"]}")));
+    return new DiscoveryResult(base.selectedRoot(), new RegistryIndex(entries),
+        new dev.recipeeditor.recipeengine.RecipeIndex(List.of(), tags), List.of(), 0);
+  }
+
+  @Test
+  void changingModeUsesTheRealTagAndRestoresExactIdentityAndAmount() throws Exception {
+    FxLayoutTestSupport.run(() -> {
+      javafx.application.Platform.setImplicitExit(false);
+      final var chance = new dev.recipeeditor.integrations.gregtech.GregTechSlotChance(true, 0, 10000, 0);
+      final var picker = new IngredientPicker(null, context(List.of(entry("test:a"))), ResourceKind.ITEM, true, true,
+          "{\"item\":\"test:a\",\"amount\":4}", "en_us", chance);
+      try {
+        picker.show();
+        final var pane = picker.getDialogPane();
+        @SuppressWarnings("unchecked") final var mode = (javafx.scene.control.ComboBox<String>) pane.lookup("#ingredient-mode");
+        final var location = (TextField) pane.lookup("#ingredient-id");
+        assertFalse(location.isEditable());
+        mode.setValue("Tag");
+        assertEquals("forge:ingots", location.getText());
+        mode.setValue("Exact Item");
+        assertEquals("test:a", location.getText());
+        mode.setValue("Tag");
+        ((javafx.scene.control.Button) pane.lookupButton(ButtonType.OK)).fire();
+        assertEquals("forge:ingots", picker.getResult().id().toString());
+        assertEquals("{\"tag\":\"forge:ingots\"}", picker.getResult().json());
+        assertEquals(4, picker.getResult().amount());
+        final var picked = picker.getResult();
+        assertNull(picked.chance(), "Unchanged chance leaves the original wrapper intact");
+        final String updated = new dev.recipeeditor.integrations.gregtech.GregTechSlotEditing().replace(
+            "{\"inputs\":{\"item\":[{\"content\":{\"item\":\"test:a\"},\"chance\":0,\"maxChance\":10000}]}}",
+            "inputs", "item", 0, 1, picked.json(), picked.amount(), picked.chance());
+        final var wrapper = new dev.recipeeditor.integrations.gregtech.GregTechRecipeMapper().object(updated).at("/inputs/item/0");
+        assertEquals(0, wrapper.path("chance").asInt(-1));
+        assertEquals(10000, wrapper.path("maxChance").asInt());
+      } finally {
+        picker.hide();
+      }
+    });
+  }
+
+  @Test
+  void anItemWithoutTagsRemainsSelectableAndAnUnknownTagCannotBeConfirmed() throws Exception {
+    FxLayoutTestSupport.run(() -> {
+      javafx.application.Platform.setImplicitExit(false);
+      final var context = context(List.of(entry("test:other")));
+      final var exact = new IngredientPicker(null, context, ResourceKind.ITEM, true, false, "{\"item\":\"test:other\"}");
+      try {
+        exact.show();
+        final var pane = exact.getDialogPane();
+        assertEquals(List.of("Exact Item"), ((javafx.scene.control.ComboBox<?>) pane.lookup("#ingredient-mode")).getItems());
+        assertFalse(pane.lookupButton(ButtonType.OK).isDisabled());
+      } finally {
+        exact.hide();
+      }
+      final var broken = new IngredientPicker(null, context, ResourceKind.ITEM, true, false, "{\"tag\":\"test:other\"}");
+      try {
+        broken.show();
+        assertEquals("test:other", ((TextField) broken.getDialogPane().lookup("#ingredient-id")).getText());
+        assertTrue(broken.getDialogPane().lookupButton(ButtonType.OK).isDisabled());
+      } finally {
+        broken.hide();
       }
     });
   }
