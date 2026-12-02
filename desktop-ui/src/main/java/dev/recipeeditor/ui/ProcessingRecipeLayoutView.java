@@ -78,13 +78,15 @@ final class ProcessingRecipeLayoutView extends VBox {
       grid.getColumnConstraints().add(new ColumnConstraints(size));
     for (int row = 0; row < geometry.height(); row++) grid.getRowConstraints().add(new RowConstraints(size));
     final var indexed = new HashMap<String, Map<Integer, Slot>>();
+    final var directions = new HashMap<String, Direction>();
     for (final var group : model.groups()) {
       final var slots = new HashMap<Integer, Slot>();
       group.slots().forEach(slot -> slots.put(slot.contentIndex(), slot));
       indexed.put(group.label(), slots);
+      directions.put(group.label(), group.direction());
     }
     for (final var position : geometry.slots()) {
-      final boolean output = position.group().equals("Item outputs") || position.group().equals("Fluid outputs");
+      final boolean output = directions.get(position.group()) == Direction.OUTPUT;
       final var slots = indexed.get(position.group());
       final var value = slots == null ? null : slots.remove(position.index());
       final var kind = position.group().startsWith("Fluid ") ? SlotKind.FLUID : SlotKind.ITEM;
@@ -156,7 +158,8 @@ final class ProcessingRecipeLayoutView extends VBox {
 
   private RecipeSlotView slot(final Slot value, final boolean output, final DiscoveryResult discovery,
                               final TextureResourceService textures, final double size, final String language) {
-    RecipeSlotContent content = RecipeSlotContent.parse(value.rawJson());
+    RecipeSlotContent content = output && value.kind() == SlotKind.ITEM
+        ? RecipeSlotContent.parseResult(value.rawJson()) : RecipeSlotContent.parse(value.rawJson());
     final var kind = value.kind() == SlotKind.FLUID ? ResourceKind.FLUID : value.kind() == SlotKind.BLOCK ? ResourceKind.BLOCK : ResourceKind.ITEM;
     if (value.kind() == SlotKind.CHEMICAL && content.kind() == RecipeSlotContent.Kind.TAG)
       content = new RecipeSlotContent(RecipeSlotContent.Kind.CHEMICAL, content.id(), content.amount(), List.of(), RecipeSlotState.UNKNOWN);
@@ -165,10 +168,8 @@ final class ProcessingRecipeLayoutView extends VBox {
     slot.getStyleClass().add(output ? "recipe-output-slot" : "recipe-input-slot");
     if (kind == ResourceKind.FLUID) slot.getStyleClass().add("recipe-fluid-tank");
     slot.setAccessibleText(value.role() + " · " + value.kind() + (value.annotation().isBlank() ? "" : " · " + value.annotation().strip()));
-    if (value.kind() == SlotKind.BLOCK)
-      slot.getTooltip().setText("Block-state catalyst\n" + value.rawJson() + "\n" + slot.getTooltip().getText());
-    if (!value.annotation().isBlank())
-      slot.getTooltip().setText(slot.getTooltip().getText() + "\n" + value.annotation().strip());
+    slot.describeTooltip(value.kind() == SlotKind.BLOCK ? "Block-state catalyst\n" + value.rawJson() + "\n" : "",
+        value.annotation().isBlank() ? "" : "\n" + value.annotation().strip());
     slot.showChance(value.chanceOverlay(), size, !output);
     if (!value.badge().isBlank() && slot.getGraphic() instanceof StackPane graphic) {
       final var badge = new Label(value.badge());

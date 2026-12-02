@@ -48,12 +48,22 @@ public record RecipeSlotContent(Kind kind, ResourceLocation id, long amount, Lis
         final long count = node.path("count").asLong(1);
         if (count < 1) throw new IllegalArgumentException("Positive amount required");
         return new RecipeSlotContent(Kind.ITEM, ResourceLocation.parse(node.path("id").asText()),
-            count, List.of(), RecipeSlotState.FILLED, "", node.path("components").isObject() ? node.get("components").toString() : "");
+            count, List.of(), RecipeSlotState.FILLED, nbt(node), components(node));
       }
     } catch (Exception invalid) {
       return new RecipeSlotContent(Kind.UNKNOWN, null, 0, List.of(), RecipeSlotState.INVALID);
     }
     return parse(json);
+  }
+
+  private static String components(final com.fasterxml.jackson.databind.JsonNode node) {
+    final var value = node.path("components");
+    return value.isObject() && !value.isEmpty() ? value.toString() : "";
+  }
+
+  private static String nbt(final com.fasterxml.jackson.databind.JsonNode node) {
+    final var variant = node.has("nbt") ? node.get("nbt") : node.get("nbtSnbt");
+    return variant == null ? "" : variant.isTextual() ? variant.textValue() : variant.toString();
   }
 
   private static RecipeSlotContent read(final com.fasterxml.jackson.databind.JsonNode node, final int depth) {
@@ -65,16 +75,18 @@ public record RecipeSlotContent(Kind kind, ResourceLocation id, long amount, Lis
     }
     final long amount = node.path("count").asLong(node.path("amount").asLong(1));
     if (amount < 1) throw new IllegalArgumentException("Positive amount required");
-    if (node.has("components"))
-      return new RecipeSlotContent(Kind.UNKNOWN, null, amount, List.of(), RecipeSlotState.UNKNOWN);
+    if (node.path("type").asText().equals("neoforge:components") && node.path("items").isTextual()) {
+      final String items = node.path("items").textValue();
+      if (!items.startsWith("#") && node.path("components").isObject())
+        return new RecipeSlotContent(Kind.ITEM, ResourceLocation.parse(items), amount, List.of(), RecipeSlotState.FILLED, "", components(node));
+    }
     if (node.isTextual())
       return new RecipeSlotContent(Kind.ITEM, ResourceLocation.parse(node.asText()), amount, List.of(), RecipeSlotState.FILLED);
     for (final var kind : List.of(Kind.ITEM, Kind.BLOCK, Kind.FLUID, Kind.CHEMICAL, Kind.TAG)) {
       final String key = kind.name().toLowerCase(Locale.ROOT);
       if (node.path(key).isTextual()) {
-        final var variant = node.has("nbt") ? node.get("nbt") : node.get("nbtSnbt");
         return new RecipeSlotContent(kind, ResourceLocation.parse(node.path(key).asText()), amount, List.of(), RecipeSlotState.FILLED,
-            variant == null ? "" : variant.isTextual() ? variant.textValue() : variant.toString());
+            nbt(node), components(node));
       }
     }
     return new RecipeSlotContent(Kind.UNKNOWN, null, amount, List.of(), RecipeSlotState.UNKNOWN);

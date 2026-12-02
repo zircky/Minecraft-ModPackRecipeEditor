@@ -20,6 +20,7 @@ import java.util.Optional;
  */
 public final class RecipeSlotView extends ToggleButton {
   private final RecipeSlotState baseState;
+  private final javafx.beans.property.SimpleStringProperty previewDetails = new javafx.beans.property.SimpleStringProperty();
 
   public RecipeSlotView(final RecipeSlotContent content, final DiscoveryResult discovery, final TextureResourceService textures) {
     this(content, discovery, textures, 36);
@@ -62,11 +63,13 @@ public final class RecipeSlotView extends ToggleButton {
     } else entry = entries.stream().findFirst();
     baseState = content.state() == RecipeSlotState.FILLED && entry.isEmpty() && content.kind() != RecipeSlotContent.Kind.TAG && content.kind() != RecipeSlotContent.Kind.ALTERNATIVES ? RecipeSlotState.UNKNOWN : content.state();
     String name = content.kind().name();
+    ResourcePreview image = null;
     if (entry.isPresent()) {
       name = content.kind() == RecipeSlotContent.Kind.TAG ? "Tag #" + content.id() : new ResourceBrowserViewModel(discovery.registry()).displayName(entry.get(), language);
-      graphic.getChildren().add(new ResourcePreview(entry.get(), discovery, textures, (int) size - 8, () -> getScene() != null,
+      image = new ResourcePreview(entry.get(), discovery, textures, (int) size - 8, () -> getScene() != null,
           preview -> {
-          }, sample.nbt(), sample.components(), true));
+          }, sample.nbt(), sample.components(), true);
+      graphic.getChildren().add(image);
     } else if (content.kind() != RecipeSlotContent.Kind.EMPTY)
       graphic.getChildren().add(new Label(content.kind() == RecipeSlotContent.Kind.TAG ? "#" : content.kind() == RecipeSlotContent.Kind.CHEMICAL ? "C" : "?"));
     if (content.amount() > 1) {
@@ -89,7 +92,7 @@ public final class RecipeSlotView extends ToggleButton {
     final var tooltip = new StringBuilder(name).append(content.id() == null || name.equals(content.id().toString()) ? "" : "\n" + content.id()).append("\nAmount: ").append(content.amount());
     if (tagKind == ResourceKind.FLUID) tooltip.append(" mB");
     tooltip.append("\nIngredient type: ").append(content.kind());
-    entry.ifPresent(value -> tooltip.append("\n").append(new ResourceBrowserViewModel(discovery.registry()).source(value)).append("\n").append(value.confidence()).append("\n").append(value.visual().status()));
+    entry.ifPresent(value -> tooltip.append("\n").append(new ResourceBrowserViewModel(discovery.registry()).source(value)).append("\n").append(value.confidence()));
     if (content.kind() == RecipeSlotContent.Kind.TAG) {
       entry.ifPresent(value -> tooltip.append("\nPreview variant (indexed member): ").append(value.id()));
       final var members = discovery.recipes().tagIndex().members(tagKind, content.id());
@@ -99,6 +102,7 @@ public final class RecipeSlotView extends ToggleButton {
     if (content.kind() == RecipeSlotContent.Kind.ALTERNATIVES)
       tooltip.append("\nAlternatives: ").append(content.alternatives());
     setTooltip(new Tooltip(tooltip.toString()));
+    if (image != null) bindPreviewTooltip(tooltip.toString(), image);
     selectedProperty().addListener((o, a, b) -> refreshState());
     disabledProperty().addListener((o, a, b) -> refreshState());
     refreshState();
@@ -112,14 +116,26 @@ public final class RecipeSlotView extends ToggleButton {
         next.setOnAction(event -> {
           selected[0] = (selected[0] + 1) % variants.size();
           final var value = variants.get(selected[0]);
-          graphic.getChildren().set(0, new ResourcePreview(value, discovery, textures, (int) size - 8, () -> getScene() != null, preview -> {
-          }));
-          getTooltip().setText("Tag #" + content.id() + "\n" + names.displayName(value, language) + "\n" + value.id()
-              + " · " + (selected[0] + 1) + "/" + variants.size());
+          final var replacement = new ResourcePreview(value, discovery, textures, (int) size - 8, () -> getScene() != null, preview -> {
+          });
+          graphic.getChildren().set(0, replacement);
+          bindPreviewTooltip("Tag #" + content.id() + "\n" + names.displayName(value, language) + "\n" + value.id()
+              + " · " + (selected[0] + 1) + "/" + variants.size(), replacement);
         });
         setContextMenu(new ContextMenu(next));
       }
     }
+  }
+
+  private void bindPreviewTooltip(final String details, final ResourcePreview preview) {
+    previewDetails.set(details);
+    getTooltip().textProperty().bind(javafx.beans.binding.Bindings.concat(previewDetails, "\nPreview: ", preview.displayStatus()));
+  }
+
+  void describeTooltip(final String prefix, final String suffix) {
+    if (getTooltip().textProperty().isBound())
+      previewDetails.set(prefix + previewDetails.get() + suffix);
+    else getTooltip().setText(prefix + getTooltip().getText() + suffix);
   }
 
   public RecipeSlotState slotState() {

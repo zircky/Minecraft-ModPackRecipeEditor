@@ -1256,7 +1256,11 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       @Override
       protected void updateItem(final String id, final boolean empty) {
         super.updateItem(id, empty);
-        setText(empty || id == null ? null : id.contains(":") ? displayNames.typeName(id, language.getValue()) : id);
+        if (empty || id == null || !id.contains(":")) setText(empty ? null : id);
+        else {
+          final var name = typeNames.name(id, language.getValue());
+          setText(name.equals(id) ? displayNames.typeName(id, language.getValue()) : name);
+        }
         setTooltip(!empty && id != null && id.contains(":") ? new Tooltip(id) : null);
       }
     };
@@ -1344,7 +1348,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
               final var discovery = editorDiscovery;
               final var image = new ResourcePreview(entry, discovery, textures, 36,
                   () -> getItem() == group && editorDiscovery == discovery && locale.equals(language.getValue()), preview -> {
-              }, output.nbt(), false);
+              }, output.nbt(), output.components(), false);
               image.localize(title, locale, value.additionalOutputs() > 0 ? " +" + value.additionalOutputs() : "");
               row.getChildren().addFirst(image);
             }));
@@ -1494,7 +1498,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     presentation.previewOutput().ifPresent(output -> editorDiscovery.registry().find(output.id()).stream()
         .filter(entry -> entry.kind() == output.kind()).findFirst().ifPresent(entry -> viewer.getChildren().addFirst(
             new ResourcePreview(entry, editorDiscovery, textures, 48, () -> currentPage == recipe, preview -> {
-            }, output.nbt()))));
+            }, output.nbt(), output.components(), true))));
     final boolean editableMachine = canEdit(recipe) && gregTech && machine.isPresent()
         && new GregTechRecipeEditorProvider().supports(recipe, integration);
     if (canEdit(recipe)) {

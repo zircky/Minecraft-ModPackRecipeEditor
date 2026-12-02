@@ -16,9 +16,9 @@ import java.util.Optional;
  * Presentation comes from declared domain outputs, never from spelling the Recipe ID.
  */
 public final class RecipeDisplayNameResolver {
-  public record Output(ResourceKind kind, ResourceLocation id, long amount, String nbt) {
+  public record Output(ResourceKind kind, ResourceLocation id, long amount, String nbt, String components) {
     public Output(final ResourceKind kind, final ResourceLocation id, final long amount) {
-      this(kind, id, amount, "");
+      this(kind, id, amount, "", "");
     }
   }
 
@@ -83,9 +83,10 @@ public final class RecipeDisplayNameResolver {
   }
 
   private Optional<Output> reference(final RecipeOutput value) {
-    if (value instanceof RecipeOutput.Fixed fixed)
-      return Optional.of(new Output(ResourceKind.ITEM, fixed.id(), fixed.count(),
-          fixed.rawDetails().contains("\"nbt") ? RecipeSlotContent.parse(fixed.rawDetails()).nbt() : ""));
+    if (value instanceof RecipeOutput.Fixed fixed) {
+      final var stack = RecipeSlotContent.parseResult(fixed.rawDetails());
+      return Optional.of(new Output(ResourceKind.ITEM, fixed.id(), fixed.count(), stack.nbt(), stack.components()));
+    }
     if (value instanceof RecipeOutput.Capability capability) {
       final var kind = capability.capability().equals("item") ? ResourceKind.ITEM : capability.capability().equals("fluid") ? ResourceKind.FLUID : null;
       if (kind == null && capability.capability().equals("block")) {
