@@ -1,8 +1,15 @@
 package dev.recipeeditor.recipeanalyzer.conflict;
 
-import dev.recipeeditor.recipeanalyzer.graph.*;
-import dev.recipeeditor.recipeanalyzer.model.*;
-import dev.recipeeditor.recipeengine.*;
+import dev.recipeeditor.recipeanalyzer.graph.AnalysisTagResolver;
+import dev.recipeeditor.recipeanalyzer.graph.DependencyNodeType;
+import dev.recipeeditor.recipeanalyzer.graph.NodeKey;
+import dev.recipeeditor.recipeanalyzer.graph.TagResolution;
+import dev.recipeeditor.recipeanalyzer.model.DependencyIngredient;
+import dev.recipeeditor.recipeanalyzer.model.IngredientDependencies;
+import dev.recipeeditor.recipeanalyzer.model.RecipeFacts;
+import dev.recipeeditor.recipeanalyzer.model.RecipePort;
+import dev.recipeeditor.recipeengine.RecipeDefinition;
+
 import java.util.*;
 
 /**
@@ -17,7 +24,8 @@ public final class IngredientOverlap {
     this.tags = tags;
   }
 
-  public record Match(boolean overlaps, boolean uncertain) {}
+  public record Match(boolean overlaps, boolean uncertain) {
+  }
 
   public Set<NodeKey> candidates(final RecipeFacts recipe) {
     final var result = new LinkedHashSet<NodeKey>();
@@ -137,7 +145,7 @@ public final class IngredientOverlap {
     if (left.isEmpty()
         || left.size() != right.size()
         || left.getFirst().size() != right.getFirst().size()) return false;
-    for (final boolean mirror : new boolean[] {false, true}) {
+    for (final boolean mirror : new boolean[]{false, true}) {
       boolean match = true;
       for (int y = 0; y < left.size(); y++)
         for (int x = 0; x < left.get(y).size(); x++) {

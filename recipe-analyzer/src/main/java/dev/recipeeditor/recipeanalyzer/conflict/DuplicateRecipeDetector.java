@@ -1,8 +1,12 @@
 package dev.recipeeditor.recipeanalyzer.conflict;
 
 import dev.recipeeditor.recipeanalyzer.api.*;
-import dev.recipeeditor.recipeanalyzer.model.*;
-import java.util.*;
+import dev.recipeeditor.recipeanalyzer.model.RecipeFacts;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 
 public final class DuplicateRecipeDetector implements RecipeAnalyzer {
@@ -55,8 +59,8 @@ public final class DuplicateRecipeDetector implements RecipeAnalyzer {
       }
     for (final var group :
         groups(
-                recipes,
-                r -> r.ratioSignature().isEmpty() ? "" : r.type() + ":" + r.ratioSignature())
+            recipes,
+            r -> r.ratioSignature().isEmpty() ? "" : r.type() + ":" + r.ratioSignature())
             .values())
       if (group.size() > 1
           && group.stream().map(RecipeFacts::canonicalHash).distinct().count() > 1) {
@@ -71,11 +75,11 @@ public final class DuplicateRecipeDetector implements RecipeAnalyzer {
       }
     for (final var group :
         groups(
-                recipes,
-                r ->
-                    r.inputSignature().isEmpty() || r.outputSignature().isEmpty()
-                        ? ""
-                        : r.type() + ":" + r.inputSignature() + ":" + r.outputSignature())
+            recipes,
+            r ->
+                r.inputSignature().isEmpty() || r.outputSignature().isEmpty()
+                    ? ""
+                    : r.type() + ":" + r.inputSignature() + ":" + r.outputSignature())
             .values())
       if (group.size() > 1
           && group.stream().map(RecipeFacts::canonicalHash).distinct().count() > 1) {
@@ -140,9 +144,9 @@ public final class DuplicateRecipeDetector implements RecipeAnalyzer {
             "Collected definitions: " + recipes.size(),
             "Sources: "
                 + recipes.stream()
-                    .limit(context.settings().maxRelated())
-                    .map(RecipeFacts::sourceLabel)
-                    .toList()),
+                .limit(context.settings().maxRelated())
+                .map(RecipeFacts::sourceLabel)
+                .toList()),
         "Review complete definitions; matching outputs alone do not imply a duplicate or conflict");
   }
 }

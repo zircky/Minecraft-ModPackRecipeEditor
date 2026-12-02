@@ -5,27 +5,33 @@
 logs/
 .gradle-user-home/
 
-.manual-tests/phase6/gt-reference/
+# Ручные тесты и их артефакты: заменяют все phaseN-правила
+.manual-tests/
+
+# Evidence и логи прогонов
+docs/reports/*-evidence/
+**/evidence/
+
+# Runtime Logs and Snapshots
+*.log
+*.mresnapshot
+*.previous-test
+
+# Binary tools (excluding the Gradle wrapper)
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+!minecraft-companions/forge-1.20.1/gradle/wrapper/gradle-wrapper.jar
+
+# IDE
+.vscode/
+*.ipr
+*.iws
+out/
+
 **/run/
 **/run-client/
 **/.gradle/
 
 **/run-vanilla/
 
-.manual-tests/phase10/tools/
-.manual-tests/phase10/smoke-user-data/
-.manual-tests/phase10/smoke-working-directory/
-
 **/run-inventory/
-
-.manual-tests/phase19/
-
-.manual-tests/phase20/
-
-.manual-tests/phase21/
-
-.manual-tests/phase22/
-
-.manual-tests/phase23/
-
-.manual-tests/phase24/

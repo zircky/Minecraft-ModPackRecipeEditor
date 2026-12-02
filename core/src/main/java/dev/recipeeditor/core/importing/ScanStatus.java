@@ -1,3 +1,3 @@
 package dev.recipeeditor.core.importing;
 
-public enum ScanStatus { OK, WARNING, ERROR, UNKNOWN }
+public enum ScanStatus {OK, WARNING, ERROR, UNKNOWN}

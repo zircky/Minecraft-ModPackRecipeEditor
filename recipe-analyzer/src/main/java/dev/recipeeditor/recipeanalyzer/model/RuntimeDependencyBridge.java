@@ -1,13 +1,17 @@
 package dev.recipeeditor.recipeanalyzer.model;
 
-import dev.recipeeditor.companionprotocol.*;
+import dev.recipeeditor.companionprotocol.RuntimeData;
 import dev.recipeeditor.integrations.ProjectRecipeParsers;
 import dev.recipeeditor.integrations.gregtech.GregTechRuntimeDraft;
 import dev.recipeeditor.recipeengine.*;
-import dev.recipeeditor.recipeengine.editor.*;
-import dev.recipeeditor.registry.*;
+import dev.recipeeditor.recipeengine.editor.RecipeValidator;
+import dev.recipeeditor.registry.RegistryIndex;
+import dev.recipeeditor.registry.SourceType;
+
 import java.nio.file.Path;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
 
 /**
  * Converts only explicitly collected fields. Synthetic domain JSON is never an original
@@ -181,31 +185,31 @@ public final class RuntimeDependencyBridge {
     // Partial runtime adapters may hide custom ingredient/dynamic semantics: never confirm their
     // matcher.
     return dto.status() == RuntimeData.Support.SUPPORTED
-            && p.keySet().stream()
-                .allMatch(
-                    Set.of(
-                            "group",
-                            "ingredients",
-                            "result",
-                            "width",
-                            "height",
-                            "category",
-                            "showNotification",
-                            "cookingTime",
-                            "experience",
-                            "sourceJsonAvailable")
-                        ::contains)
+        && p.keySet().stream()
+        .allMatch(
+            Set.of(
+                "group",
+                "ingredients",
+                "result",
+                "width",
+                "height",
+                "category",
+                "showNotification",
+                "cookingTime",
+                "experience",
+                "sourceJsonAvailable")
+                ::contains)
         ? parsed
         : new RecipeDefinition(
-            parsed.id(),
-            parsed.type(),
-            parsed.inputs(),
-            parsed.outputs(),
-            parsed.layout(),
-            parsed.properties(),
-            parsed.source(),
-            parsed.rawJson(),
-            RecipeParseStatus.PARTIALLY_PARSED,
-            parsed.diagnostics());
+        parsed.id(),
+        parsed.type(),
+        parsed.inputs(),
+        parsed.outputs(),
+        parsed.layout(),
+        parsed.properties(),
+        parsed.source(),
+        parsed.rawJson(),
+        RecipeParseStatus.PARTIALLY_PARSED,
+        parsed.diagnostics());
   }
 }

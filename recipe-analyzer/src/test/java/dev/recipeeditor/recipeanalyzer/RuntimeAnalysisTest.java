@@ -1,16 +1,24 @@
 package dev.recipeeditor.recipeanalyzer;
 
-import static org.junit.jupiter.api.Assertions.*;
-
-import dev.recipeeditor.companionprotocol.*;
-import dev.recipeeditor.recipeanalyzer.api.*;
+import dev.recipeeditor.companionprotocol.RuntimeData;
+import dev.recipeeditor.recipeanalyzer.api.AnalysisContext;
+import dev.recipeeditor.recipeanalyzer.api.AnalysisEnvironment;
+import dev.recipeeditor.recipeanalyzer.api.AnalysisSettings;
 import dev.recipeeditor.recipeanalyzer.graph.*;
-import dev.recipeeditor.recipeengine.*;
-import dev.recipeeditor.recipeengine.editor.*;
-import dev.recipeeditor.registry.*;
-import java.time.Instant;
-import java.util.*;
+import dev.recipeeditor.recipeengine.RecipeDefinition;
+import dev.recipeeditor.recipeengine.RecipeIndex;
+import dev.recipeeditor.recipeengine.editor.RecipeChangeSet;
+import dev.recipeeditor.recipeengine.editor.RecipeEditorService;
+import dev.recipeeditor.recipeengine.editor.RecipeValidator;
+import dev.recipeeditor.registry.RegistryIndex;
+import dev.recipeeditor.registry.TagIndex;
 import org.junit.jupiter.api.Test;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 final class RuntimeAnalysisTest {
   private final AnalysisFixtures f = new AnalysisFixtures();

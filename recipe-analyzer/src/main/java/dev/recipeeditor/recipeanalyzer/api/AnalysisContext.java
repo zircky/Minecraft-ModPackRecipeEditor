@@ -1,16 +1,27 @@
 package dev.recipeeditor.recipeanalyzer.api;
 
 import dev.recipeeditor.companionprotocol.RuntimeData;
-import dev.recipeeditor.integrations.api.*;
-import dev.recipeeditor.recipeanalyzer.graph.*;
-import dev.recipeeditor.recipeanalyzer.model.*;
-import dev.recipeeditor.recipeengine.*;
-import dev.recipeeditor.recipeengine.editor.*;
-import dev.recipeeditor.registry.*;
-import java.util.*;
+import dev.recipeeditor.integrations.api.IntegrationCapabilities;
+import dev.recipeeditor.integrations.api.IntegrationContext;
+import dev.recipeeditor.recipeanalyzer.graph.RecipeDependencyGraph;
+import dev.recipeeditor.recipeanalyzer.graph.RecipeGraphBuilder;
+import dev.recipeeditor.recipeanalyzer.graph.RecipeGraphIndex;
+import dev.recipeeditor.recipeanalyzer.model.AnalysisDataset;
+import dev.recipeeditor.recipeanalyzer.model.EffectiveAnalysisInput;
+import dev.recipeeditor.recipeanalyzer.model.RecipeDependencyAdapter;
+import dev.recipeeditor.recipeengine.RecipeIndex;
+import dev.recipeeditor.recipeengine.editor.RecipeChangeSet;
+import dev.recipeeditor.registry.RegistryIndex;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.function.BooleanSupplier;
 
-/** Capture once, use on a background worker. No disk IO, UI dependencies or live-world claims. */
+/**
+ * Capture once, use on a background worker. No disk IO, UI dependencies or live-world claims.
+ */
 public final class AnalysisContext {
   private final AnalysisEnvironment environment;
   private final RecipeIndex originals;

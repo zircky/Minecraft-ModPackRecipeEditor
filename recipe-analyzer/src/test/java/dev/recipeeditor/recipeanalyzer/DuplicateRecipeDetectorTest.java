@@ -1,10 +1,12 @@
 package dev.recipeeditor.recipeanalyzer;
 
-import static org.junit.jupiter.api.Assertions.*;
-
 import dev.recipeeditor.recipeanalyzer.conflict.DuplicateRecipeDetector;
-import java.util.*;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class DuplicateRecipeDetectorTest {
   private final AnalysisFixtures f = new AnalysisFixtures();

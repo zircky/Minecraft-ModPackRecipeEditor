@@ -1,3 +1,4 @@
 package dev.recipeeditor.recipeengine;
 
-public record RecipeProperty(String name,String rawValue) { }
+public record RecipeProperty(String name, String rawValue) {
+}

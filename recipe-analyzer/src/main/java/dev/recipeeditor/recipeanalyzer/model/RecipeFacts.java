@@ -1,7 +1,8 @@
 package dev.recipeeditor.recipeanalyzer.model;
 
 import dev.recipeeditor.recipeengine.RecipeDefinition;
-import java.util.*;
+
+import java.util.List;
 
 public record RecipeFacts(
     String key,

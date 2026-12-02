@@ -1,17 +1,26 @@
 package dev.recipeeditor.recipeanalyzer;
 
 import dev.recipeeditor.core.importing.ModLoaderType;
-import dev.recipeeditor.integrations.*;
-import dev.recipeeditor.integrations.api.*;
-import dev.recipeeditor.recipeanalyzer.api.*;
-import dev.recipeeditor.recipeanalyzer.graph.*;
-import dev.recipeeditor.recipeanalyzer.model.*;
-import dev.recipeeditor.recipeengine.*;
-import dev.recipeeditor.recipeengine.editor.*;
+import dev.recipeeditor.integrations.ProjectRecipeParsers;
+import dev.recipeeditor.integrations.api.IntegrationContext;
+import dev.recipeeditor.recipeanalyzer.api.AnalysisContext;
+import dev.recipeeditor.recipeanalyzer.api.AnalysisEnvironment;
+import dev.recipeeditor.recipeanalyzer.api.AnalysisSettings;
+import dev.recipeeditor.recipeanalyzer.graph.DependencyNodeType;
+import dev.recipeeditor.recipeanalyzer.graph.NodeKey;
+import dev.recipeeditor.recipeanalyzer.graph.RecipeGraphIndex;
+import dev.recipeeditor.recipeanalyzer.model.RecipeDependencyAdapter;
+import dev.recipeeditor.recipeengine.RecipeDefinition;
+import dev.recipeeditor.recipeengine.RecipeIndex;
+import dev.recipeeditor.recipeengine.RecipeSource;
+import dev.recipeeditor.recipeengine.editor.RecipeChangeSet;
+import dev.recipeeditor.recipeengine.editor.RecipeValidator;
 import dev.recipeeditor.registry.*;
+
 import java.nio.file.Path;
 import java.time.Instant;
-import java.util.*;
+import java.util.List;
+import java.util.Map;
 
 public final class AnalysisFixtures {
   private final RecipeValidator validator =

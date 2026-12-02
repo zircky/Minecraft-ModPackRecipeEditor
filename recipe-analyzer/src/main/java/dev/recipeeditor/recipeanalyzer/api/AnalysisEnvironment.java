@@ -1,7 +1,8 @@
 package dev.recipeeditor.recipeanalyzer.api;
 
 import java.time.Instant;
-import java.util.*;
+import java.util.Map;
+import java.util.Objects;
 
 public record AnalysisEnvironment(
     String minecraftVersion,

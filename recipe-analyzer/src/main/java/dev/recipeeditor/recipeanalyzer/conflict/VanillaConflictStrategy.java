@@ -2,7 +2,9 @@ package dev.recipeeditor.recipeanalyzer.conflict;
 
 import dev.recipeeditor.recipeanalyzer.model.RecipeFacts;
 import dev.recipeeditor.recipeengine.RecipeTypeDefinition;
-import java.util.*;
+
+import java.util.List;
+import java.util.Set;
 
 public final class VanillaConflictStrategy implements RecipeConflictStrategy {
   private final Set<String> supported =

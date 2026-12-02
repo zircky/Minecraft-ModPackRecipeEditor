@@ -1,6 +1,7 @@
 package dev.recipeeditor.recipeanalyzer.api;
 
-import dev.recipeeditor.recipeanalyzer.conflict.*;
+import dev.recipeeditor.recipeanalyzer.conflict.DuplicateRecipeDetector;
+import dev.recipeeditor.recipeanalyzer.conflict.RecipeConflictAnalyzer;
 import dev.recipeeditor.recipeanalyzer.graph.RecipeCycleDetector;
 
 public final class DefaultAnalyzers {

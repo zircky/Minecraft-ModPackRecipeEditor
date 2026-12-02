@@ -1,2 +1,4 @@
-/** Version-scoped Minecraft resource-reading capabilities and recipe parsers. */
+/**
+ * Version-scoped Minecraft resource-reading capabilities and recipe parsers.
+ */
 package dev.recipeeditor.integrations;

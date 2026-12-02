@@ -2,7 +2,8 @@ package dev.recipeeditor.recipeanalyzer.conflict;
 
 import dev.recipeeditor.recipeanalyzer.model.RecipeFacts;
 import dev.recipeeditor.recipeengine.RecipeTypeDefinition;
-import java.util.*;
+
+import java.util.List;
 
 /**
  * IO coincidence does not prove a GT lookup conflict: conditions, proxies, machines and lookup

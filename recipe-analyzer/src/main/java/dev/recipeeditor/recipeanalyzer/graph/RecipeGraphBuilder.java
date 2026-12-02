@@ -1,8 +1,16 @@
 package dev.recipeeditor.recipeanalyzer.graph;
 
-import dev.recipeeditor.recipeanalyzer.api.*;
-import dev.recipeeditor.recipeanalyzer.graph.DependencyEdge.*;
-import dev.recipeeditor.recipeanalyzer.model.*;
+import dev.recipeeditor.recipeanalyzer.api.AnalysisContext;
+import dev.recipeeditor.recipeanalyzer.api.AnalysisDiagnostic;
+import dev.recipeeditor.recipeanalyzer.api.DiagnosticCollector;
+import dev.recipeeditor.recipeanalyzer.graph.DependencyEdge.Cadence;
+import dev.recipeeditor.recipeanalyzer.graph.DependencyEdge.Consumption;
+import dev.recipeeditor.recipeanalyzer.graph.DependencyEdge.Role;
+import dev.recipeeditor.recipeanalyzer.model.CanonicalJson;
+import dev.recipeeditor.recipeanalyzer.model.DependencyIngredient;
+import dev.recipeeditor.recipeanalyzer.model.RecipeFacts;
+import dev.recipeeditor.recipeanalyzer.model.RecipePort;
+
 import java.util.*;
 
 public final class RecipeGraphBuilder {
@@ -89,12 +97,12 @@ public final class RecipeGraphBuilder {
     for (final var port : recipe.outputs()) port(recipe, port, key, false, nodes, edges);
     if (recipe.type().startsWith("gtceu:")
         || Set.of(
-                "minecraft:smelting",
-                "minecraft:blasting",
-                "minecraft:smoking",
-                "minecraft:campfire_cooking",
-                "minecraft:stonecutting")
-            .contains(recipe.type())) {
+            "minecraft:smelting",
+            "minecraft:blasting",
+            "minecraft:smoking",
+            "minecraft:campfire_cooking",
+            "minecraft:stonecutting")
+        .contains(recipe.type())) {
       final var machine =
           new NodeKey(DependencyNodeType.MACHINE, "processor-family", recipe.type());
       nodes.put(
@@ -155,9 +163,9 @@ public final class RecipeGraphBuilder {
       final var key =
           ingredient.resource().type() == DependencyNodeType.UNKNOWN
               ? new NodeKey(
-                  DependencyNodeType.UNKNOWN,
-                  ingredient.resource().domain(),
-                  recipe + "/" + slot + "/" + ingredient.resource().id())
+              DependencyNodeType.UNKNOWN,
+              ingredient.resource().domain(),
+              recipe + "/" + slot + "/" + ingredient.resource().id())
               : ingredient.resource();
       nodes.putIfAbsent(
           key,

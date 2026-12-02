@@ -1,18 +1,21 @@
 package dev.recipeeditor.recipeanalyzer;
 
-import static org.junit.jupiter.api.Assertions.*;
-
 import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.recipeanalyzer.api.*;
-import dev.recipeeditor.recipeanalyzer.graph.*;
+import dev.recipeeditor.recipeanalyzer.graph.RecipeGraphIndex;
 import dev.recipeeditor.recipeengine.*;
-import dev.recipeeditor.recipeengine.editor.*;
-import dev.recipeeditor.registry.*;
-import java.nio.file.*;
-import java.time.Instant;
-import java.util.*;
+import dev.recipeeditor.recipeengine.editor.RecipeChangeSet;
+import dev.recipeeditor.registry.RegistryIndex;
+import dev.recipeeditor.registry.TagIndex;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.*;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 @org.junit.jupiter.api.Tag("performance")
 final class AnalyzerStressTest {

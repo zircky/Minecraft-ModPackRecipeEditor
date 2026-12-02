@@ -1,10 +1,16 @@
 package dev.recipeeditor.recipeanalyzer.model;
 
-import dev.recipeeditor.recipeanalyzer.graph.*;
-import dev.recipeeditor.recipeanalyzer.graph.DependencyEdge.*;
-import dev.recipeeditor.recipeengine.*;
+import dev.recipeeditor.recipeanalyzer.graph.DependencyEdge.Cadence;
+import dev.recipeeditor.recipeanalyzer.graph.DependencyEdge.Consumption;
+import dev.recipeeditor.recipeanalyzer.graph.DependencyNodeType;
+import dev.recipeeditor.recipeanalyzer.graph.NodeKey;
+import dev.recipeeditor.recipeengine.RecipeDefinition;
+import dev.recipeeditor.recipeengine.RecipeOutput;
+import dev.recipeeditor.recipeengine.RecipeParseStatus;
+
 import java.math.BigDecimal;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Only the existing fully parsed Vanilla contract implies deterministic consumption/output
@@ -49,7 +55,8 @@ public final class StandardDependencyAdapter implements RecipeDependencyAdapter 
                 fixed.copiesBaseData() ? new CanonicalJson().hash(fixed.rawDetails()) : "");
       else if (output instanceof RecipeOutput.Capability capability)
         ingredient = ingredients.describe(capability.ingredient(), false);
-      else if(output instanceof RecipeOutput.Brew brew)ingredient=ingredients.opaque("Brew registry reference: "+brew.definition().id());
+      else if (output instanceof RecipeOutput.Brew brew)
+        ingredient = ingredients.opaque("Brew registry reference: " + brew.definition().id());
       else ingredient = ingredients.opaque(((RecipeOutput.Dynamic) output).description());
       outputs.add(
           new RecipePort(
@@ -72,7 +79,7 @@ public final class StandardDependencyAdapter implements RecipeDependencyAdapter 
         complete
             ? List.of()
             : List.of(
-                "Only declared dependencies are known; custom matching, outputs or consumption may"
-                    + " be incomplete"));
+            "Only declared dependencies are known; custom matching, outputs or consumption may"
+                + " be incomplete"));
   }
 }

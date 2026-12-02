@@ -1,7 +1,10 @@
 package dev.recipeeditor.recipeanalyzer.model;
 
-import dev.recipeeditor.recipeanalyzer.graph.DependencyEdge.*;
-import dev.recipeeditor.recipeengine.*;
+import dev.recipeeditor.recipeanalyzer.graph.DependencyEdge.Cadence;
+import dev.recipeeditor.recipeanalyzer.graph.DependencyEdge.Consumption;
+import dev.recipeeditor.recipeengine.RecipeDefinition;
+import dev.recipeeditor.recipeengine.RecipeProperty;
+
 import java.math.BigInteger;
 import java.util.*;
 
@@ -53,14 +56,14 @@ public final class RecipeFactsMapper {
             && ports.complete()
             && ports.inputs().stream().allMatch(p -> confirmedOperand(p.ingredient()))
             && Set.of(
-                    "minecraft:crafting_shaped",
-                    "minecraft:crafting_shapeless",
-                    "minecraft:smelting",
-                    "minecraft:blasting",
-                    "minecraft:smoking",
-                    "minecraft:campfire_cooking",
-                    "minecraft:stonecutting")
-                .contains(recipe.type().displayId());
+                "minecraft:crafting_shaped",
+                "minecraft:crafting_shapeless",
+                "minecraft:smelting",
+                "minecraft:blasting",
+                "minecraft:smoking",
+                "minecraft:campfire_cooking",
+                "minecraft:stonecutting")
+            .contains(recipe.type().displayId());
     final String inputs =
         recipe.type().displayId().equals("minecraft:crafting_shaped")
             ? shaped(recipe)
@@ -90,7 +93,7 @@ public final class RecipeFactsMapper {
       if (tags == null) return false;
       final var resolved = tags.resolve(value.resource());
       return resolved.status()
-              == dev.recipeeditor.recipeanalyzer.graph.TagResolution.Status.RESOLVED_RUNTIME
+          == dev.recipeeditor.recipeanalyzer.graph.TagResolution.Status.RESOLVED_RUNTIME
           && !resolved.truncated()
           && !resolved.members().isEmpty();
     }

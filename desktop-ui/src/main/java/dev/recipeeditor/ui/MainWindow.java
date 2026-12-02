@@ -1,10 +1,6 @@
 package dev.recipeeditor.ui;
 
-import dev.recipeeditor.companionclient.CompanionConnectionService;
-import dev.recipeeditor.companionclient.ModpackFingerprint;
-import dev.recipeeditor.companionclient.RecipeMergeService;
-import dev.recipeeditor.companionclient.RegistryMergeService;
-import dev.recipeeditor.companionclient.RuntimeSnapshotService;
+import dev.recipeeditor.companionclient.*;
 import dev.recipeeditor.companionprotocol.RuntimeData;
 import dev.recipeeditor.core.ApplicationInfo;
 import dev.recipeeditor.core.ResourceLocation;
@@ -60,7 +56,10 @@ public final class MainWindow {
   private ProjectDocument pendingProject;
   private boolean projectSaving;
   private boolean runtimePreparing;
-  private record AppliedRuntime(RecipeEditorService editor,String snapshot,long generation,Path file) {}
+
+  private record AppliedRuntime(RecipeEditorService editor, String snapshot, long generation, Path file) {
+  }
+
   private AppliedRuntime appliedRuntime;
   private final ModCatalogView catalog = new ModCatalogView();
   private ImportOperation importing;
@@ -75,20 +74,20 @@ public final class MainWindow {
   private Stage stage;
   private boolean closed, busy;
   private long generation;
-  private final java.util.prefs.Preferences directoryPreferences=java.util.prefs.Preferences.userNodeForPackage(MainWindow.class);
+  private final java.util.prefs.Preferences directoryPreferences = java.util.prefs.Preferences.userNodeForPackage(MainWindow.class);
 
   public MainWindow(final ApplicationInfo info, final ModpackImportService importer, final StaticAnalysisService analyzer, final TextureResourceService textures, final ProjectPersistence persistence, final java.util.function.BiFunction<DiscoveryResult, RecipeFormatAdapter, RecipeEditorService> editorFactory, final RecipeExportService exports, final java.util.function.Consumer<Path> openDirectory, final CompanionConnectionService connection, final RuntimeSnapshotService snapshots) {
     this.runtime = new RuntimeIntegrationView(connection, snapshots, this::applyRuntime);
     final java.util.function.Consumer<dev.recipeeditor.companionclient.CompanionConnectionStatus> connectionStatus =
-        value -> Platform.runLater(() -> runtimeStatus.setText(switch(value) {
+        value -> Platform.runLater(() -> runtimeStatus.setText(switch (value) {
           case CONNECTED -> "Connected";
           case SYNCHRONIZING -> "Syncing";
           case CONNECTING -> "Connecting";
           case DISCONNECTED, ERROR -> "Offline";
         }));
     connection.addListener(connectionStatus);
-    this.runtime.openRecipes(()->{
-      if(busy || recipes==null || !recipes.showRuntime())return false;
+    this.runtime.openRecipes(() -> {
+      if (busy || recipes == null || !recipes.showRuntime()) return false;
       select(NavigationSection.RECIPES);
       return true;
     });
@@ -135,7 +134,7 @@ public final class MainWindow {
       if (event.getCode() == javafx.scene.input.KeyCode.Z || event.getCode() == javafx.scene.input.KeyCode.Y) {
         final boolean redo = event.getCode() == javafx.scene.input.KeyCode.Y || event.isShiftDown();
         event.consume();
-        if(recipes!=null&&workspace.getCenter()==recipes&&recipes.undoDraft(redo))return;
+        if (recipes != null && workspace.getCenter() == recipes && recipes.undoDraft(redo)) return;
         editorTasks.submit(() -> {
           if (redo) editor.redo();
           else editor.undo();
@@ -160,7 +159,7 @@ public final class MainWindow {
     more.setAccessibleText("More application actions");
     more.setTooltip(new Tooltip("More application actions"));
     actions.forEach(action -> {
-      final var item=new MenuItem(action.getText());
+      final var item = new MenuItem(action.getText());
       item.disableProperty().bind(action.disableProperty());
       item.setOnAction(event -> action.fire());
       more.getItems().add(item);
@@ -183,16 +182,17 @@ public final class MainWindow {
     diagnosticsButton.setDisable(true);
     openProjectButton.setOnAction(e -> confirmLeave(this::openProject));
     saveProjectButton.setOnAction(e -> {
-      final Runnable save = () -> saveProject(() -> {});
-      if(recipes!=null&&recipes.hasUncommittedDraft())recipes.leaveDraftFor(save);
+      final Runnable save = () -> saveProject(() -> {
+      });
+      if (recipes != null && recipes.hasUncommittedDraft()) recipes.leaveDraftFor(save);
       else save.run();
     });
     saveProjectButton.setDisable(true);
     exportButton.setOnAction(e -> openExport(null, ExportFormat.AUTO));
     exportButton.setDisable(true);
-    compactAction(openProjectButton,"Open","Open Project");
-    compactAction(saveProjectButton,"Save","Save Project");
-    compactAction(exportButton,"Export","Export Changes");
+    compactAction(openProjectButton, "Open", "Open Project");
+    compactAction(saveProjectButton, "Save", "Save Project");
+    compactAction(exportButton, "Export", "Export Changes");
     final var integrationInfo = new Button("GT Capabilities");
     integrationInfo.setOnAction(event -> {
       final var snapshot = runtime.gregTechSnapshot();
@@ -214,12 +214,12 @@ public final class MainWindow {
       alert.setHeaderText("GregTech capabilities for imported environment");
       alert.showAndWait();
     });
-    final var overflow=new ArrayList<Button>(List.of(importButton,indexButton));
+    final var overflow = new ArrayList<Button>(List.of(importButton, indexButton));
     overflow.addAll(headerActions);
-    return applicationHeader(integrationInfo,overflow);
+    return applicationHeader(integrationInfo, overflow);
   }
 
-  private void compactAction(final Button button,final String text,final String description) {
+  private void compactAction(final Button button, final String text, final String description) {
     button.setText(text);
     button.setAccessibleText(description);
     button.setTooltip(new Tooltip(description));
@@ -254,7 +254,7 @@ public final class MainWindow {
     recipeStatus.setMinWidth(0);
     status.setMinWidth(0);
     project.setMinWidth(0);
-    final var fallback=new Tooltip();
+    final var fallback = new Tooltip();
     fallback.textProperty().bind(status.textProperty());
     status.setTooltip(fallback);
     box.getStyleClass().add("status-bar");
@@ -262,11 +262,11 @@ public final class MainWindow {
   }
 
   private void select(final NavigationSection section) {
-    if (busy&&!runtimePreparing) return;
-    if(section!=NavigationSection.RECIPES&&recipes!=null&&workspace.getCenter()==recipes
-        &&recipes.hasUncommittedDraft()){
+    if (busy && !runtimePreparing) return;
+    if (section != NavigationSection.RECIPES && recipes != null && workspace.getCenter() == recipes
+        && recipes.hasUncommittedDraft()) {
       navigation.get(NavigationSection.RECIPES).setSelected(true);
-      recipes.leaveDraftFor(()->select(section));
+      recipes.leaveDraftFor(() -> select(section));
       return;
     }
     if (resources != null) resources.deactivate();
@@ -302,12 +302,12 @@ public final class MainWindow {
         return;
       }
     }
-    if(section==NavigationSection.SETTINGS || section==NavigationSection.ANALYZER) {
-      workspace.setCenter(new EmptyStateView(section.emptyTitle(),section.description()));
-    } else if(section==NavigationSection.MATERIALS) {
-      workspace.setCenter(new EmptyStateView(section.emptyTitle(),section.description(),"Open Runtime",()->select(NavigationSection.RUNTIME)));
+    if (section == NavigationSection.SETTINGS || section == NavigationSection.ANALYZER) {
+      workspace.setCenter(new EmptyStateView(section.emptyTitle(), section.description()));
+    } else if (section == NavigationSection.MATERIALS) {
+      workspace.setCenter(new EmptyStateView(section.emptyTitle(), section.description(), "Open Runtime", () -> select(NavigationSection.RUNTIME)));
     } else {
-      workspace.setCenter(new EmptyStateView(section.emptyTitle(),section.description(),"Import Modpack",this::choose));
+      workspace.setCenter(new EmptyStateView(section.emptyTitle(), section.description(), "Import Modpack", this::choose));
     }
   }
 
@@ -318,30 +318,30 @@ public final class MainWindow {
   private void chooseDirectory() {
     final var chooser = new DirectoryChooser();
     chooser.setTitle("Select one Minecraft instance");
-    final String previous=directoryPreferences.get("lastModpackDirectory","");
-    if(!previous.isBlank())try {
-      Path candidate=Path.of(previous);
-      while(candidate!=null&&!java.nio.file.Files.isDirectory(candidate))candidate=candidate.getParent();
-      if(candidate!=null)chooser.setInitialDirectory(candidate.toFile());
-    } catch(IllegalArgumentException ignored) { /* A removed or invalid preference must not prevent import. */ }
+    final String previous = directoryPreferences.get("lastModpackDirectory", "");
+    if (!previous.isBlank()) try {
+      Path candidate = Path.of(previous);
+      while (candidate != null && !java.nio.file.Files.isDirectory(candidate)) candidate = candidate.getParent();
+      if (candidate != null) chooser.setInitialDirectory(candidate.toFile());
+    } catch (IllegalArgumentException ignored) { /* A removed or invalid preference must not prevent import. */ }
     final var directory = chooser.showDialog(stage);
     if (directory == null) return;
-    directoryPreferences.put("lastModpackDirectory",directory.toPath().toAbsolutePath().normalize().toString());
+    directoryPreferences.put("lastModpackDirectory", directory.toPath().toAbsolutePath().normalize().toString());
     pendingProject = null;
     pendingProjectFile = null;
     importDirectory(directory.toPath());
   }
 
   private void importDirectory(final Path directory) {
-    importDirectory(directory,false);
+    importDirectory(directory, false);
   }
 
-  private void refreshIndex(){
-    if(imported==null||busy||recipes!=null&&!recipes.allowLeaveDraft())return;
-    importDirectory(imported.modpack().selectedDirectory(),true);
+  private void refreshIndex() {
+    if (imported == null || busy || recipes != null && !recipes.allowLeaveDraft()) return;
+    importDirectory(imported.modpack().selectedDirectory(), true);
   }
 
-  private void importDirectory(final Path directory,final boolean refresh) {
+  private void importDirectory(final Path directory, final boolean refresh) {
     final long request = ++generation;
     setBusy(true);
     final var view = progressView("IMPORT MINECRAFT MODPACK", directory.toString());
@@ -360,15 +360,15 @@ public final class MainWindow {
         finishError(operation.result().isCancelled(), "Import", error);
         return;
       }
-      if(refresh&&editor!=null&&!imported.modpack().minecraftVersion().value().equals(result.modpack().minecraftVersion().value())){
+      if (refresh && editor != null && !imported.modpack().minecraftVersion().value().equals(result.modpack().minecraftVersion().value())) {
         setBusy(false);
         select(NavigationSection.ITEMS);
-        notifications.show(NotificationBanner.Kind.WARNING,"Minecraft version changed. Save this project before opening the installation as a new project.");
+        notifications.show(NotificationBanner.Kind.WARNING, "Minecraft version changed. Save this project before opening the installation as a new project.");
         return;
       }
       final var resolved = withManualMinecraftVersion(result);
       final String detected = resolved.modpack().minecraftVersion().value();
-      if (new MinecraftCompatibilityPolicy().eligibility(detected)==MinecraftCompatibilityPolicy.Eligibility.BELOW_MINIMUM_VERSION) {
+      if (new MinecraftCompatibilityPolicy().eligibility(detected) == MinecraftCompatibilityPolicy.Eligibility.BELOW_MINIMUM_VERSION) {
         pendingProject = null;
         pendingProjectFile = null;
         unsupportedVersion(new MinecraftCompatibilityPolicy.UnsupportedVersion(detected));
@@ -377,7 +377,10 @@ public final class MainWindow {
       imported = resolved;
       runtime.selectModpack(null);
       catalog.show(imported);
-      if(refresh){analyze();return;}
+      if (refresh) {
+        analyze();
+        return;
+      }
       project.setText(result.modpack().selectedDirectory().getFileName().toString());
       discovered = null;
       if (resources != null) resources.deactivate();
@@ -389,7 +392,7 @@ public final class MainWindow {
       recipes = null;
       authoringSupported = false;
       editor = null;
-      appliedRuntime=null;
+      appliedRuntime = null;
       projectFile = null;
       analyze();
     }));
@@ -416,12 +419,13 @@ public final class MainWindow {
       }
       final var version = imported.modpack().minecraftVersion().value();
       final var format = compatibility.find(version);
-      final boolean editable=format.map(RecipeFormatAdapter::editingSupported).orElse(false);
-      final var sourceProject=pendingProject==null?projectFile:pendingProjectFile;
-      final var game=imported.modpack().gameDirectory();
+      final boolean editable = format.map(RecipeFormatAdapter::editingSupported).orElse(false);
+      final var sourceProject = pendingProject == null ? projectFile : pendingProjectFile;
+      final var game = imported.modpack().gameDirectory();
       editorTasks.submit(() -> {
         final var prepared = editorFactory.apply(result, format.orElseGet(dev.recipeeditor.integrations.Minecraft1201Integration::new));
-        if(editable&&sourceProject!=null)prepared.excludeOwnedExports(exportEvidence(sourceProject).verifiedJsonSources(game));
+        if (editable && sourceProject != null)
+          prepared.excludeOwnedExports(exportEvidence(sourceProject).verifiedJsonSources(game));
         if (editable && pendingProject != null)
           prepared.restore(pendingProject.materialize(prepared.validator(), pendingProjectFile));
         else if (editable && restoreChanges != null) {
@@ -431,12 +435,12 @@ public final class MainWindow {
         return prepared;
       }, prepared -> {
         if (closed || request != generation) return;
-        final boolean openingSavedProject=pendingProject!=null;
+        final boolean openingSavedProject = pendingProject != null;
         if (recipes != null) recipes.close();
         discovered = result;
         editor = prepared;
         authoringSupported = editable;
-        appliedRuntime=null;
+        appliedRuntime = null;
         if (pendingProject != null) {
           projectFile = pendingProjectFile;
           pendingProject = null;
@@ -445,35 +449,39 @@ public final class MainWindow {
         resources = createResources(result);
         materials = new MaterialsBrowserView(result, textures, this::forForm);
         recipes = new RecipeBrowserView(result, editor, editorTasks, this::openExport, dev.recipeeditor.integrations.api.IntegrationContext.from(imported.modpack()));
-        org.slf4j.LoggerFactory.getLogger(MainWindow.class).debug("Shared recipe browser opened for Minecraft {} with authoring={}",version,editable);
+        org.slf4j.LoggerFactory.getLogger(MainWindow.class).debug("Shared recipe browser opened for Minecraft {} with authoring={}", version, editable);
         recipeStatus.textProperty().unbind();
         recipeStatus.textProperty().bind(recipes.statusSummaryProperty());
-        final var recipeTip=new Tooltip();
+        final var recipeTip = new Tooltip();
         recipeTip.textProperty().bind(recipes.statusDetailsProperty());
         recipeStatus.setTooltip(recipeTip);
-        recipes.resourceNavigation((kind,id)->{select(kind==ResourceKind.FLUID?NavigationSection.FLUIDS:NavigationSection.ITEMS);resources.showResource(kind,id);});
+        recipes.resourceNavigation((kind, id) -> {
+          select(kind == ResourceKind.FLUID ? NavigationSection.FLUIDS : NavigationSection.ITEMS);
+          resources.showResource(kind, id);
+        });
         editor.addListener(id -> Platform.runLater(() -> {
           if (!closed) updateProjectState();
         }));
         setBusy(false);
         select(NavigationSection.ITEMS);
         updateProjectState();
-        runtime.selectModpack(imported.modpack(),openingSavedProject||projectFile!=null);
+        runtime.selectModpack(imported.modpack(), openingSavedProject || projectFile != null);
         runtime.addDiagnostic(new ResourceBrowserViewModel(result.registry()).modAudit(result.installedMods()));
         final String support = editable ? "" : format.isEmpty() ? " · Resources only. Recipe format unverified"
             : " · Static discovery only for Minecraft " + version;
         status.setText("Completed: " + result.registry().entries().size() + " resources, " + result.recipes().recipes().size()
             + " recipes · " + editor.conflicts().size() + " blocked changes" + support);
-        notifications.show(editable&&editor.conflicts().isEmpty()?NotificationBanner.Kind.SUCCESS:NotificationBanner.Kind.WARNING,status.getText());
+        notifications.show(editable && editor.conflicts().isEmpty() ? NotificationBanner.Kind.SUCCESS : NotificationBanner.Kind.WARNING, status.getText());
       }, failure -> finishError(false, "Restore project", failure));
     }));
   }
 
   private ExportWorkspace exportEvidence(final Path file) {
-    if(file==null)return new ExportWorkspace();
-    try {return exports.workspace(file).join();}
-    catch(java.util.concurrent.CompletionException error) {
-      org.slf4j.LoggerFactory.getLogger(MainWindow.class).warn("Export evidence unavailable for {}",file,error);
+    if (file == null) return new ExportWorkspace();
+    try {
+      return exports.workspace(file).join();
+    } catch (java.util.concurrent.CompletionException error) {
+      org.slf4j.LoggerFactory.getLogger(MainWindow.class).warn("Export evidence unavailable for {}", file, error);
       return new ExportWorkspace();
     }
   }
@@ -489,12 +497,12 @@ public final class MainWindow {
     new UiTheme().apply(dialog.getDialogPane());
     final var input = dialog.getEditor().textProperty();
     dialog.getDialogPane().lookupButton(ButtonType.OK).disableProperty()
-            .bind(javafx.beans.binding.Bindings.createBooleanBinding(
-                    () -> new MinecraftCompatibilityPolicy().parse(input.get().strip()).isEmpty(), input));
+        .bind(javafx.beans.binding.Bindings.createBooleanBinding(
+            () -> new MinecraftCompatibilityPolicy().parse(input.get().strip()).isEmpty(), input));
     return dialog.showAndWait().map(String::strip).map(version -> new ModpackImportResult(
-            new ModpackDefinition(pack.selectedDirectory(), pack.gameDirectory(), pack.structure(),
-                    new MinecraftVersion(version, List.of("Manual selection")), pack.loader(), pack.jars()),
-            result.diagnostics())).orElse(result);
+        new ModpackDefinition(pack.selectedDirectory(), pack.gameDirectory(), pack.structure(),
+            new MinecraftVersion(version, List.of("Manual selection")), pack.loader(), pack.jars()),
+        result.diagnostics())).orElse(result);
   }
 
   private OperationProgressView progressView(final String title, final String path) {
@@ -523,7 +531,7 @@ public final class MainWindow {
     importButton.setDisable(value);
     indexButton.setDisable(value || imported == null);
     diagnosticsButton.setDisable(value || imported == null);
-    navigation.values().forEach(button -> button.setDisable(value&&!runtimePreparing));
+    navigation.values().forEach(button -> button.setDisable(value && !runtimePreparing));
   }
 
   private void finishError(final boolean cancelled, final String action, final Throwable error) {
@@ -531,10 +539,10 @@ public final class MainWindow {
     select(NavigationSection.PROJECTS);
     status.setText(action + (cancelled ? " cancelled" : " failed: " + error.getMessage()));
     if (!cancelled) {
-      notifications.show(NotificationBanner.Kind.ERROR,action+" failed. Use Diagnostics or the logs for details.");
-      workspace.setCenter(new EmptyStateView(action+" failed",rootMessage(error)+". Use Import Modpack or Index resources to retry.","Import Modpack",this::choose));
+      notifications.show(NotificationBanner.Kind.ERROR, action + " failed. Use Diagnostics or the logs for details.");
+      workspace.setCenter(new EmptyStateView(action + " failed", rootMessage(error) + ". Use Import Modpack or Index resources to retry.", "Import Modpack", this::choose));
     } else {
-      notifications.show(NotificationBanner.Kind.INFO,action+" cancelled");
+      notifications.show(NotificationBanner.Kind.INFO, action + " cancelled");
     }
   }
 
@@ -542,7 +550,7 @@ public final class MainWindow {
     setBusy(false);
     select(NavigationSection.PROJECTS);
     status.setText("Unsupported Minecraft version");
-    workspace.setCenter(new EmptyStateView("Unsupported Minecraft version",error.getMessage(),"Import Modpack",this::choose));
+    workspace.setCenter(new EmptyStateView("Unsupported Minecraft version", error.getMessage(), "Import Modpack", this::choose));
   }
 
   private void forItem(final ResourceLocation id, final boolean uses) {
@@ -594,8 +602,8 @@ public final class MainWindow {
   }
 
   private void confirmLeave(final Runnable continuation) {
-    if(recipes!=null&&recipes.hasUncommittedDraft()){
-      recipes.leaveDraftFor(()->confirmLeave(continuation));
+    if (recipes != null && recipes.hasUncommittedDraft()) {
+      recipes.leaveDraftFor(() -> confirmLeave(continuation));
       return;
     }
     if (editor == null || !editor.dirty()) {
@@ -644,7 +652,7 @@ public final class MainWindow {
         updateProjectState();
       }
       status.setText("Project saved. Source JAR files unchanged.");
-      notifications.show(NotificationBanner.Kind.SUCCESS,"Project saved to "+destination.getFileName());
+      notifications.show(NotificationBanner.Kind.SUCCESS, "Project saved to " + destination.getFileName());
       after.run();
     }));
   }
@@ -678,10 +686,13 @@ public final class MainWindow {
     }
   }
 
-  private record RuntimeMerge(RegistryMergeService.Result registry, RecipeMergeService.Result recipes, RuntimeRecipeCatalog.Catalog catalog,
-          List<dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog.Machine> machines, String fingerprint,
-          List<dev.recipeeditor.companionprotocol.ItemPreviewRequest> variantPreviews,DiscoveryResult discovery,
-          RecipeDisplayNameResolver names) {
+  private record RuntimeMerge(RegistryMergeService.Result registry, RecipeMergeService.Result recipes,
+                              RuntimeRecipeCatalog.Catalog catalog,
+                              List<dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog.Machine> machines,
+                              String fingerprint,
+                              List<dev.recipeeditor.companionprotocol.ItemPreviewRequest> variantPreviews,
+                              DiscoveryResult discovery,
+                              RecipeDisplayNameResolver names) {
   }
 
   private void applyRuntime(final RuntimeData.Snapshot snapshot, final Path file) {
@@ -700,14 +711,14 @@ public final class MainWindow {
     final var pack = imported.modpack();
     final var source = discovered;
     final var current = editor;
-    final var identity=new AppliedRuntime(current,snapshot.snapshotId(),snapshot.environment().generation(),file.toAbsolutePath().normalize());
-    final var performance=org.slf4j.LoggerFactory.getLogger("dev.recipeeditor.performance.Recipes");
-    if(identity.equals(appliedRuntime)){
-      performance.debug("Runtime recipe catalog cache hit: snapshot={}",snapshot.snapshotId());
+    final var identity = new AppliedRuntime(current, snapshot.snapshotId(), snapshot.environment().generation(), file.toAbsolutePath().normalize());
+    final var performance = org.slf4j.LoggerFactory.getLogger("dev.recipeeditor.performance.Recipes");
+    if (identity.equals(appliedRuntime)) {
+      performance.debug("Runtime recipe catalog cache hit: snapshot={}", snapshot.snapshotId());
       return;
     }
-    final long preparationStarted=System.nanoTime();
-    runtimePreparing=true;
+    final long preparationStarted = System.nanoTime();
+    runtimePreparing = true;
     recipes.runtimePreparing(true);
     final long request = generation;
     setBusy(true);
@@ -724,49 +735,49 @@ public final class MainWindow {
           throw new IllegalArgumentException("Runtime mod list differs from imported metadata: " + metadata.id() + ". Re-import the matching running instance.");
       }
       final var registry = new RegistryMergeService().merge(source.registry(), snapshot, file);
-      final var resourceLog=org.slf4j.LoggerFactory.getLogger(RegistryMergeService.class);
-      final var relationships=new dev.recipeeditor.registry.BlockItemRelationships(registry.preferred());
+      final var resourceLog = org.slf4j.LoggerFactory.getLogger(RegistryMergeService.class);
+      final var relationships = new dev.recipeeditor.registry.BlockItemRelationships(registry.preferred());
       resourceLog.info("Registry validation complete: {} items, {} blocks, {} block-only registrations, {} fluids",
-          registry.preferred().entries(ResourceKind.ITEM).size(),registry.preferred().entries(ResourceKind.BLOCK).size(),
-          registry.preferred().entries(ResourceKind.BLOCK).stream().filter(entry->relationships.hasNoItem(entry.id())).count(),
+          registry.preferred().entries(ResourceKind.ITEM).size(), registry.preferred().entries(ResourceKind.BLOCK).size(),
+          registry.preferred().entries(ResourceKind.BLOCK).stream().filter(entry -> relationships.hasNoItem(entry.id())).count(),
           registry.preferred().entries(ResourceKind.FLUID).size());
       resourceLog.debug("Registry exclusions: {} unconfirmed static candidates, namespace choices {}",
-          registry.diagnostics().stream().filter(message->message.startsWith("STATIC_UNCONFIRMED")).count(),source.installedMods().filterIds());
+          registry.diagnostics().stream().filter(message -> message.startsWith("STATIC_UNCONFIRMED")).count(), source.installedMods().filterIds());
       final var recipes = new RecipeMergeService().merge(current.originals(), snapshot);
-      final long normalizationStarted=System.nanoTime();
-      final var catalog=new RuntimeRecipeCatalog().prepare(recipes,snapshot,registry.runtimeTags(),current.validator(),
-          dev.recipeeditor.integrations.api.IntegrationContext.from(pack),current.persistentSnapshot(),current.authoringBases(),
+      final long normalizationStarted = System.nanoTime();
+      final var catalog = new RuntimeRecipeCatalog().prepare(recipes, snapshot, registry.runtimeTags(), current.validator(),
+          dev.recipeeditor.integrations.api.IntegrationContext.from(pack), current.persistentSnapshot(), current.authoringBases(),
           exportEvidence(projectFile));
-      performance.debug("Runtime recipe normalization and indexing: recipes={}, elapsedMs={}",snapshot.recipes().size(),
-          java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-normalizationStarted));
-      final String fingerprint=previewFingerprint(pack,file);
-      current.applyRuntimeCatalog(registry.preferred(),catalog.visible(),catalog.authorable(),catalog.incompatible(),catalog.evidence().keySet(),
-          snapshot.environment().sourceInstance()+" @ "+snapshot.environment().collectedAt());
-      final var machines=new dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog().load(snapshot);
-      final var unified=new DiscoveryResult(source.selectedRoot(),registry.preferred(),new RecipeIndex(source.recipes().recipes(),
-          registry.runtimeTags()),source.diagnostics(),source.elapsedMillis(),source.installedMods());
-      return new RuntimeMerge(registry,recipes,catalog,machines,fingerprint,
-          new RecipePreviewVariants().collect(current.effective().recipes(),catalog.visible().recipes()),
-          unified,RecipeBrowserView.names(unified,machines));
+      performance.debug("Runtime recipe normalization and indexing: recipes={}, elapsedMs={}", snapshot.recipes().size(),
+          java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - normalizationStarted));
+      final String fingerprint = previewFingerprint(pack, file);
+      current.applyRuntimeCatalog(registry.preferred(), catalog.visible(), catalog.authorable(), catalog.incompatible(), catalog.evidence().keySet(),
+          snapshot.environment().sourceInstance() + " @ " + snapshot.environment().collectedAt());
+      final var machines = new dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog().load(snapshot);
+      final var unified = new DiscoveryResult(source.selectedRoot(), registry.preferred(), new RecipeIndex(source.recipes().recipes(),
+          registry.runtimeTags()), source.diagnostics(), source.elapsedMillis(), source.installedMods());
+      return new RuntimeMerge(registry, recipes, catalog, machines, fingerprint,
+          new RecipePreviewVariants().collect(current.effective().recipes(), catalog.visible().recipes()),
+          unified, RecipeBrowserView.names(unified, machines));
     }, merged -> {
-      runtimePreparing=false;
+      runtimePreparing = false;
       setBusy(false);
       if (closed || request != generation || editor != current) return;
-      appliedRuntime=identity;
+      appliedRuntime = identity;
       recipes.runtimePreparing(false);
-      dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared().bindSnapshot(merged.registry().preferred(),snapshot,merged.fingerprint(),merged.variantPreviews());
+      dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared().bindSnapshot(merged.registry().preferred(), snapshot, merged.fingerprint(), merged.variantPreviews());
       runtime.previewCatalogBound();
       final var unified = merged.discovery();
-      final var mountedResources=java.util.stream.Stream.of(NavigationSection.ITEMS,NavigationSection.FLUIDS,NavigationSection.MATERIALS)
-              .filter(section->navigation.get(section).isSelected()).findFirst();
+      final var mountedResources = java.util.stream.Stream.of(NavigationSection.ITEMS, NavigationSection.FLUIDS, NavigationSection.MATERIALS)
+          .filter(section -> navigation.get(section).isSelected()).findFirst();
       if (resources != null) resources.deactivate();
       if (materials != null) materials.deactivate();
       resources = createResources(unified);
       materials = new MaterialsBrowserView(unified, textures, this::forForm);
       mountedResources.ifPresent(this::select);
-      recipes.runtime(merged.catalog(),unified,merged.machines(),merged.names());
-      performance.info("Runtime recipe catalog mounted: recipes={}, preparationMs={}",snapshot.recipes().size(),
-          java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-preparationStarted));
+      recipes.runtime(merged.catalog(), unified, merged.machines(), merged.names());
+      performance.info("Runtime recipe catalog mounted: recipes={}, preparationMs={}", snapshot.recipes().size(),
+          java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - preparationStarted));
       runtime.addDiagnostic(new ResourceBrowserViewModel(unified.registry()).modAudit(unified.installedMods()));
       runtime.enableRecipeCreation(snapshot, serializer -> {
         if (!busy && editor == current && recipes != null) {
@@ -780,20 +791,23 @@ public final class MainWindow {
       updateProjectState();
       status.setText("Runtime snapshot merged: " + snapshot.recipes().size() + " recipes. Supported recipes use project drafts.");
     }, failure -> {
-      runtimePreparing=false;
+      runtimePreparing = false;
       setBusy(false);
-      if(recipes!=null)recipes.runtimePreparing(false);
+      if (recipes != null) recipes.runtimePreparing(false);
       runtime.addDiagnostic("Merge blocked: " + rootMessage(failure) + ". Snapshot remains available in Runtime.");
     });
   }
 
-  private String previewFingerprint(final ModpackDefinition pack,final Path file) {
-    if(file.getFileName().toString().equals("snapshot.db")&&file.getParent()!=null){
-      final String directory=file.getParent().getFileName().toString();
-      if(directory.matches("[0-9a-f]{64}"))return directory;
+  private String previewFingerprint(final ModpackDefinition pack, final Path file) {
+    if (file.getFileName().toString().equals("snapshot.db") && file.getParent() != null) {
+      final String directory = file.getParent().getFileName().toString();
+      if (directory.matches("[0-9a-f]{64}")) return directory;
     }
-    try{return ModpackFingerprint.calculate(pack).value();}
-    catch(java.io.IOException failure){throw new java.io.UncheckedIOException("Cannot fingerprint preview cache",failure);}
+    try {
+      return ModpackFingerprint.calculate(pack).value();
+    } catch (java.io.IOException failure) {
+      throw new java.io.UncheckedIOException("Cannot fingerprint preview cache", failure);
+    }
   }
 
   private void openExport(final RecipeDefinition selected, final ExportFormat format) {
@@ -809,7 +823,7 @@ public final class MainWindow {
       dialog.initOwner(stage);
       dialog.getDialogPane().lookupButton(save).setDisable(draft && !recipes.canSaveDraftForExport());
       if (dialog.showAndWait().orElse(ButtonType.CANCEL) == save) {
-        final Runnable persist = () -> saveProject(() -> openExport(selected,format));
+        final Runnable persist = () -> saveProject(() -> openExport(selected, format));
         if (draft) recipes.saveDraftForExport(persist);
         else persist.run();
       }
@@ -829,18 +843,18 @@ public final class MainWindow {
       if (!document.modpackDirectory().toAbsolutePath().normalize().equals(pack.selectedDirectory().toAbsolutePath().normalize()))
         throw new IllegalStateException("Saved project references a different modpack; re-open it before export");
       return new Object[]{document, workspace};
-    }).thenCombine(runtime.gregTechExportSchemas(), (loaded, schemas) -> Map.entry(loaded,schemas)).whenComplete((inputs, error) -> Platform.runLater(() -> {
+    }).thenCombine(runtime.gregTechExportSchemas(), (loaded, schemas) -> Map.entry(loaded, schemas)).whenComplete((inputs, error) -> Platform.runLater(() -> {
       if (closed || request != generation) return;
       if (error != null) {
         setBusy(false);
         new UiTheme().apply(new Alert(Alert.AlertType.ERROR, rootMessage(error), ButtonType.OK)).showAndWait();
         return;
       }
-      final var loaded=inputs.getKey();
+      final var loaded = inputs.getKey();
       editorTasks.submit(() -> current.reconcileSaved(((ProjectDocument) loaded[0]).materialize(current.validator(), file)), saved -> {
         setBusy(false);
         if (closed || request != generation) return;
-        org.slf4j.LoggerFactory.getLogger(MainWindow.class).debug("Loaded {} saved recipe changes for export",saved.changes().size());
+        org.slf4j.LoggerFactory.getLogger(MainWindow.class).debug("Loaded {} saved recipe changes for export", saved.changes().size());
         final var copies = new ArrayList<RecipeDefinition>();
         if (selected != null && !saved.changes().containsKey(selected.id())) {
           final var originals = current.originals().findById(selected.id());
@@ -853,12 +867,12 @@ public final class MainWindow {
           copies.add(originals.getFirst());
         }
         final var blocked = current.conflicts().stream().map(SourceConflict::recipeId).collect(java.util.stream.Collectors.toSet());
-        final var wizard=new ExportWizard(stage, exports, pack, current.authoringBases(), saved, file, blocked,
-            (ExportWorkspace) loaded[1], selected == null ? Set.of() : Set.of(selected.id()), format, copies, openDirectory,inputs.getValue());
-        wizard.sourceConflicts(current.conflicts(),id->{
-          if(recipes!=null&&recipes.reviewConflict(id,stage))openExport(selected,format);
+        final var wizard = new ExportWizard(stage, exports, pack, current.authoringBases(), saved, file, blocked,
+            (ExportWorkspace) loaded[1], selected == null ? Set.of() : Set.of(selected.id()), format, copies, openDirectory, inputs.getValue());
+        wizard.sourceConflicts(current.conflicts(), id -> {
+          if (recipes != null && recipes.reviewConflict(id, stage)) openExport(selected, format);
         });
-        if(recipes!=null)recipes.exportPresentation(wizard,textures);
+        if (recipes != null) recipes.exportPresentation(wizard, textures);
         wizard.show();
         status.setText("Export uses the project snapshot saved on disk. Unsaved edits are excluded.");
       }, failure -> {

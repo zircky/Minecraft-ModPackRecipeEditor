@@ -1,6 +1,7 @@
 package dev.recipeeditor.recipeanalyzer.graph;
 
 import dev.recipeeditor.recipeanalyzer.api.*;
+
 import java.math.BigDecimal;
 import java.util.*;
 import java.util.function.BooleanSupplier;
@@ -15,7 +16,8 @@ public final class RecipeCycleDetector implements RecipeAnalyzer {
     return "cycles";
   }
 
-  private record Frame(NodeKey node, Iterator<DependencyEdge> edges) {}
+  private record Frame(NodeKey node, Iterator<DependencyEdge> edges) {
+  }
 
   public List<Set<NodeKey>> stronglyConnectedComponents(
       final RecipeDependencyGraph graph, final BooleanSupplier cancelled) {
@@ -78,10 +80,10 @@ public final class RecipeCycleDetector implements RecipeAnalyzer {
       context.checkCancelled();
       if (component.size() == 1
           && graph.outgoing(component.iterator().next()).stream()
-              .noneMatch(
-                  e ->
-                      e.source().equals(e.target())
-                          && e.role() != DependencyEdge.Role.MACHINE_REQUIREMENT)) continue;
+          .noneMatch(
+              e ->
+                  e.source().equals(e.target())
+                      && e.role() != DependencyEdge.Role.MACHINE_REQUIREMENT)) continue;
       cycles++;
       final boolean amplification = amplification(component, graph);
       final boolean closed = !amplification && closedConsumed(component, graph);
@@ -115,12 +117,12 @@ public final class RecipeCycleDetector implements RecipeAnalyzer {
                   "SCC size: " + component.size(),
                   amplification
                       ? "A deterministic single-resource conversion increases its declared"
-                          + " quantity; energy, conditions and external limits are not evaluated"
+                      + " quantity; energy, conditions and external limits are not evaluated"
                       : closed
-                          ? "No modeled external entry; an external seed/world/loot source may"
-                              + " still resolve the cycle"
-                          : "Catalyst/recycling/alternative or external dependencies can be"
-                              + " legitimate"),
+                      ? "No modeled external entry; an external seed/world/loot source may"
+                      + " still resolve the cycle"
+                      : "Catalyst/recycling/alternative or external dependencies can be"
+                      + " legitimate"),
               "Inspect the SCC and external sources before treating the cycle as a problem"));
     }
     return context.result(

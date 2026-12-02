@@ -34,13 +34,13 @@ public final class ExportFileWriter {
   public void write(final ExportPlan plan, final ExportControl control, final Consumer<ExportProgress> progress, final Commit commit) throws IOException {
     if (!plan.valid()) throw new IOException("Export preview has errors");
     plan.verifyArtifactFormats();
-    final var context=plan.request().context();
+    final var context = plan.request().context();
     final var root = ExportPaths.root(context.profile().targetDirectory());
     plan.files().keySet().forEach(path -> ExportPaths.managed(plan.request().context().profile().id(), path));
     plan.obsoleteFiles().forEach(path -> ExportPaths.managed(plan.request().context().profile().id(), path));
-    final var targets=new HashSet<>(plan.files().keySet());
+    final var targets = new HashSet<>(plan.files().keySet());
     targets.addAll(plan.obsoleteFiles());
-    ExportPaths.requireSourceConsent(context,root,targets);
+    ExportPaths.requireSourceConsent(context, root, targets);
     final var lock = ExportPaths.inside(root, ".recipe-editor-export.lock");
     try (final var channel = FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS); final var held = channel.tryLock()) {
       if (held == null) throw new IOException("Another export holds the target lock");
@@ -93,8 +93,8 @@ public final class ExportFileWriter {
           final var backup = stage.resolve("old").resolve(path);
           Files.createDirectories(backup.getParent());
           Files.copy(destination, backup);
-          if(!ExportPaths.hash(backup).equals(plan.expectedHashes().get(path)))
-            throw new IOException("Backup verification failed: "+path);
+          if (!ExportPaths.hash(backup).equals(plan.expectedHashes().get(path)))
+            throw new IOException("Backup verification failed: " + path);
           backupFiles.put(path, backup);
         }
         hook.beforeFile(i++, staged.getOrDefault(path, stage));
@@ -104,8 +104,8 @@ public final class ExportFileWriter {
           if (!ExportPaths.hash(staged.get(path)).equals(ExportText.hash(plan.files().get(path))))
             throw new IOException("Staged data changed before apply");
           Files.createDirectories(destination.getParent());
-          verifyCurrent(root,path,plan.expectedHashes().get(path));
-          if(plan.expectedHashes().get(path).isEmpty())Files.move(staged.get(path),destination);
+          verifyCurrent(root, path, plan.expectedHashes().get(path));
+          if (plan.expectedHashes().get(path).isEmpty()) Files.move(staged.get(path), destination);
           else replace(staged.get(path), destination);
         } else Files.delete(destination);
         applied.add(path);
@@ -117,12 +117,13 @@ public final class ExportFileWriter {
           final var retained = ExportPaths.inside(root, backupRoot + "/" + entry.getKey());
           Files.createDirectories(retained.getParent());
           Files.copy(entry.getValue(), retained);
-          if(!ExportPaths.hash(retained).equals(plan.expectedHashes().get(entry.getKey())))
-            throw new IOException("Retained backup verification failed: "+retained);
+          if (!ExportPaths.hash(retained).equals(plan.expectedHashes().get(entry.getKey())))
+            throw new IOException("Retained backup verification failed: " + retained);
         }
       }
-      for(final var entry:plan.files().entrySet())verifyCurrent(root,entry.getKey(),ExportText.hash(entry.getValue()));
-      for(final var obsolete:plan.obsoleteFiles())verifyCurrent(root,obsolete,"");
+      for (final var entry : plan.files().entrySet())
+        verifyCurrent(root, entry.getKey(), ExportText.hash(entry.getValue()));
+      for (final var obsolete : plan.obsoleteFiles()) verifyCurrent(root, obsolete, "");
       commit.commit();
       success = true;
     } catch (Exception failure) {

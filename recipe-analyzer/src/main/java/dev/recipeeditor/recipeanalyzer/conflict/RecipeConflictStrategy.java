@@ -2,6 +2,7 @@ package dev.recipeeditor.recipeanalyzer.conflict;
 
 import dev.recipeeditor.recipeanalyzer.model.RecipeFacts;
 import dev.recipeeditor.recipeengine.RecipeTypeDefinition;
+
 import java.util.List;
 
 public interface RecipeConflictStrategy {
@@ -9,5 +10,6 @@ public interface RecipeConflictStrategy {
 
   Assessment assess(List<RecipeFacts> recipes);
 
-  record Assessment(boolean confirmedOverlap, String evidence) {}
+  record Assessment(boolean confirmedOverlap, String evidence) {
+  }
 }

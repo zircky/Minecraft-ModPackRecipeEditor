@@ -1,6 +1,6 @@
 package dev.recipeeditor.recipeanalyzer.graph;
 
-import java.util.*;
+import java.util.List;
 
 public record TagResolution(NodeKey tag, List<NodeKey> members, Status status, boolean truncated) {
   public enum Status {

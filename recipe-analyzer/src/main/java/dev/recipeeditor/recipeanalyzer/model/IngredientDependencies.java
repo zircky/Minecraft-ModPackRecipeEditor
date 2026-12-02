@@ -1,9 +1,11 @@
 package dev.recipeeditor.recipeanalyzer.model;
 
-import dev.recipeeditor.recipeanalyzer.graph.*;
+import dev.recipeeditor.recipeanalyzer.graph.DependencyNodeType;
+import dev.recipeeditor.recipeanalyzer.graph.NodeKey;
 import dev.recipeeditor.recipeengine.IngredientDefinition;
+
 import java.math.BigDecimal;
-import java.util.*;
+import java.util.List;
 
 public final class IngredientDependencies {
   private final CanonicalJson json = new CanonicalJson();
@@ -44,8 +46,8 @@ public final class IngredientDependencies {
         value instanceof IngredientDefinition.Custom custom
             ? custom.type() + ":" + custom.rawJson()
             : value instanceof IngredientDefinition.Unknown unknown
-                ? unknown.rawJson()
-                : value.toString();
+            ? unknown.rawJson()
+            : value.toString();
     return leaf(DependencyNodeType.UNKNOWN, "ingredient", json.hash(raw), null, json.hash(raw));
   }
 

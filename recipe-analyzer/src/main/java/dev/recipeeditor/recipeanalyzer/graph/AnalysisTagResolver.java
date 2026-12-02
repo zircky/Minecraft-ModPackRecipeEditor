@@ -4,9 +4,12 @@ import dev.recipeeditor.companionprotocol.RuntimeData;
 import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.recipeanalyzer.api.AnalysisContext;
 import dev.recipeeditor.registry.ResourceKind;
+
 import java.util.*;
 
-/** Static members remain candidates; a missing static tag never proves unavailability. */
+/**
+ * Static members remain candidates; a missing static tag never proves unavailability.
+ */
 public final class AnalysisTagResolver {
   private final AnalysisContext context;
   private final Set<NodeKey> defined = new HashSet<>();
@@ -84,10 +87,10 @@ public final class AnalysisTagResolver {
         !defined.contains(tag)
             ? actual ? TagResolution.Status.MISSING_RUNTIME : TagResolution.Status.MISSING_STATIC
             : keys.isEmpty()
-                ? actual ? TagResolution.Status.EMPTY_RUNTIME : TagResolution.Status.EMPTY_STATIC
-                : actual
-                    ? TagResolution.Status.RESOLVED_RUNTIME
-                    : TagResolution.Status.INFERRED_STATIC;
+            ? actual ? TagResolution.Status.EMPTY_RUNTIME : TagResolution.Status.EMPTY_STATIC
+            : actual
+            ? TagResolution.Status.RESOLVED_RUNTIME
+            : TagResolution.Status.INFERRED_STATIC;
     return new TagResolution(tag, members, status, truncated);
   }
 }
