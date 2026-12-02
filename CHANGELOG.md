@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.12.0-alpha — Unreleased
+
+### Added
+
+- Recipe previews for Twilight Forest Drying Rack and Sophisticated Core next-tier upgrades.
+
+### Fixed
+
+- Recipe slots report the rendered image status and can show a labeled base-item icon when the exact stack preview is unavailable.
+- Recipe slots recognize single-item NeoForge component predicates, including the water bottle in Tannin.
+- The recipe type filter uses localized serializer names and keeps technical IDs in tooltips.
+- Offline previews use NeoForge's installed common tags and identify models shown without their runtime tint.
+
 ## 1.11.0-alpha — Unreleased
 
 ### Added
