@@ -55,6 +55,35 @@ final class VanillaAssetLocatorTest {
   }
 
   @Test
+  void neoforgeCommonTagsComeFromTheSelectedLoadersLibraryOnly() throws Exception {
+    final var selected = Files.createDirectories(root.resolve("instances/test"));
+    Files.writeString(selected.resolve("mmc-pack.json"), "{}");
+    final var library = root.resolve("libraries/net/neoforged/neoforge/21.1.268/neoforge-21.1.268-universal.jar");
+    Files.createDirectories(library.getParent());
+    try (final var zip = new ZipOutputStream(Files.newOutputStream(library))) {
+      for (final var resource : Map.of(
+          "data/c/tags/item/rods/wooden.json", "{\"values\":[\"minecraft:stick\"]}",
+          "data/neoforge/recipe/unrelated.json", "{}").entrySet()) {
+        zip.putNextEntry(new ZipEntry(resource.getKey()));
+        zip.write(resource.getValue().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        zip.closeEntry();
+      }
+    }
+    final var pack = new dev.recipeeditor.core.importing.ModpackDefinition(selected, selected, "Prism",
+        new dev.recipeeditor.core.importing.MinecraftVersion("1.21.1", List.of()),
+        new dev.recipeeditor.core.importing.ModLoaderDefinition(dev.recipeeditor.core.importing.ModLoaderType.NEOFORGE, "21.1.268", List.of()),
+        List.of());
+    final var layout = new ResourceLayout("data", "recipe");
+    final var scan = new ResourceScanner(new DiscoveryLimits(), layout).scan(pack, progress -> {});
+    final var loaderDocuments = scan.documents().stream()
+        .filter(document -> document.source().container().equals(library)).toList();
+    assertEquals(1, loaderDocuments.size());
+    assertEquals("data/c/tags/item/rods/wooden.json", loaderDocuments.getFirst().source().internalPath());
+    assertEquals(Set.of(dev.recipeeditor.core.ResourceLocation.parse("minecraft:stick")),
+        new TagIndex(scan.documents(), layout).members(ResourceKind.ITEM, dev.recipeeditor.core.ResourceLocation.parse("c:rods/wooden")));
+  }
+
+  @Test
   void absentOrUnsafeMetadataDoesNotInventAssetsOrEscapeTheInstance() throws Exception {
     final var pack = ResourceFixtures.pack(root, ResourceFixtures.jar(root, Map.of()));
     assertTrue(new VanillaAssetLocator(List.of()).find(pack).archives().isEmpty());

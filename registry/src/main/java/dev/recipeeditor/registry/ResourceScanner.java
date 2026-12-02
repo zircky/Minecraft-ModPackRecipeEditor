@@ -29,10 +29,14 @@ public final class ResourceScanner {
 
   public ResourceScanResult scan(final ModpackDefinition pack, final Consumer<ImportProgress> progress) {
     final var state = new State();
-    final var vanilla = new VanillaAssetLocator().find(pack);
+    final var assets = new VanillaAssetLocator();
+    final var vanilla = assets.find(pack);
     state.diagnostics.addAll(vanilla.diagnostics());
     for (final var archive : vanilla.archives())
       scanArchive(archive.boundary(), archive.file(), SourceType.VANILLA_ASSET, List.of(), state);
+    if (layout.usesDatapacks())
+      for (final var archive : assets.loaderTagArchives(pack))
+        scanArchive(archive.boundary(), archive.file(), SourceType.MOD_JAR, List.of("neoforge"), state, true);
     for (final var language : vanilla.languages())
       if (state.reserve(language.source())) try {
         state.documents.add(new ResourceDocument(language.source(), state.read(new ByteArrayInputStream(language.text().getBytes(StandardCharsets.UTF_8)))));
@@ -54,6 +58,11 @@ public final class ResourceScanner {
   }
 
   private void scanArchive(final Path boundary, final Path archive, final SourceType type, final List<String> mods, final State state) {
+    scanArchive(boundary, archive, type, mods, state, false);
+  }
+
+  private void scanArchive(final Path boundary, final Path archive, final SourceType type, final List<String> mods,
+                           final State state, final boolean commonTagsOnly) {
     try {
       final var safe = SafeFiles.inside(boundary, archive);
       if (!Files.isRegularFile(safe) || Files.size(safe) > limits.maxArchiveBytes())
@@ -71,6 +80,7 @@ public final class ResourceScanner {
             continue;
           }
           if (!relevant(name)) continue;
+          if (commonTagsOnly && !name.startsWith("data/c/tags/")) continue;
           if (type == SourceType.VANILLA_ASSET && !name.startsWith("assets/minecraft/")
               && !(layout.usesDatapacks() && name.startsWith("data/minecraft/tags/"))
               && !(layout.includeVanillaRecipes() && name.startsWith("data/minecraft/") && layout.isRecipe(name)))
