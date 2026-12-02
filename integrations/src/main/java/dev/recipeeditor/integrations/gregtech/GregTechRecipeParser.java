@@ -19,13 +19,23 @@ public final class GregTechRecipeParser implements RecipeParser {
   }
 
   @Override
+  public boolean supports(final RecipeParseContext context) {
+    return RecipeParser.super.supports(context) || verifiedRuntime(context.source(), context.type());
+  }
+
+  public boolean verifiedRuntime(final RecipeSource source, final RecipeTypeDefinition type) {
+    return type.location().filter(id -> new dev.recipeeditor.recipeengine.editor.RuntimeRecipeBase()
+        .matches(source, "gtceu-runtime-codec", id.toString(), "gtceu:machine")).isPresent();
+  }
+
+  @Override
   public RecipeParseResult parse(final RecipeParseContext context) {
     final var root = new GregTechRecipeMapper().object(context.rawJson());
     if (!root.has("duration") && java.util.stream.Stream.of("inputs", "outputs", "tickInputs", "tickOutputs").noneMatch(root::has)) {
       final var diagnostic = new ImportDiagnostic(ScanStatus.WARNING, context.source().internalPath(), "No verified GT machine structure; original JSON preserved, semantic editing/export unavailable");
       return new RecipeParseResult(new RecipeDefinition(context.id(), context.type(), List.of(), List.of(), new RecipeLayout(), List.of(), context.source(), context.rawJson(), RecipeParseStatus.UNSUPPORTED, List.of(diagnostic)), List.of(diagnostic));
     }
-    final var model = new GregTechRecipeMapper().map(context.id(), context.rawJson(), false);
+    final var model = new GregTechRecipeMapper().map(context.id(), context.rawJson(), verifiedRuntime(context.source(), context.type()));
     final var validation = new GregTechRecipeValidator().validate(model);
     final var diagnostics = validation.stream().map(issue -> new ImportDiagnostic(issue.severity() == ValidationIssue.Severity.ERROR ? ScanStatus.ERROR : ScanStatus.WARNING, context.source().internalPath(), issue.field() + ": " + issue.message())).toList();
     final var inputs = model.contents().stream().filter(c -> c.role().equals("inputs") && !c.capability().equals("eu")).map(GregTechContent::ingredient).toList();

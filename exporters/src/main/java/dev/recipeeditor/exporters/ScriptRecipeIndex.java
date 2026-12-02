@@ -30,8 +30,14 @@ final class ScriptRecipeIndex {
   final List<Callback> callbacks = new ArrayList<>();
   final List<String> problems = new ArrayList<>();
   private final List<Span> comments = new ArrayList<>();
+  private final Set<String> knownGregTechTypes;
 
   ScriptRecipeIndex(final String text) {
+    this(text, Set.of());
+  }
+
+  ScriptRecipeIndex(final String text, final Set<String> knownGregTechTypes) {
+    this.knownGregTechTypes = Set.copyOf(knownGregTechTypes);
     final var options = new CompilerEnvirons();
     options.setLanguageVersion(Context.VERSION_ES6);
     options.setRecordingComments(true);
@@ -79,9 +85,8 @@ final class ScriptRecipeIndex {
   }
 
   private Operation operation(final FunctionCall call, final Span range, final Callback callback) {
-    if (!(call.getTarget() instanceof PropertyGet method)) return null;
-    final String name = method.getProperty().getIdentifier();
-    if (name.equals("remove") && named(method.getTarget(), callback.parameter())) {
+    final String name = member(call.getTarget());
+    if ("remove".equals(name) && named(receiver(call.getTarget()), callback.parameter())) {
       if (call.getArguments().size() != 1 || !(call.getArguments().getFirst() instanceof ObjectLiteral object)
           || object.getElements().size() != 1) return null;
       final var property = object.getElements().getFirst();
@@ -89,21 +94,36 @@ final class ScriptRecipeIndex {
         return null;
       return parsed(property.getRight(), name, range, callback);
     }
-    for (FunctionCall current = call; current.getTarget() instanceof PropertyGet property; ) {
-      final String member = property.getProperty().getIdentifier();
-      if (named(property.getTarget(), callback.parameter()) && BUILDERS.contains(member))
-        return name.equals("id") && call.getArguments().size() == 1 ? parsed(call.getArguments().getFirst(), member, range, callback) : null;
-      if (property.getTarget() instanceof PropertyGet gt && gt.getProperty().getIdentifier().equals("gtceu")
-          && gt.getTarget() instanceof PropertyGet recipes && recipes.getProperty().getIdentifier().equals("recipes")
-          && named(recipes.getTarget(), callback.parameter()) && current.getArguments().size() == 1
+    for (FunctionCall current = call; member(current.getTarget()) != null; ) {
+      final String method = member(current.getTarget());
+      final var receiver = receiver(current.getTarget());
+      if (named(receiver, callback.parameter()) && BUILDERS.contains(method))
+        return "id".equals(name) && call.getArguments().size() == 1 ? parsed(call.getArguments().getFirst(), method, range, callback) : null;
+      final String namespace = member(receiver);
+      final var recipes = receiver(receiver);
+      if (namespace != null && "recipes".equals(member(recipes))
+          && named(receiver(recipes), callback.parameter()) && current.getArguments().size() == 1
           && current.getArguments().getFirst() instanceof StringLiteral literal) {
+        final String type = namespace + ":" + method;
+        if (!namespace.equals("gtceu") && !knownGregTechTypes.contains(type)) return null;
         final var builder = ResourceLocation.parse(literal.getValue());
-        return new Operation(new ResourceLocation(builder.namespace(), member + "/" + builder.path()), "gtceu." + member, range, callback);
+        final String recipeNamespace = builder.namespace().equals("minecraft") ? namespace : builder.namespace();
+        return new Operation(new ResourceLocation(recipeNamespace, method + "/" + builder.path()), type, range, callback);
       }
-      if (!(property.getTarget() instanceof FunctionCall previous)) break;
+      if (!(receiver instanceof FunctionCall previous)) break;
       current = previous;
     }
     return null;
+  }
+
+  private String member(final AstNode node) {
+    if (node instanceof PropertyGet property) return property.getProperty().getIdentifier();
+    return node instanceof ElementGet element && element.getElement() instanceof StringLiteral literal ? literal.getValue() : null;
+  }
+
+  private AstNode receiver(final AstNode node) {
+    if (node instanceof PropertyGet property) return property.getTarget();
+    return node instanceof ElementGet element ? element.getTarget() : null;
   }
 
   static Span span(final AstNode node) {

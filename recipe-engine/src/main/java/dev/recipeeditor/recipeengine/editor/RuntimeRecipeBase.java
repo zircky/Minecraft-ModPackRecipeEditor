@@ -20,4 +20,8 @@ public final class RuntimeRecipeBase {
   public boolean matches(final RecipeSource source) {
     return source.type() == SourceType.RUNTIME && source.discoveryMethod().startsWith(METHOD + " | ");
   }
+
+  public boolean matches(final RecipeSource source, final String adapter, final String type, final String serializer) {
+    return matches(source) && source.discoveryMethod().equals(String.join(" | ", METHOD, adapter, type, serializer));
+  }
 }

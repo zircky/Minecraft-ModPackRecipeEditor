@@ -54,9 +54,17 @@ final class AutoExportFormatResolutionTest {
       assertEquals(1, script.split("ServerEvents\\.recipes", -1).length - 1);
       assertTrue(script.contains("gtceu:autoclave/lapotron_gem_water"));
       assertTrue(script.contains("gtceu:autoclave/raw_crystal_chip_emerald"));
-      final var payloads = Pattern.compile("JSON\\.parse\\((\".*\")\\)\\);").matcher(script).results()
-          .map(match -> JsonParser.parseString(JsonParser.parseString(match.group(1)).getAsString())).toList();
-      assertEquals(changes.stream().map(change -> JsonParser.parseString(change.replacement().getFirst().rawJson())).toList(), payloads);
+      if (version.equals("7.5.3")) {
+        assertFalse(script.contains("JSON.parse"));
+        assertTrue(script.contains(".chancedOutput('gtceu:lapotron_gem', 2500, 0)"));
+        assertTrue(script.contains(".chancedOutput('2x gtceu:raw_crystal_chip', 1000, 0)"));
+        assertTrue(script.contains(".inputFluids('#forge:water 1000')"));
+        assertTrue(script.contains(".cleanroom(CleanroomType.CLEANROOM)"));
+      } else {
+        final var payloads = Pattern.compile("JSON\\.parse\\((\".*\")\\)\\);").matcher(script).results()
+            .map(match -> JsonParser.parseString(JsonParser.parseString(match.group(1)).getAsString())).toList();
+        assertEquals(changes.stream().map(change -> JsonParser.parseString(change.replacement().getFirst().rawJson())).toList(), payloads);
+      }
       assertFalse(Files.exists(fixture.target.resolve(folder)));
       assertEquals(ExportResult.Status.SUCCESS, service.export(plan, ignored -> {
       }).result().get(10, TimeUnit.SECONDS).status());

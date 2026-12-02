@@ -6,6 +6,15 @@ import dev.recipeeditor.recipeengine.editor.RecipeChangeType;
 import java.util.*;
 
 final class ScriptUpsert {
+  private final Set<String> knownGregTechTypes;
+
+  ScriptUpsert() {
+    this(Set.of());
+  }
+
+  ScriptUpsert(final Set<String> knownGregTechTypes) {
+    this.knownGregTechTypes = Set.copyOf(knownGregTechTypes);
+  }
   record Result(String text, Map<ResourceLocation, String> actions, int recognized) {
   }
 
@@ -14,8 +23,8 @@ final class ScriptUpsert {
 
   Result apply(final String original, final String generated, final List<PlannedRecipe> rows,
                final boolean appendOnly, final Set<String> managedIds) {
-    final var current = new ScriptRecipeIndex(original);
-    final var incoming = new ScriptRecipeIndex(generated);
+    final var current = new ScriptRecipeIndex(original, knownGregTechTypes);
+    final var incoming = new ScriptRecipeIndex(generated, knownGregTechTypes);
     final var definitions = index(current);
     validate(incoming);
     if (!current.problems.isEmpty())
@@ -35,8 +44,9 @@ final class ScriptUpsert {
         if (current.callbacks.size() > 1)
           throw new IllegalArgumentException("Multiple recipe callbacks; choose a script with one insertion point");
         final String parameter = current.callbacks.isEmpty() ? "event" : current.callbacks.getFirst().parameter();
+        final String indent = indentation(generated, fresh.getFirst().span().start());
         for (final var operation : fresh)
-          append.append("  ").append(fragment(generated, operation, parameter)).append(newline);
+          append.append(indent).append(fragment(generated, operation, parameter, indent, newline)).append(newline);
         actions.put(id, row.change().type() == RecipeChangeType.DELETE ? "Remove recipe" : "Append recipe");
         continue;
       }
@@ -59,7 +69,9 @@ final class ScriptUpsert {
     edits.sort(Comparator.comparingInt((Edit edit) -> edit.range().start()).reversed());
     for (final var edit : edits) result.replace(edit.range().start(), edit.range().end(), edit.text());
     final String updated = result.toString();
-    validate(new ScriptRecipeIndex(updated));
+    final var reindexed = new ScriptRecipeIndex(updated, knownGregTechTypes);
+    validate(reindexed);
+    if (!reindexed.problems.isEmpty()) throw new IllegalArgumentException("Updated script contains an unresolved recipe operation");
     return new Result(updated, Map.copyOf(actions), (int) current.operations.stream().filter(op -> !op.removal()).count());
   }
 
@@ -77,8 +89,8 @@ final class ScriptUpsert {
     final String indent = indentation(original, anchor.span().start());
     final var parts = new ArrayList<String>();
     if (newRemoval != null && (removal == null || registration == null))
-      parts.add(removal == null ? fragment(generated, newRemoval, parameter) : fragment(original, removal, parameter));
-    if (replacement != null) parts.add(fragment(generated, replacement, parameter));
+      parts.add(removal == null ? fragment(generated, newRemoval, parameter, indent, newline) : fragment(original, removal, parameter, indent, newline));
+    if (replacement != null) parts.add(fragment(generated, replacement, parameter, indent, newline));
     if (current.containsComment(anchor.span()))
       throw new IllegalArgumentException("Recipe " + id + " has comments inside the editable expression");
     edits.add(new Edit(anchor.span(), String.join(newline + indent, parts)));
@@ -90,12 +102,15 @@ final class ScriptUpsert {
     return prefix.isBlank() ? prefix : "";
   }
 
-  private String fragment(final String source, final ScriptRecipeIndex.Operation operation, final String parameter) {
+  private String fragment(final String source, final ScriptRecipeIndex.Operation operation, final String parameter,
+                          final String indent, final String newline) {
     final var range = operation.span();
     final String prefix = operation.callback().parameter();
     if (!source.startsWith(prefix, range.start()))
       throw new IllegalArgumentException("Unsupported recipe receiver syntax");
-    return parameter + source.substring(range.start() + prefix.length(), range.end());
+    final String originalIndent = indentation(source, range.start());
+    final String body = source.substring(range.start() + prefix.length(), range.end()).replace("\r\n", "\n");
+    return parameter + body.replace("\n" + originalIndent, newline + indent);
   }
 
   private void validate(final ScriptRecipeIndex index) {

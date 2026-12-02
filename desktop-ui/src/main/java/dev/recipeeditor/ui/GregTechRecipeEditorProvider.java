@@ -23,7 +23,10 @@ public final class GregTechRecipeEditorProvider implements RecipeEditorProvider 
   @Override
   public boolean supports(final RecipeDefinition recipe, final IntegrationContext context) {
 
-    return recipe.status() != dev.recipeeditor.recipeengine.RecipeParseStatus.UNSUPPORTED && recipe.status() != dev.recipeeditor.recipeengine.RecipeParseStatus.INVALID && recipe.type().location().map(id -> id.namespace().equals("gtceu")).orElse(false)
+    return recipe.status() != dev.recipeeditor.recipeengine.RecipeParseStatus.UNSUPPORTED
+        && recipe.status() != dev.recipeeditor.recipeengine.RecipeParseStatus.INVALID
+        && new dev.recipeeditor.integrations.gregtech.GregTechRecipeParser().supports(
+            new dev.recipeeditor.recipeengine.RecipeParseContext(recipe.id(), recipe.type(), recipe.source(), recipe.rawJson()))
 
         && new GregTechIntegration().capabilities(context).enabled("Visual Editing");
 

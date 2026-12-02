@@ -13,12 +13,17 @@ import java.util.Set;
  * Phase 5 adapter entry point retained; Phase 7 owns the typed codec profile.
  */
 public final class Gtceu714Adapter {
+  private final org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(Gtceu714Adapter.class);
+  private final GregTechNativeJavaScript nativeBuilder = new GregTechNativeJavaScript();
+
   public boolean recognizes(final RecipeChange change, final ExportContext context) {
     return context.definitions(change).stream().anyMatch(r -> r.type().location().map(id -> id.namespace().equals("gtceu")
-        || context.gregTechSchemas().containsKey(id.toString())).orElse(false));
+        || context.gregTechSchemas().containsKey(id.toString())).orElse(false)
+        || new dev.recipeeditor.integrations.gregtech.GregTechRecipeParser().verifiedRuntime(r.source(), r.type()));
   }
 
   public ExportCapability check(final RecipeChange change, final ExportContext context) {
+    if (nativeBuilder.applies(context)) return checkNative(change, context);
     final boolean legacy = context.modVersion("gtceu").equals("7.1.4") && context.kubeJsVersion().equals("2001.6.4-build.120");
     final boolean modern = modernSchema(context);
     if (!legacy && !modern) {
@@ -46,15 +51,45 @@ public final class Gtceu714Adapter {
         if (!unsupported.isEmpty()) throw new IllegalArgumentException(unsupported.toString());
       }
       return new ExportCapability(ExportSupportStatus.SUPPORTED, "GTCEu " + context.modVersion("gtceu")
-          + " checked codec profile via GT KubeJS schema factory; runtime verification is a separate operation",
+          + " existing version-specific KubeJS codec merge profile; runtime verification is a separate operation",
           Set.of(RecipeChangeType.CREATE, RecipeChangeType.UPDATE, RecipeChangeType.DELETE), properties);
     } catch (RuntimeException failure) {
       return new ExportCapability(ExportSupportStatus.UNSUPPORTED, failure.getMessage(), Set.of(), properties);
     }
   }
 
+  private ExportCapability checkNative(final RecipeChange change, final ExportContext context) {
+    try {
+      final var definitions = context.definitions(change);
+      if (definitions.isEmpty() || (change.type() != RecipeChangeType.DELETE && definitions.size() != 1))
+        throw new IllegalArgumentException("GTCEu native export requires one unambiguous draft");
+      nativeBuilder.generate(definitions.getFirst(), change.id(), change.type(), context);
+      return ExportCapability.supported("GTCEu 7.5.3 native KubeJS builders; runtime verification is a separate operation.");
+    } catch (IllegalArgumentException failure) {
+      return ExportCapability.unsupported(failure.getMessage());
+    }
+  }
+
+  boolean isNative(final ExportContext context) {
+    return nativeBuilder.applies(context);
+  }
+
+  String generate(final RecipeChange change, final ExportContext context) {
+    if (nativeBuilder.applies(context)) {
+      final var definition = context.definitions(change).getFirst();
+      final String result = nativeBuilder.generate(definition, change.id(), change.type(), context);
+      logger.debug("GregTech native builder generated: minecraft={}, gtceu={}, kubejs={}, recipeType={}, recipeId={}, operation={}",
+          context.modpack().minecraftVersion().value(), context.modVersion("gtceu"), context.kubeJsVersion(),
+          definition.type().location().orElseThrow(), change.id(), change.type());
+      return result;
+    }
+    final var model = new GregTechRecipeMapper().map(change.replacement().getFirst());
+    return new GregTechRecipeExporter().generate(model, change.id().toString(),
+        change.type() != RecipeChangeType.CREATE, modernSchema(context));
+  }
+
   boolean modernSchema(final ExportContext context) {
-    return Set.of("7.5.3", "8.0.0-SNAPSHOT+e24b238").contains(context.modVersion("gtceu"))
+    return context.modVersion("gtceu").equals("8.0.0-SNAPSHOT+e24b238")
         && context.kubeJsVersion().equals("2001.6.5-build.26");
   }
 }

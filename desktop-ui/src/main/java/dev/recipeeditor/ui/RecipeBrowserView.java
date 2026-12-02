@@ -1094,8 +1094,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final boolean runtimeBase = editor.authoringBases().findById(recipe.id()).stream().anyMatch(base -> base.source().type() == SourceType.RUNTIME);
     if (!runtimeBase) return !readOnlyModRecipe(recipe);
     final String kubejs = integration.mods().getOrDefault("kubejs", "");
-    return recipe.type().displayId().startsWith("gtceu:") ? kubejs.equals("2001.6.4-build.120") :
-        Set.of("2001.6.4-build.120", "2001.6.5-build.26").contains(kubejs);
+    return Set.of("2001.6.4-build.120", "2001.6.5-build.26").contains(kubejs);
   }
 
   private void edit(final RecipeDefinition recipe) {

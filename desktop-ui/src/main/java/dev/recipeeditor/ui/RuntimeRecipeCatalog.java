@@ -147,7 +147,7 @@ final class RuntimeRecipeCatalog {
         final var model = new GregTechRecipeMapper().map(id, raw, false);
         if (!new GregTechRecipeExporter().unsupported(model).isEmpty()) return Optional.empty();
       } else if (verified753 && observed.adapter().equals("gtceu-runtime-codec")
-          && observed.type().startsWith("gtceu:") && observed.serializer().equals("gtceu:machine")) {
+          && observed.serializer().equals("gtceu:machine")) {
         raw = new GregTechRuntimeDraft().copyObserved753(observed);
       } else return Optional.empty();
       final var source = new RuntimeRecipeBase().source(instance, observed.adapter(), observed.type(), observed.serializer());

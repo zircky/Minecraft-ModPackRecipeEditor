@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.13.0-alpha — Unreleased
+
+### Added
+
+- Native KubeJS JavaScript export for GTCEu 7.5.3 on Forge 1.20.1 with KubeJS 2001.6.5-build.26.
+- Export machine builders from saved Runtime recipes, including evidenced add-on schemas, chance settings, uniform ingredient ranges, energy and supported conditions.
+
+### Changed
+
+- Preserve exact GregTech recipe IDs when replacing managed script blocks. Report unsupported properties in the Export Wizard.
+
 ## 1.12.3-alpha — Unreleased
 
 ### Fixed
