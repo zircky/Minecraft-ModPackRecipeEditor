@@ -22,7 +22,24 @@ public final class GregTechCircuitModel {
     final var configuration = CONFIGURATION.matcher(nbt);
     if (!configuration.matches()) return Optional.empty();
     final int number = Integer.parseInt(configuration.group(1));
-    if (number > 32) return Optional.empty();
+    return model(assets, id, number);
+  }
+
+  public Optional<ResourceVisual> resolveComponents(final ResourceAssetCatalog assets, final ResourceLocation id, final String components) {
+    if (!item.equals(id)) return Optional.empty();
+    try {
+      final var patch = new ResourceJsonReader().read(components);
+      if (patch == null || !patch.isObject() || patch.size() != 1) return Optional.empty();
+      final var configuration = patch.path("gtceu:circuit_config");
+      if (!configuration.isIntegralNumber() || !configuration.canConvertToInt()) return Optional.empty();
+      return model(assets, id, configuration.intValue());
+    } catch (IOException | IllegalArgumentException invalid) {
+      return Optional.empty();
+    }
+  }
+
+  private Optional<ResourceVisual> model(final ResourceAssetCatalog assets, final ResourceLocation id, final int number) {
+    if (number < 0 || number > 32) return Optional.empty();
     final var docs = assets.modelDefinitions(new ResourceLocation(id.namespace(), "item/" + id.path()));
     if (docs.size() != 1) return Optional.empty();
     try {

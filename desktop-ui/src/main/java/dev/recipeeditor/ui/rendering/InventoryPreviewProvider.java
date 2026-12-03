@@ -867,7 +867,9 @@ public final class InventoryPreviewProvider implements AutoCloseable {
       return;
     }
     final var itemId = context.item(pending.key);
-    final var circuit = circuitModels.resolve(context.registry.assetCatalog(), itemId, pending.key.nbt());
+    final var circuit = pending.key.variant().equals("components")
+        ? circuitModels.resolveComponents(context.registry.assetCatalog(), itemId, pending.key.nbt())
+        : circuitModels.resolve(context.registry.assetCatalog(), itemId, pending.key.nbt());
     if (circuit.isPresent()) {
       final var preview = frames.previewAsync(circuit.orElseThrow(), pending.key.root()).get(5, TimeUnit.SECONDS);
       if (preview.png().length == 0) throw new IOException(preview.explanation());

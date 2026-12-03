@@ -25,6 +25,10 @@ final class GregTechCircuitModelTest {
     assertTrue(four.layers().getFirst().source().internalPath().endsWith("/4.png"));
     final var six = resolver.resolve(catalog, item, "{Configuration:6}").orElseThrow();
     assertTrue(six.layers().getFirst().source().internalPath().endsWith("/6.png"));
+    final var modern = resolver.resolveComponents(catalog, item, "{\"gtceu:circuit_config\":6}").orElseThrow();
+    assertTrue(modern.layers().getFirst().source().internalPath().endsWith("/6.png"));
+    assertTrue(resolver.resolveComponents(catalog, item, "{\"gtceu:circuit_config\":33}").isEmpty());
+    assertTrue(resolver.resolveComponents(catalog, item, "{\"gtceu:circuit_config\":6,\"other:variant\":1}").isEmpty());
     assertTrue(resolver.resolve(catalog, item, "{Configuration:33}").isEmpty());
     assertTrue(resolver.resolve(catalog, item, "{Configuration:4,other:1}").isEmpty());
     assertTrue(resolver.resolve(catalog(overrides.replace("0.04", "0.04,\"other:property\":1")), item, "{Configuration:4}").isEmpty());
