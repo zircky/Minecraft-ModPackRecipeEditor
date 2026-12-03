@@ -88,10 +88,15 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
   @Override
   public Map<ResourceLocation, ModdedRecipeType> types() {
     final var types = new LinkedHashMap<ResourceLocation, ModdedRecipeType>();
-    schemas.keySet().forEach(id -> types.put(id, id.toString().equals("ad_astra:alloying")
-        ? new ModdedRecipeType(id, Map.of("en_us", "Alloying", "ru_ru", "Получение сплавов"),
-            Map.of("en_us", "Etrionic Blast Furnace", "ru_ru", "Этрионная доменная печь"))
-        : new ModdedRecipeType(id, Map.of(), Map.of())));
+    schemas.keySet().forEach(id -> types.put(id, switch (id.toString()) {
+      case "ad_astra:alloying" -> new ModdedRecipeType(id, Map.of("en_us", "Alloying", "ru_ru", "Получение сплавов"),
+          Map.of("en_us", "Etrionic Blast Furnace", "ru_ru", "Этрионная доменная печь"));
+      case "ad_astra:compressing" -> new ModdedRecipeType(id, Map.of("en_us", "Compressing", "ru_ru", "Сжатие"),
+          Map.of("en_us", "Compressor", "ru_ru", "Компрессор"));
+      case "ae2:charger" -> new ModdedRecipeType(id, Map.of("en_us", "Charger", "ru_ru", "Зарядник"),
+          Map.of("en_us", "Charger", "ru_ru", "Зарядник"));
+      default -> new ModdedRecipeType(id, Map.of(), Map.of());
+    }));
     return types;
   }
 

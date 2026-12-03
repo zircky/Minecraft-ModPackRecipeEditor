@@ -102,6 +102,12 @@ public final class GregTechRecipeEditorProvider implements RecipeEditorProvider 
       final var input = new TextField(original == null ? "" : conditions.display(field, original.get(field.key())));
       input.setAccessibleText(field.label());
       layout.getChildren().add(new Label(field.label()));
+      if (java.util.Set.of("biome", "biome_tag", "dimension").contains(type.id())) {
+        final var select = new WorldRegistrySelector(context.worldRegistry(), type.id(), input.getText());
+        fields.put(field.key(), select.selection());
+        layout.getChildren().add(select);
+        continue;
+      }
       if (type.id().equals("cleanroom")) {
         final var choices = cleanrooms(context);
         final var select = new ComboBox<String>(javafx.collections.FXCollections.observableArrayList(choices.keySet()));

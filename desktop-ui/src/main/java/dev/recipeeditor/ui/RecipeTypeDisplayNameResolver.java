@@ -4,7 +4,8 @@ import dev.recipeeditor.core.ResourceLocation;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Set;
+import java.util.Locale;
+import java.util.Arrays;
 
 /**
  * Display labels are registered by serializer ID; unknown integrations retain their technical ID.
@@ -50,12 +51,21 @@ public final class RecipeTypeDisplayNameResolver {
     if (!declared.equals(type)) return declared;
     try {
       final var id = ResourceLocation.parse(type);
-      if (!Set.of("nuclearcraft", "ad_astra", "bloodmagic").contains(id.namespace())) return declared;
       return registry.find(id).stream().filter(entry -> entry.kind() == dev.recipeeditor.registry.ResourceKind.BLOCK)
           .map(entry -> entry.localizedNames().getOrDefault(language, entry.localizedNames().getOrDefault("en_us", type)))
           .filter(name -> !name.equals(type)).findFirst().orElse(declared);
     } catch (IllegalArgumentException invalid) {
       return declared;
+    }
+  }
+
+  static String readablePath(final String id) {
+    try {
+      return Arrays.stream(ResourceLocation.parse(id).path().split("[/_.-]+")).filter(word -> !word.isEmpty())
+          .map(word -> word.substring(0, 1).toUpperCase(Locale.ROOT) + word.substring(1))
+          .collect(java.util.stream.Collectors.joining(" "));
+    } catch (IllegalArgumentException invalid) {
+      return id;
     }
   }
 

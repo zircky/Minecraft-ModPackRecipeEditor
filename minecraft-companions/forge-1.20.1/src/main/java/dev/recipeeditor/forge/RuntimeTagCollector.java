@@ -14,6 +14,7 @@ public final class RuntimeTagCollector {
     add(server.registryAccess().registryOrThrow(Registries.ITEM), RuntimeData.Kind.ITEM, jobs, output);
     add(server.registryAccess().registryOrThrow(Registries.BLOCK), RuntimeData.Kind.BLOCK, jobs, output);
     add(server.registryAccess().registryOrThrow(Registries.FLUID), RuntimeData.Kind.FLUID, jobs, output);
+    add(server.registryAccess().registryOrThrow(Registries.BIOME), RuntimeData.Kind.BIOME, jobs, output);
     return jobs;
   }
 

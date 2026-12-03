@@ -27,16 +27,10 @@ final class ProcessingRecipeLayoutView extends VBox {
   }
 
   ProcessingRecipeLayoutView(final RecipeMachineLayout model, final DiscoveryResult discovery, final TextureResourceService textures,
-                             final double size, final String language, final Label machineTitle, final Node navigation) {
+                             final double size, final String language) {
     setSpacing(14);
     setAlignment(Pos.TOP_CENTER);
     getStyleClass().add("processing-recipe-layout");
-    final var header = new HBox(8);
-    header.setAlignment(Pos.CENTER);
-    addIcon(model.icons().get("Machine"), discovery, textures, 32).ifPresent(header.getChildren()::add);
-    header.getChildren().add(machineTitle);
-    if (navigation != null) header.getChildren().add(navigation);
-    getChildren().add(header);
     if (model.geometry().isPresent()) {
       nativeGrid(model, discovery, textures, size, language);
       properties(model, discovery, textures);
@@ -120,6 +114,10 @@ final class ProcessingRecipeLayoutView extends VBox {
   }
 
   private void properties(final RecipeMachineLayout model, final DiscoveryResult discovery, final TextureResourceService textures) {
+    final var rows = new VBox(5);
+    rows.setAlignment(Pos.TOP_LEFT);
+    rows.setMaxWidth(USE_PREF_SIZE);
+    rows.setId("recipe-machine-properties");
     model.properties().forEach((name, value) -> {
       final var text = new Label(name + ": " + (value.length() > 240 ? value.substring(0, 240) + "… (full value in Raw JSON)" : value));
       text.setWrapText(true);
@@ -132,8 +130,8 @@ final class ProcessingRecipeLayoutView extends VBox {
         final var tier = new Label(value.substring(separator));
         if (rgb != null) tier.setTextFill(javafx.scene.paint.Color.rgb(rgb >> 16, (rgb >> 8) & 255, rgb & 255));
         final var row = new HBox(usage, tier);
-        row.setAlignment(Pos.CENTER);
-        getChildren().add(row);
+        row.setAlignment(Pos.CENTER_LEFT);
+        rows.getChildren().add(row);
         return;
       }
       if (rgb != null) {
@@ -141,8 +139,9 @@ final class ProcessingRecipeLayoutView extends VBox {
         badge.setStroke(javafx.scene.paint.Color.LIGHTGRAY);
         text.setGraphic(badge);
       }
-      getChildren().add(text);
+      rows.getChildren().add(text);
     });
+    if (!rows.getChildren().isEmpty()) getChildren().add(rows);
   }
 
   private Optional<Node> addIcon(final String rawId, final DiscoveryResult discovery, final TextureResourceService textures, final int size) {

@@ -83,6 +83,8 @@ public final class ResourceScanner {
           if (commonTagsOnly && !name.startsWith("data/c/tags/")) continue;
           if (type == SourceType.VANILLA_ASSET && !name.startsWith("assets/minecraft/")
               && !(layout.usesDatapacks() && name.startsWith("data/minecraft/tags/"))
+              && !(layout.usesDatapacks() && (name.startsWith("data/minecraft/worldgen/biome/")
+                  || name.startsWith("data/minecraft/dimension/")))
               && !(layout.includeVanillaRecipes() && name.startsWith("data/minecraft/") && layout.isRecipe(name)))
             continue;
           final var source = new ResourceSource(type, mods, archive, name, type == SourceType.VANILLA_ASSET ? "Vanilla client assets; available preview, active resource order UNKNOWN" : "Static resource scan");
@@ -207,6 +209,7 @@ public final class ResourceScanner {
     return path.matches("assets/[a-z0-9_.-]+/(lang|models|blockstates|atlases)/[a-z0-9/._-]+\\.json")
         || path.matches("assets/[a-z0-9_.-]+/textures/[a-z0-9/._-]+\\.png(\\.mcmeta)?")
         || layout.isRecipe(path)
+        || (layout.usesDatapacks() && path.matches("data/[a-z0-9_.-]+/(worldgen/biome|dimension)/[a-z0-9/._-]+\\.json"))
         || (layout.usesDatapacks() && path.matches("data/[a-z0-9_.-]+/tags/[a-z0-9/._-]+\\.json"));
   }
 

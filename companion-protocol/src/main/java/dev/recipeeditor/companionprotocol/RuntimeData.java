@@ -14,7 +14,7 @@ public final class RuntimeData {
   private RuntimeData() {
   }
 
-  public enum Kind {ITEM, BLOCK, FLUID, RECIPE_TYPE, RECIPE_SERIALIZER, GTCEU_MACHINE}
+  public enum Kind {ITEM, BLOCK, FLUID, RECIPE_TYPE, RECIPE_SERIALIZER, GTCEU_MACHINE, BIOME, DIMENSION}
 
   public enum Support {SUPPORTED, PARTIALLY_SUPPORTED, UNSUPPORTED}
 
@@ -48,7 +48,7 @@ public final class RuntimeData {
 
   public record Tag(Kind kind, String id, List<String> entries) {
     public Tag {
-      if (kind != Kind.ITEM && kind != Kind.BLOCK && kind != Kind.FLUID)
+      if (kind != Kind.ITEM && kind != Kind.BLOCK && kind != Kind.FLUID && kind != Kind.BIOME)
         throw new IllegalArgumentException("Invalid tag registry");
       location(id);
       entries = List.copyOf(entries);

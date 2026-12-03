@@ -2,6 +2,18 @@
 
 ## 1.15.1-alpha — Unreleased
 
+### Added
+
+- Discover biomes, resolved biome tags and dimensions from the active world on Forge and NeoForge. Search the applied snapshot or the current project's static declarations offline.
+- Build the Create Recipe catalog from project recipes and captured registries. Explain unavailable templates and verify native GregTech templates against the KubeJS exporter.
+- Edit Ad Astra Compressing, Cryo Freezing and AE2 Charger using the shared modded recipe schema.
+
+### Fixed
+
+- Center the shared recipe header and align all machine properties together.
+- Resolve recipe type labels independently of the retained serializer IDs.
+- Use Grouped for ambiguous legacy view preferences and preserve explicit choices made in the new setting.
+
 ## 1.15.0-alpha — Unreleased
 
 ### Added

@@ -46,6 +46,11 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
   private boolean restoringDraft;
   private double slotSize = 64;
   private List<GregTechMachineCatalog.Machine> machines = List.of();
+  private WorldRegistryIndex worldRegistry = WorldRegistryIndex.empty();
+
+  void worldRegistry(final WorldRegistryIndex value) {
+    worldRegistry = value;
+  }
   private final TextField migrationId = new TextField();
   private long validationSequence;
   private boolean migrationSaved;
@@ -331,7 +336,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       }
       visual.getChildren().add(machineProperties(draft));
       advanced.getChildren().add(modEditor.createEditor(new RecipeEditorContext(draft, integration, discovery, language,
-          this::changeCondition, target.map(GregTechMachineCatalog.Machine::metadata).orElse(Map.of()))));
+          this::changeCondition, target.map(GregTechMachineCatalog.Machine::metadata).orElse(Map.of()), worldRegistry)));
       final var data = new GregTechRecipeMapper().object(draft.rawJson()).path("data");
       machineProperty(advanced, "Blast temperature (K)", "/data/ebf_temp", data.path("ebf_temp"));
       if (selected.namespace().equals("gtceu") && selected.path().equals("fusion_reactor"))
@@ -394,7 +399,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
 
   static void configureSchemaSlots(final RecipeLayoutRenderer view, final java.util.function.BiConsumer<String, Integer> edit) {
     view.machineSlots((slot, address) -> {
-      if (address.group().equals("ingredients") || address.group().equals("result"))
+      if (address.group().equals("ingredients") || address.group().equals("ingredient") || address.group().equals("result"))
         slot.editable(() -> edit.accept(address.group(), address.index()), null);
     });
   }
@@ -402,15 +407,17 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
   void chooseSchemaSlot(final dev.recipeeditor.integrations.ModdedRecipeSchema schema, final String group, final int index) {
     final var json = new GregTechRecipeMapper().object(raw.getText());
     final boolean output = group.equals("result");
-    final var initial = output ? json.path("result") : json.path("ingredients").path(index);
+    final var inputs = json.path(schema.inputField());
+    final var initial = output ? json.path("result") : schema.inputCount() == 1 ? inputs : inputs.path(index);
     if (!output && (!initial.isObject() || initial.size() != 1
         || !initial.path("item").isTextual() && !initial.path("tag").isTextual())) {
       issues.setText("Use Raw JSON to edit this specialized ingredient.");
       return;
     }
-    final String initialJson = output ? "{\"item\":\"" + initial.path("id").asText() + "\",\"count\":"
-        + initial.path("count").asInt() + "}" : initial.toString();
-    new IngredientPicker(getScene().getWindow(), discovery, ResourceKind.ITEM, !output, output, initialJson, language)
+    final var kind = output && schema.fluidOutput() ? ResourceKind.FLUID : ResourceKind.ITEM;
+    final String initialJson = output ? "{\"" + (schema.fluidOutput() ? "fluid" : "item") + "\":\""
+        + initial.path(schema.resultId()).asText() + "\",\"amount\":" + initial.path(schema.resultAmount()).asInt(1) + "}" : initial.toString();
+    new IngredientPicker(getScene().getWindow(), discovery, kind, !output, output && !schema.resultAmount().isEmpty(), initialJson, language)
         .showAndWait().ifPresent(selection -> patch(text -> output
             ? schema.replaceOutput(text, selection.id(), selection.amount())
             : schema.replaceInput(text, index, selection.json())));
@@ -759,7 +766,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     if (recipe == null) return true;
     if (recipe.type().displayId().startsWith("gtceu:"))
       return new GregTechIntegration().capabilities(integration).enabled("Visual Editing");
-    if (recipe.type().displayId().equals("ad_astra:alloying"))
+    if (dev.recipeeditor.integrations.ModdedRecipeSchema.declared(recipe.type().displayId()))
       return dev.recipeeditor.integrations.ModdedRecipeSchema.editable(recipe, integration).isPresent();
     return recipe.type().location().flatMap(new dev.recipeeditor.integrations.ProjectRecipeAdapters().registry()::find).map(adapter -> adapter.capabilities(recipe).supports(dev.recipeeditor.integrations.api.RecipeTypeCapabilities.Feature.CAN_EDIT)).orElse(true);
   }
@@ -818,7 +825,9 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     picker.setConverter(new javafx.util.StringConverter<>() {
       @Override
       public String toString(final String type) {
-        return type == null ? "" : names.name(type, language);
+        if (type == null) return "";
+        final String label = names.name(type, language);
+        return label.equals(type) ? RecipeTypeDisplayNameResolver.readablePath(type) : label;
       }
 
       @Override

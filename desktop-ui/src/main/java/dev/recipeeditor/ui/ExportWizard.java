@@ -358,6 +358,7 @@ public final class ExportWizard {
     this.displayNames = displayNames;
     this.language = language;
     this.textures = textures;
+    changes.refresh();
     return this;
   }
 
@@ -391,7 +392,16 @@ public final class ExportWizard {
     changes.getColumns().add(column("Operation", c -> c.type().name(), 100));
     changes.getColumns().add(column("Recipe Namespace", c -> c.id().namespace(), 170));
     changes.getColumns().add(column("Source Mod IDs (container metadata)", this::sourceMods, 250));
-    changes.getColumns().add(column("Recipe type", this::recipeTypes, 280));
+    final var typeColumn = column("Recipe type", this::recipeTypes, 280);
+    typeColumn.setCellFactory(view -> new TableCell<>() {
+      @Override protected void updateItem(final String value, final boolean empty) {
+        super.updateItem(value, empty);
+        final var row = getTableRow() == null ? null : getTableRow().getItem();
+        setText(empty ? null : value);
+        setTooltip(empty || row == null ? null : new Tooltip(recipeTypeIds(row).collect(Collectors.joining("\n"))));
+      }
+    });
+    changes.getColumns().add(typeColumn);
     changes.getColumns().add(column("Active Source", c -> provenance(c).activeSource(), 300));
     changes.getColumns().add(column("Physical Source", c -> provenance(c).discoveredDefinitions().stream().map(RecipeSource::physicalSource).distinct().collect(Collectors.joining("; ")), 300));
     changes.getColumns().add(column("Original File", c -> provenance(c).discoveredDefinitions().stream().map(RecipeSource::originalFile).distinct().collect(Collectors.joining("; ")), 300));
@@ -413,6 +423,8 @@ public final class ExportWizard {
     };
     options.run();
     final var type = new ComboBox<String>();
+    type.setCellFactory(view -> recipeTypeCell());
+    type.setButtonCell(recipeTypeCell());
     type.getItems().add("All recipe types");
     rows.stream().flatMap(c -> definitions(c).stream()).map(r -> r.type().displayId()).distinct().sorted().forEach(type.getItems()::add);
     type.getSelectionModel().selectFirst();
@@ -510,7 +522,22 @@ public final class ExportWizard {
   }
 
   private String recipeTypes(final RecipeChange c) {
-    return definitions(c).stream().map(r -> r.type().displayId()).distinct().collect(Collectors.joining(", "));
+    return recipeTypeIds(c).map(type -> displayNames.categoryName(type, language)).collect(Collectors.joining(", "));
+  }
+
+  private java.util.stream.Stream<String> recipeTypeIds(final RecipeChange change) {
+    return definitions(change).stream().map(recipe -> recipe.type().displayId()).distinct();
+  }
+
+  private ListCell<String> recipeTypeCell() {
+    return new ListCell<>() {
+      @Override protected void updateItem(final String id, final boolean empty) {
+        super.updateItem(id, empty);
+        final boolean resourceId = !empty && id != null && id.contains(":");
+        setText(empty ? null : resourceId ? displayNames.categoryName(id, language) : id);
+        setTooltip(resourceId ? new Tooltip(id) : null);
+      }
+    };
   }
 
   private void updateCounts() {

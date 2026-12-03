@@ -10,6 +10,23 @@ import java.util.function.Consumer;
  * Builds work only on the server thread; each job converts a single registry entry.
  */
 public final class RuntimeRegistryScanner {
+  List<Runnable> worldJobs(final net.minecraft.server.MinecraftServer server, final Consumer<RuntimeData.Registry> output) {
+    final var jobs = new ArrayList<Runnable>();
+    final String world = server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).toAbsolutePath().normalize().toString();
+    server.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.BIOME).entrySet()
+        .forEach(entry -> jobs.add(() -> {
+          final var id = entry.getKey().location();
+          final var key = "biome." + id.getNamespace() + "." + id.getPath().replace('/', '.');
+          output.accept(new RuntimeData.Registry(RuntimeData.Kind.BIOME, id.toString(), id.toString(),
+              entry.getValue().getClass().getName(), Map.of("world", world, "localizationKey", key), Map.of()));
+        }));
+    server.getAllLevels().forEach(level -> jobs.add(() -> {
+      final var id = level.dimension().location().toString();
+      output.accept(new RuntimeData.Registry(RuntimeData.Kind.DIMENSION, id, id,
+          level.getClass().getName(), Map.of("world", world), Map.of()));
+    }));
+    return jobs;
+  }
   public List<Runnable> jobs(final Consumer<RuntimeData.Registry> output) {
     return jobs(output, Map.of());
   }

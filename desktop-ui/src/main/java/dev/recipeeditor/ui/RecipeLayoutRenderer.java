@@ -9,11 +9,13 @@ import javafx.scene.Node;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
 import javafx.scene.control.MenuItem;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.RowConstraints;
 import javafx.scene.layout.VBox;
 
+import java.util.Comparator;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.function.BiConsumer;
@@ -35,7 +37,8 @@ public final class RecipeLayoutRenderer extends VBox {
 
   public RecipeLayoutRenderer(final RecipeLayoutModel model, final DiscoveryResult discovery, final TextureResourceService textures,
                               final double size, final String language, final Mode mode, final Actions actions) {
-    this(model, discovery, textures, size, language, mode, actions, new RecipeTypeDisplayNameResolver().machine(model.recipeType(), language, discovery.registry()));
+    this(model, discovery, textures, size, language, mode, actions,
+        new RecipeDisplayNameResolver(discovery.registry(), new RecipeTypeDisplayNameResolver()).typeName(model.recipeType(), language));
   }
 
   RecipeLayoutRenderer(final RecipeLayoutModel model, final DiscoveryResult discovery, final TextureResourceService textures,
@@ -54,16 +57,45 @@ public final class RecipeLayoutRenderer extends VBox {
     setAlignment(Pos.TOP_CENTER);
     final var title = new Label(machineName);
     title.getStyleClass().add("section-title");
+    title.setTooltip(new Tooltip(model.recipeType()));
+    final var header = new FlowPane(8, 4);
+    header.setId("recipe-machine-header");
+    header.setAlignment(Pos.CENTER);
+    header.setColumnHalignment(HPos.CENTER);
+    header.setPrefWrapLength(0);
+    final String icon = model.machine().map(machine -> machine.icons().get("Machine")).orElseGet(() -> switch (model.recipeType()) {
+      case "minecraft:crafting_shaped", "minecraft:crafting_shapeless" -> "minecraft:crafting_table";
+      case "minecraft:smelting" -> "minecraft:furnace";
+      case "minecraft:blasting" -> "minecraft:blast_furnace";
+      case "minecraft:smoking" -> "minecraft:smoker";
+      case "minecraft:campfire_cooking" -> "minecraft:campfire";
+      case "minecraft:stonecutting" -> "minecraft:stonecutter";
+      case "minecraft:smithing_transform", "minecraft:smithing_trim" -> "minecraft:smithing_table";
+      case "ad_astra:compressing" -> "ad_astra:compressor";
+      case "ad_astra:alloying" -> "ad_astra:etrionic_blast_furnace";
+      case "ae2:charger" -> "ae2:charger";
+      default -> null;
+    });
+    if (icon != null) discovery.registry().find(dev.recipeeditor.core.ResourceLocation.parse(icon)).stream()
+        .filter(entry -> entry.kind() == dev.recipeeditor.registry.ResourceKind.ITEM
+            || entry.kind() == dev.recipeeditor.registry.ResourceKind.BLOCK)
+        .min(Comparator.comparing(entry -> entry.kind() != dev.recipeeditor.registry.ResourceKind.ITEM))
+        .ifPresent(entry -> header.getChildren().add(new ResourcePreview(entry, discovery, textures, 32,
+            () -> getScene() != null, preview -> {})));
+    header.getChildren().add(title);
+    if (navigation != null) header.getChildren().add(navigation);
+    getChildren().add(header);
     if (model.machine().isPresent()) {
       if (editable)
         throw new IllegalArgumentException("Machine layout is read only until an authoring adapter is verified");
-      getChildren().add(new ProcessingRecipeLayoutView(model.machine().get(), discovery, textures, size, language, title, navigation));
+      getChildren().add(new ProcessingRecipeLayoutView(model.machine().get(), discovery, textures, size, language));
       return;
     }
-    getChildren().add(title);
     if (!model.parameters().isEmpty()) {
-      final var properties = new FlowPane(16, 8);
-      properties.setAlignment(Pos.CENTER);
+      final var properties = new VBox(5);
+      properties.setAlignment(Pos.TOP_LEFT);
+      properties.setMaxWidth(USE_PREF_SIZE);
+      properties.setId("recipe-machine-properties");
       model.parameters().forEach((name, value) -> properties.getChildren().add(new Label(name + ": " + value)));
       getChildren().add(properties);
     }

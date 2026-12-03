@@ -74,6 +74,7 @@ public final class RegistryMergeService {
     final var documents = new ArrayList<ResourceDocument>();
     for (final var tag : snapshot.tags()) {
       final var kind = kind(tag.kind());
+      if (kind == null) continue;
       final String folder = switch (kind) {
         case ITEM -> "items";
         case BLOCK -> "blocks";

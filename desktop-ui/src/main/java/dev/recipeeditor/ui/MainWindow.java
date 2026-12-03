@@ -449,6 +449,7 @@ public final class MainWindow {
         resources = createResources(result);
         materials = new MaterialsBrowserView(result, textures, this::forForm);
         recipes = new RecipeBrowserView(result, editor, editorTasks, this::openExport, dev.recipeeditor.integrations.api.IntegrationContext.from(imported.modpack()));
+        recipes.creationPack(imported.modpack());
         org.slf4j.LoggerFactory.getLogger(MainWindow.class).debug("Shared recipe browser opened for Minecraft {} with authoring={}", version, editable);
         recipeStatus.textProperty().unbind();
         recipeStatus.textProperty().bind(recipes.statusSummaryProperty());
@@ -694,7 +695,8 @@ public final class MainWindow {
                               String fingerprint,
                               List<dev.recipeeditor.companionprotocol.ItemPreviewRequest> variantPreviews,
                               DiscoveryResult discovery,
-                              RecipeDisplayNameResolver names) {
+                              RecipeDisplayNameResolver names, WorldRegistryIndex worldRegistry,
+                              List<dev.recipeeditor.companionclient.RecipeTypeRegistry.Descriptor> recipeTypes) {
   }
 
   private void applyRuntime(final RuntimeData.Snapshot snapshot, final Path file) {
@@ -760,7 +762,9 @@ public final class MainWindow {
           registry.runtimeTags()), source.diagnostics(), source.elapsedMillis(), source.installedMods());
       return new RuntimeMerge(registry, recipes, catalog, machines, fingerprint,
           new RecipePreviewVariants().collect(current.effective().recipes(), catalog.visible().recipes()),
-          unified, RecipeBrowserView.names(unified, machines));
+          unified, RecipeBrowserView.names(unified, machines, snapshot.registries()),
+          WorldRegistryIndex.build(unified.registry(), snapshot, java.util.Locale.getDefault().getLanguage().equals("ru") ? "ru_ru" : "en_us"),
+          new dev.recipeeditor.companionclient.RecipeTypeRegistry().discover(snapshot));
     }, merged -> {
       runtimePreparing = false;
       setBusy(false);
@@ -777,6 +781,7 @@ public final class MainWindow {
       resources = createResources(unified);
       materials = new MaterialsBrowserView(unified, textures, this::forForm);
       mountedResources.ifPresent(this::select);
+      recipes.runtimeRegistries(merged.worldRegistry(), merged.recipeTypes());
       recipes.runtime(merged.catalog(), unified, merged.machines(), merged.names());
       performance.info("Runtime recipe catalog mounted: recipes={}, preparationMs={}", snapshot.recipes().size(),
           java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - preparationStarted));

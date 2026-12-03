@@ -9,9 +9,13 @@ import java.util.List;
 import java.util.Optional;
 
 /** Exact JSON field contracts for serializers with confirmed authoring semantics. */
-public record ModdedRecipeSchema(String type, int inputCount, List<String> numericProperties) {
+public record ModdedRecipeSchema(String type, String modVersion, String inputField, int inputCount,
+                                 String resultId, String resultAmount, List<String> numericProperties) {
   private static final List<ModdedRecipeSchema> SCHEMAS = List.of(
-      new ModdedRecipeSchema("ad_astra:alloying", 2, List.of("cookingtime", "energy")));
+      new ModdedRecipeSchema("ad_astra:alloying", "1.15.21", "ingredients", 2, "id", "count", List.of("cookingtime", "energy")),
+      new ModdedRecipeSchema("ad_astra:compressing", "1.15.21", "ingredient", 1, "id", "count", List.of("cookingtime", "energy")),
+      new ModdedRecipeSchema("ad_astra:cryo_freezing", "1.15.21", "ingredient", 1, "fluid", "millibuckets", List.of("cookingtime", "energy")),
+      new ModdedRecipeSchema("ae2:charger", "15.4.12", "ingredient", 1, "item", "", List.of()));
 
   public ModdedRecipeSchema {
     numericProperties = List.copyOf(numericProperties);
@@ -31,21 +35,41 @@ public record ModdedRecipeSchema(String type, int inputCount, List<String> numer
   public boolean supports(final String minecraft, final dev.recipeeditor.core.importing.ModLoaderType loader,
                           final String modVersion) {
     return minecraft.equals("1.20.1") && loader == dev.recipeeditor.core.importing.ModLoaderType.FORGE
-        && "1.15.21".equals(modVersion);
+        && this.modVersion.equals(modVersion);
+  }
+
+  public static boolean declared(final String type) {
+    return SCHEMAS.stream().anyMatch(schema -> schema.type.equals(type));
+  }
+
+  public static List<ModdedRecipeSchema> available(final dev.recipeeditor.integrations.api.IntegrationContext context) {
+    return SCHEMAS.stream().filter(schema -> schema.supports(context.minecraftVersion(), context.loader(),
+        context.mods().get(schema.modId()))).toList();
+  }
+
+  public String modId() {
+    return ResourceLocation.parse(type).namespace();
+  }
+
+  public boolean fluidOutput() {
+    return resultId.equals("fluid");
   }
 
   public static Optional<ModdedRecipeSchema> editable(final dev.recipeeditor.recipeengine.RecipeDefinition recipe,
                                                        final dev.recipeeditor.integrations.api.IntegrationContext context) {
     return find(recipe.type().displayId(), recipe.rawJson()).filter(schema ->
-        schema.supports(context.minecraftVersion(), context.loader(), context.mods().get("ad_astra")));
+        schema.supports(context.minecraftVersion(), context.loader(), context.mods().get(schema.modId())));
   }
 
   public boolean matches(final JsonNode root) {
-    final var inputs = root.path("ingredients");
+    final var inputs = root.path(inputField);
     final var result = root.path("result");
-    return root.path("type").asText().equals(type) && inputs.isArray() && inputs.size() == inputCount
-        && result.path("id").isTextual() && !ResourceLocation.parse(result.path("id").asText()).toString().equals("minecraft:air")
-        && positiveInt(result.path("count")) && numericProperties.stream().allMatch(name -> positiveInt(root.path(name)));
+    return root.path("type").asText().equals(type)
+        && (inputCount == 1 ? inputs.isObject() || inputs.isArray() && !inputs.isEmpty() : inputs.isArray() && inputs.size() == inputCount)
+        && result.path(resultId).isTextual()
+        && !ResourceLocation.parse(result.path(resultId).asText()).toString().equals("minecraft:air")
+        && (resultAmount.isEmpty() || positiveInt(result.path(resultAmount)))
+        && numericProperties.stream().allMatch(name -> positiveInt(root.path(name)));
   }
 
   private boolean positiveInt(final JsonNode node) {
@@ -57,18 +81,22 @@ public record ModdedRecipeSchema(String type, int inputCount, List<String> numer
     if (value.size() != 1 || !value.path("item").isTextual() && !value.path("tag").isTextual())
       throw new IllegalArgumentException("Choose one item or item tag");
     final var root = editable(raw);
-    root.withArray("ingredients").set(index, value);
+    if (inputCount == 1) {
+      if (index != 0) throw new IllegalArgumentException("Unknown ingredient slot");
+      root.set(inputField, value);
+    } else root.withArray(inputField).set(index, value);
     return root.toString();
   }
 
   public String replaceOutput(final String raw, final ResourceLocation item, final int count) {
-    if (count < 1) throw new IllegalArgumentException("Result count must be positive");
+    if (count < 1 || resultAmount.isEmpty() && count != 1)
+      throw new IllegalArgumentException("Unsupported result count");
     final var root = editable(raw);
     final var result = (ObjectNode) root.get("result");
-    if (!result.path("id").asText().equals(item.toString()) && result.size() > 2)
+    if (!result.path(resultId).asText().equals(item.toString()) && result.size() > (resultAmount.isEmpty() ? 1 : 2))
       throw new IllegalArgumentException("The result contains extra stack data. Use Raw JSON to replace that item.");
-    result.put("id", item.toString());
-    result.put("count", count);
+    result.put(resultId, item.toString());
+    if (!resultAmount.isEmpty()) result.put(resultAmount, count);
     return root.toString();
   }
 

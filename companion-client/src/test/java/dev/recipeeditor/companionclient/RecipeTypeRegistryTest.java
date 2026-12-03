@@ -47,6 +47,19 @@ final class RecipeTypeRegistryTest {
   }
 
   @Test
+  void registeredVanillaSerializerCanBeCreatedWithoutAnyRecipes() {
+    final var original = new RuntimeFixtures().snapshot(root, "session", 1);
+    final var serializer = new Registry(Kind.RECIPE_SERIALIZER, "minecraft:smelting", "Smelting", "test.Serializer", Map.of(), Map.of());
+    final var snapshot = new Snapshot(2, "registered", true, original.environment(), List.of(serializer),
+        List.of(), List.of(), original.mods(), List.of());
+    final var catalog = new RecipeTypeRegistry();
+    final var type = catalog.discover(snapshot).getFirst();
+    assertTrue(type.registered());
+    assertEquals(0, type.recipes());
+    assertEquals(List.of("minecraft:smelting"), catalog.creationSerializers(type));
+  }
+
+  @Test
   void legacyGenerationCanDeriveCatalogFromSavedWireEvidence() throws Exception {
     final var snapshot = new RuntimeFixtures().snapshot(root, "session", 1);
     final var key = new ModpackFingerprint("a".repeat(64));

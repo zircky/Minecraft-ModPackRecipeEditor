@@ -54,18 +54,42 @@ public final class RecipeDisplayNameResolver {
         .orElseGet(() -> fallback(recipe, language));
     final String type = recipe.type().displayId();
     final String machine = typeName(type, language);
-    final String category = types.name(type, language);
-    return new Display(name.equals(type) ? machine : name, category.equals(type) ? machine : category, machine, output, Math.max(0, recipe.outputs().size() - 1));
+    return new Display(name.equals(type) ? machine : name, categoryName(type, language), machine, output, Math.max(0, recipe.outputs().size() - 1));
   }
 
   String typeName(final String type, final String language) {
+    final String value = knownMachineName(type, language);
+    return value.equals(type) ? RecipeTypeDisplayNameResolver.readablePath(type) : value;
+  }
+
+  String categoryName(final String type, final String language) {
+    final String category = types.name(type, language);
+    if (type.startsWith("minecraft:") && !category.equals(type)) return category;
+    final String machine = knownMachineName(type, language);
+    if (!machine.equals(type)) return machine;
+    return category.equals(type) ? RecipeTypeDisplayNameResolver.readablePath(type) : category;
+  }
+
+  boolean derivedName(final String type, final String language) {
+    return types.name(type, language).equals(type) && knownMachineName(type, language).equals(type);
+  }
+
+  private String knownMachineName(final String type, final String language) {
     if (type.startsWith("gtceu:") || machines.containsKey(type)) {
       final var id = ResourceLocation.parse(type);
       final var names = localization.translations(id.namespace() + "." + id.path().replace('/', '.'));
       final String observed = machines.getOrDefault(type, type);
       return names.getOrDefault(language, observed.equals(type) ? names.getOrDefault("en_us", type) : observed);
     }
-    return types.machine(type, language, registry);
+    final String machine = types.machine(type, language, registry);
+    if (!machine.equals(type)) return machine;
+    try {
+      final var id = ResourceLocation.parse(type);
+      final var translations = localization.translations(id.namespace() + "." + id.path().replace('/', '.'));
+      return translations.getOrDefault(language, translations.getOrDefault("en_us", type));
+    } catch (IllegalArgumentException invalid) {
+      return type;
+    }
   }
 
   private String fallback(final RecipeDefinition recipe, final String language) {

@@ -32,6 +32,11 @@ public final class RecipeTypeRegistry {
     snapshot.mods().forEach(mod -> installed.put(mod.id(), mod.version()));
     snapshot.registries().stream().filter(row -> row.kind() == Kind.RECIPE_TYPE)
         .forEach(row -> types.computeIfAbsent(row.id(), ignored -> new Evidence()).registered = true);
+    snapshot.registries().stream().filter(row -> row.kind() == Kind.RECIPE_SERIALIZER).forEach(row -> {
+      final var evidence = types.computeIfAbsent(row.id(), ignored -> new Evidence());
+      evidence.serializers.add(row.id());
+      evidence.registered = true;
+    });
     final boolean vanillaTarget = CompanionRuntimeProfile.supported().stream()
         .anyMatch(profile -> profile.matches(snapshot.environment()));
     final var drafts = new VanillaRuntimeDraft();
@@ -76,7 +81,7 @@ public final class RecipeTypeRegistry {
       case "minecraft:smithing_transform", "minecraft:smithing_trim" -> "minecraft:smithing";
       default -> serializer;
     };
-    return type.equals(managerType);
+    return type.equals(managerType) || type.equals(serializer);
   }
 
   private static final class Evidence {
