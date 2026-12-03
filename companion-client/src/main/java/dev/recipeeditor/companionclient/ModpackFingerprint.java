@@ -26,6 +26,10 @@ public record ModpackFingerprint(String value) {
   }
 
   public static ModpackFingerprint calculate(final ModpackDefinition pack) throws IOException {
+    return calculate(pack, Map.of());
+  }
+
+  public static ModpackFingerprint calculate(final ModpackDefinition pack, final Map<String, String> previousScripts) throws IOException {
     final Path root = pack.gameDirectory().toRealPath();
     final var digest = sha256();
     field(digest, "mre-modpack-v1");
@@ -54,9 +58,16 @@ public record ModpackFingerprint(String value) {
         }
       }
     }
+    for (final var prior : previousScripts.entrySet()) {
+      if (!prior.getKey().startsWith("kubejs/server_scripts/") || !prior.getKey().endsWith(".js")
+          || !files.containsKey(prior.getKey()) || !prior.getValue().isEmpty() && !prior.getValue().matches("[a-f0-9]{64}"))
+        throw new IOException("Invalid previous managed script fingerprint");
+    }
     for (final var entry : files.entrySet()) {
+      final var previous = previousScripts.get(entry.getKey());
+      if ("".equals(previous)) continue;
       field(digest, entry.getKey());
-      field(digest, hashFile(entry.getValue()));
+      field(digest, previous == null ? hashFile(entry.getValue()) : previous);
     }
     return new ModpackFingerprint(HexFormat.of().formatHex(digest.digest()));
   }

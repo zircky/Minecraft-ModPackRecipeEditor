@@ -465,6 +465,8 @@ public final class MainWindow {
         setBusy(false);
         select(NavigationSection.ITEMS);
         updateProjectState();
+        final Path snapshotProject = projectFile;
+        runtime.exportEvidence(() -> exportEvidence(snapshotProject));
         runtime.selectModpack(imported.modpack(), openingSavedProject || projectFile != null);
         runtime.addDiagnostic(new ResourceBrowserViewModel(result.registry()).modAudit(result.installedMods()));
         final String support = editable ? "" : format.isEmpty() ? " · Resources only. Recipe format unverified"

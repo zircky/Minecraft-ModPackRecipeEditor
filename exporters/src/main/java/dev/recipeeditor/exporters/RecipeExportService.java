@@ -176,7 +176,14 @@ public final class RecipeExportService implements AutoCloseable {
         partial.retainAll(hashes.keySet());
         checked.files().keySet().stream().filter(path -> !incremental.contains(path)).forEach(partial::remove);
         incremental.stream().filter(path -> previous.isEmpty() || !previous.orElseThrow().fileHashes().containsKey(path)).forEach(partial::add);
-        final var manifest = new ExportManifest(context.profile().id(), root, hashes.keySet().stream().map(ExportArtifacts::pathFormat).collect(java.util.stream.Collectors.toSet()), context.modpack().minecraftVersion().value(), java.time.Instant.now(), hashes, checked.recipes().stream().map(r -> r.change().id().toString()).toList(), needsDependency ? "GENERATED_DEPENDENCY_REQUIRED" : "GENERATED_RUNTIME_UNVERIFIED", revisions, partial);
+        final var runtimeRevisions = runtimeRevisions(checked, root, revisions, previous.orElse(null));
+        final var snapshotBase = new TreeMap<String, String>();
+        previous.ifPresent(prior -> snapshotBase.putAll(prior.snapshotBaseHashes()));
+        snapshotBase.keySet().retainAll(hashes.keySet());
+        checked.files().keySet().stream().filter(path -> root.equals(context.modpack().gameDirectory().toAbsolutePath().normalize())
+            && path.startsWith("kubejs/server_scripts/") && path.endsWith(".js")).forEach(path ->
+                snapshotBase.putIfAbsent(path, checked.expectedHashes().get(path)));
+        final var manifest = new ExportManifest(context.profile().id(), root, hashes.keySet().stream().map(ExportArtifacts::pathFormat).collect(java.util.stream.Collectors.toSet()), context.modpack().minecraftVersion().value(), java.time.Instant.now(), hashes, checked.recipes().stream().map(r -> r.change().id().toString()).toList(), needsDependency ? "GENERATED_DEPENDENCY_REQUIRED" : "GENERATED_RUNTIME_UNVERIFIED", revisions, partial, runtimeRevisions, snapshotBase);
         writer.write(checked, control, progress, () -> {
           try {
             metadata.commit(context.projectFile(), context.profile(), manifest);
@@ -213,6 +220,45 @@ public final class RecipeExportService implements AutoCloseable {
         return control.applying();
       }
     };
+  }
+
+  private Map<String, Map<String, List<String>>> runtimeRevisions(final ExportPlan checked, final Path root,
+      final Map<String, Map<String, String>> revisions, final ExportManifest previous) throws java.io.IOException {
+    final var context = checked.request().context();
+    final var result = new TreeMap<String, Map<String, List<String>>>();
+    if (!new GregTechNativeJavaScript().applies(context)) return result;
+    final var legacy = new LegacyGregTechScript();
+    if (previous != null) for (final var file : revisions.entrySet()) {
+      final String path = file.getKey();
+      if (!path.startsWith("kubejs/server_scripts/") || !path.endsWith(".js")) continue;
+      final var members = new TreeMap<String, List<String>>();
+      previous.runtimeRevisions().getOrDefault(path, Map.of()).forEach((id, entries) -> {
+        if (file.getValue().containsKey(id)) members.put(id, new ArrayList<>(entries));
+      });
+      if (checked.expectedHashes().containsKey(path) && !checked.expectedHashes().get(path).isEmpty()) {
+        final var source = ExportPaths.inside(root, path);
+        legacy.verifiedPayloads(source, previous, path).forEach((id, payload) -> {
+          if (file.getValue().containsKey(id) && !members.containsKey(id))
+            members.put(id, new ArrayList<>(List.of(legacy.runtimeRevision753(payload))));
+        });
+      }
+      if (!members.isEmpty()) result.put(path, members);
+    }
+    final var adapter = new Gtceu714Adapter();
+    for (final var row : checked.recipes()) {
+      final var change = row.change();
+      if (change.replacement().isEmpty() || !adapter.recognizes(change, context)) continue;
+      final String digest = ExportManifest.runtimeRevision(change.replacement().getFirst().rawJson());
+      for (final String path : row.targetFiles()) {
+        if (!path.startsWith("kubejs/server_scripts/") || !path.endsWith(".js")) continue;
+        final var values = result.computeIfAbsent(path, ignored -> new TreeMap<>())
+            .computeIfAbsent(change.id().toString(), ignored -> new ArrayList<>());
+        if (values.contains(digest)) continue;
+        if (values.size() == 64) values.remove(1);
+        values.add(digest);
+      }
+    }
+    return result;
   }
 
   @Override

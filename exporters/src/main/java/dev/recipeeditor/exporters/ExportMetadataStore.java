@@ -76,7 +76,32 @@ public final class ExportMetadataStore {
             throw new IllegalArgumentException("Invalid partially managed script");
           partial.add(path);
         });
-        manifests.add(new ExportManifest(node.path("profile").asText(), Path.of(node.path("target").asText()), formats, node.path("minecraft").asText(), Instant.parse(node.path("timestamp").asText()), hashes, ids, node.path("status").asText(), revisions, partial));
+        final var runtime = new TreeMap<String, Map<String, List<String>>>();
+        node.path("runtimeRevisions").fields().forEachRemaining(entry -> {
+          final var members = new TreeMap<String, List<String>>();
+          entry.getValue().fields().forEachRemaining(member -> {
+            if (!revisions.getOrDefault(entry.getKey(), Map.of()).containsKey(member.getKey())
+                || !member.getValue().isArray() || member.getValue().size() > 64)
+              throw new IllegalArgumentException("Invalid runtime revision ownership");
+            final var values = new ArrayList<String>();
+            member.getValue().forEach(value -> {
+              if (!value.asText().matches("[a-f0-9]{64}")) throw new IllegalArgumentException("Invalid runtime revision");
+              values.add(value.asText());
+            });
+            members.put(member.getKey(), values);
+          });
+          runtime.put(entry.getKey(), members);
+        });
+        final var snapshotBase = new TreeMap<String, String>();
+        node.path("snapshotBaseHashes").fields().forEachRemaining(entry -> {
+          final String path = entry.getKey();
+          final String hash = entry.getValue().asText();
+          if (!hashes.containsKey(path) || !path.startsWith("kubejs/server_scripts/") || !path.endsWith(".js")
+              || !hash.isEmpty() && !hash.matches("[a-f0-9]{64}"))
+            throw new IllegalArgumentException("Invalid snapshot base script");
+          snapshotBase.put(path, hash);
+        });
+        manifests.add(new ExportManifest(node.path("profile").asText(), Path.of(node.path("target").asText()), formats, node.path("minecraft").asText(), Instant.parse(node.path("timestamp").asText()), hashes, ids, node.path("status").asText(), revisions, partial, runtime, snapshotBase));
       }
       return new ExportWorkspace(profiles, manifests, payload.path("selectedProfile").asText(""));
     } catch (RuntimeException error) {
@@ -174,6 +199,16 @@ public final class ExportMetadataStore {
         final var paths = revisions.putObject(path);
         new TreeMap<>(members).forEach(paths::put);
       });
+      final var runtime = ((ObjectNode) manifests.get(i)).putObject("runtimeRevisions");
+      new TreeMap<>(workspace.manifests().get(i).runtimeRevisions()).forEach((path, members) -> {
+        final var receiptFile = runtime.putObject(path);
+        new TreeMap<>(members).forEach((id, values) -> {
+          final var hashes = receiptFile.putArray(id);
+          values.forEach(hashes::add);
+        });
+      });
+      final var base = ((ObjectNode) manifests.get(i)).putObject("snapshotBaseHashes");
+      new TreeMap<>(workspace.manifests().get(i).snapshotBaseHashes()).forEach(base::put);
     }
     final var root = mapper.createObjectNode();
     root.put("version", 1);

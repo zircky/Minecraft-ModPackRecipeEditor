@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.14.1-alpha — Unreleased
+
+### Fixed
+
+- Restore editable GregTech 7.5.3 baselines when an installed legacy KubeJS export matches the historical byte checksum after formatting and the runtime snapshot shows the verified legacy codec result.
+- Preserve verified Runtime revision evidence when updating managed scripts so a cached snapshot can still be reconciled offline.
+
 ## 1.14.0-alpha — Unreleased
 
 ### Added

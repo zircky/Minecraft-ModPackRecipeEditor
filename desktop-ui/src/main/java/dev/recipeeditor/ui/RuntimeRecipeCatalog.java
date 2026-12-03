@@ -25,6 +25,7 @@ final class RuntimeRecipeCatalog {
   private final dev.recipeeditor.integrations.MachineRecipeAdapter machineSchemas = new dev.recipeeditor.integrations.MachineRecipeAdapter();
   private final dev.recipeeditor.integrations.api.ModdedRecipeAdapterRegistry modded = new dev.recipeeditor.integrations.ProjectRecipeAdapters().registry();
   private final GregTechRecipeVisualization gregTech = new GregTechRecipeVisualization();
+  private final org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(RuntimeRecipeCatalog.class);
 
   record Catalog(RecipeIndex visible, RecipeIndex authorable, Map<ResourceLocation, RecipeMergeService.Entry> evidence,
                  Set<ResourceLocation> incompatible, Set<ResourceLocation> externalRuntimeIds,
@@ -77,7 +78,8 @@ final class RuntimeRecipeCatalog {
         continue;
       }
       final var prior = knownOverride(entry, raw,
-          saved, previousBases, exports, instance, validator);
+          saved, previousBases, exports, instance, validator, verified753 && projected.isPresent()
+              && observed.adapter().equals("gtceu-runtime-codec"));
       if (!prior.isEmpty()) incompatible.remove(entry.id());
       final var metadata = presentation.getOrDefault(observed.type(), genericPresentation);
       final boolean singleStatic = entry.staticDefinitions().size() == 1 && !incompatible.contains(entry.id())
@@ -140,14 +142,21 @@ final class RuntimeRecipeCatalog {
   private List<RecipeDefinition> knownOverride(final RecipeMergeService.Entry entry, final String observed,
                                                final RecipeChangeSet saved, final RecipeIndex previous,
                                                final dev.recipeeditor.exporters.ExportWorkspace exports, final Path instance,
-                                               final RecipeValidator validator) {
+                                               final RecipeValidator validator, final boolean verifiedGregTech) {
     final var change = saved.changes().get(entry.id());
     if (change == null || change.type() != RecipeChangeType.UPDATE || previous == null || observed.isEmpty()
         || entry.runtime().properties().has("runtimeVariants")) return List.of();
     final var prior = entry.staticDefinitions().isEmpty() ? previous.findById(entry.id()) : entry.staticDefinitions();
-    if (entry.staticDefinitions().isEmpty() && change.originals().stream().anyMatch(ref -> new RuntimeRecipeBase().matches(ref.source())))
-      return exports.verifiesInstalledRevision(instance, entry.id().toString(), "UPDATE", observed)
-          ? savedRuntimeBase(change, instance, validator).stream().toList() : List.of();
+    if (entry.staticDefinitions().isEmpty() && change.originals().stream().anyMatch(ref -> new RuntimeRecipeBase().matches(ref.source()))) {
+      final boolean installed = exports.verifiesInstalledRevision(instance, entry.id().toString(), "UPDATE", observed);
+      final boolean knownRuntime = installed || verifiedGregTech && exports.verifiesGregTech753Observation(instance, entry.id().toString(), observed);
+      final var recovered = knownRuntime ? savedRuntimeBase(change, instance, validator).stream().toList() : List.<RecipeDefinition>of();
+      if (!recovered.isEmpty())
+        logger.debug("Runtime recipe baseline resolved from verified export: id={}, change={}, support={}, originalFingerprint={}, revision={}",
+            entry.id(), change.type(), recovered.getFirst().status(), change.originals().getFirst().contentHash(),
+            dev.recipeeditor.exporters.ExportManifest.revision(change));
+      return recovered;
+    }
     if (prior.isEmpty() || !new HashSet<>(change.originals()).equals(prior.stream().map(OriginalRecipeReference::from)
         .collect(java.util.stream.Collectors.toSet()))) return List.of();
     final boolean same = new RecipeDiffService().compare(change.replacement().getFirst().rawJson(), observed).isEmpty();

@@ -266,7 +266,9 @@ public final class ExportPlanner {
         final var content = readScript(target);
         final String hash = ExportText.hash(content);
         final boolean owned = manifest != null && manifest.fileHashes().containsKey(path);
-        if (owned && !Objects.equals(manifest.fileHashes().get(path), hash))
+        if (owned && !Objects.equals(manifest.fileHashes().get(path), hash)
+            && new LegacyGregTechScript().verifiedPayloads(content, manifest.fileHashes().get(path),
+                manifest.revisions().getOrDefault(path, Map.of())).isEmpty())
           throw new IllegalArgumentException("The exported file was modified outside Minecraft Recipe Editor");
         if (!owned && !request.adoptExistingScript()) {
           final var indexed = new ScriptRecipeIndex(content, knownGregTechTypes);
