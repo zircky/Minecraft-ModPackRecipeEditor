@@ -103,7 +103,11 @@ final class RuntimeRecipeCatalog {
         visible.add(semantic.orElseGet(() -> singleStatic && entry.staticDefinitions().getFirst().layout().machine().isPresent()
             ? entry.staticDefinitions().getFirst() : inspect(entry, state)));
       } else if (singleStatic && entry.staticDefinitions().getFirst().type().displayId().equals(observed.serializer())) {
-        visible.add(observedOutput(entry.staticDefinitions().getFirst(), state));
+        final var original = entry.staticDefinitions().getFirst();
+        if (dev.recipeeditor.integrations.ModdedRecipeSchema.editable(original, integration).isPresent()
+            && com.google.gson.JsonParser.parseString(original.rawJson()).equals(state.get("datapackLayoutCandidate")))
+          bases.add(original);
+        visible.add(observedOutput(original, state));
       } else {
         visible.add(inspect(entry, state));
       }

@@ -22,9 +22,10 @@ final class InstalledModFilterTest {
     final var next = project("ae2");
     try (final var textures = new TextureResourceService()) {
       FxLayoutTestSupport.run(() -> {
-        assertEquals(Set.of("All", "minecraft", "gtceu", "create", "botania"), choices(old, textures));
-        assertEquals(Set.of("All", "minecraft", "gtceu", "ae2"), choices(next, textures));
-        assertEquals(Set.of("All", "minecraft", "gtceu", "ae2"), choices(next, textures));
+        assertEquals(Set.of("All", "gtceu"), choices(old, textures));
+        assertEquals(Set.of("All", "gtceu"), choices(next, textures));
+        assertTrue(old.installedMods().contains("botania"));
+        assertTrue(next.installedMods().contains("ae2"));
       });
     }
     final var search = new ResourceBrowserViewModel(next.registry());
@@ -47,10 +48,9 @@ final class InstalledModFilterTest {
     final var filter = (ComboBox<String>) view.lookupAll(".combo-box").stream().filter(ComboBox.class::isInstance).map(ComboBox.class::cast)
         .filter(box -> "Resource source filter".equals(box.getAccessibleText())).findFirst().orElseThrow();
     final var namespaces = List.copyOf(filter.getItems());
-    assertEquals(List.of("All", "minecraft"), namespaces.subList(0, 2));
+    assertEquals(List.of("All", "pack_data"), namespaces);
     mode.setValue(ResourceBrowserViewModel.FilterMode.SOURCE_MOD);
-    assertEquals(namespaces, filter.getItems());
-    return new HashSet<>(namespaces);
+    return new HashSet<>(filter.getItems());
   }
 
   private DiscoveryResult project(final String... ids) {

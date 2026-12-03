@@ -40,6 +40,12 @@ public final class RecipeLayoutRenderer extends VBox {
 
   RecipeLayoutRenderer(final RecipeLayoutModel model, final DiscoveryResult discovery, final TextureResourceService textures,
                        final double size, final String language, final Mode mode, final Actions actions, final String machineName) {
+    this(model, discovery, textures, size, language, mode, actions, machineName, null);
+  }
+
+  RecipeLayoutRenderer(final RecipeLayoutModel model, final DiscoveryResult discovery, final TextureResourceService textures,
+                       final double size, final String language, final Mode mode, final Actions actions, final String machineName,
+                       final Node navigation) {
     if (size < 40 || size > 80) throw new IllegalArgumentException("Recipe slot size must be 40..80");
     final boolean editable = mode != Mode.VIEWER;
     if (editable) Objects.requireNonNull(actions);
@@ -48,13 +54,13 @@ public final class RecipeLayoutRenderer extends VBox {
     setAlignment(Pos.TOP_CENTER);
     final var title = new Label(machineName);
     title.getStyleClass().add("section-title");
-    getChildren().add(title);
     if (model.machine().isPresent()) {
       if (editable)
         throw new IllegalArgumentException("Machine layout is read only until an authoring adapter is verified");
-      getChildren().add(new ProcessingRecipeLayoutView(model.machine().get(), discovery, textures, size, language));
+      getChildren().add(new ProcessingRecipeLayoutView(model.machine().get(), discovery, textures, size, language, title, navigation));
       return;
     }
+    getChildren().add(title);
     if (!model.parameters().isEmpty()) {
       final var properties = new FlowPane(16, 8);
       properties.setAlignment(Pos.CENTER);

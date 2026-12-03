@@ -389,6 +389,7 @@ public final class ExportPlanner {
       final var root = context.profile().targetDirectory().toRealPath();
       final var previous = context.previousManifest(root).orElse(null);
       if (previous == null) return Set.of();
+      final var legacy = new java.util.HashMap<String, Map<String, String>>();
       for (final var change : context.savedChanges().changes().values()) {
         final String id = change.id().toString();
         if (context.blockedIds().contains(change.id())
@@ -400,7 +401,8 @@ public final class ExportPlanner {
         if (!absolute.startsWith(configuredRoot)) continue;
         final String path = configuredRoot.relativize(absolute).toString().replace('\\', '/');
         if (!ExportManifest.revision(change).equals(previous.revisions().getOrDefault(path, Map.of()).get(id))) continue;
-        if (checked.computeIfAbsent(path, key -> matchesExportFile(root, key, previous.fileHashes().get(key))))
+        if (checked.computeIfAbsent(path, key -> matchesExportFile(root, key, previous.fileHashes().get(key)))
+            || path.endsWith(".js") && legacy.computeIfAbsent(path, key -> verifiedLegacy(root, previous, key)).containsKey(id))
           result.add(change.id());
       }
     } catch (java.io.IOException | IllegalArgumentException failure) {
@@ -414,6 +416,14 @@ public final class ExportPlanner {
     });
     logger.debug("Export pending changes resolved: profile={}, acknowledged={}", context.profile().id(), result.size());
     return Set.copyOf(result);
+  }
+
+  private Map<String, String> verifiedLegacy(final java.nio.file.Path root, final ExportManifest manifest, final String path) {
+    try {
+      return new LegacyGregTechScript().verifiedPayloads(ExportPaths.inside(root, path), manifest, path);
+    } catch (java.io.IOException | IllegalArgumentException failure) {
+      return Map.of();
+    }
   }
 
   private boolean matchesExportFile(final java.nio.file.Path root, final String path, final String hash) {

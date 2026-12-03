@@ -31,6 +31,7 @@ public final class RecipeDisplayNameResolver {
   private final ResourceBrowserViewModel resources;
   private final Map<String, String> machines;
   private final LocalizationService localization;
+  private final dev.recipeeditor.recipeengine.RecipeGroupingService grouping = new dev.recipeeditor.recipeengine.RecipeGroupingService();
 
   public RecipeDisplayNameResolver(final RegistryIndex registry, final RecipeTypeDisplayNameResolver types) {
     this(registry, types, Map.of());
@@ -47,9 +48,7 @@ public final class RecipeDisplayNameResolver {
   public Display resolve(final RecipeDefinition recipe, final String language) {
     if (recipe.outputs().size() == 1 && recipe.outputs().getFirst() instanceof RecipeOutput.Brew value)
       return new Display((language.equals("ru_ru") ? "Напиток: " : "Brew: ") + value.definition().displayName(language), types.name(recipe.type().displayId(), language), types.machine(recipe.type().displayId(), language), Optional.empty(), 0);
-    final var previews = recipe.outputs().stream().map(this::reference).flatMap(Optional::stream).toList();
-    final var output = previews.stream().filter(value -> value.kind() == ResourceKind.ITEM).findFirst()
-        .or(() -> previews.stream().findFirst());
+    final var output = grouping.primaryOutput(recipe).flatMap(this::reference);
     final String name = output.map(value -> registry.find(value.id()).stream().filter(entry -> entry.kind() == value.kind()).findFirst()
             .map(entry -> resources.displayName(entry, language)).orElse(value.id().toString()))
         .orElseGet(() -> fallback(recipe, language));

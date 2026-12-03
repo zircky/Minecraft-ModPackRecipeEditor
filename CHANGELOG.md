@@ -2,6 +2,22 @@
 
 ## 1.15.0-alpha — Unreleased
 
+### Added
+
+- Edit Ad Astra 1.15.21 Alloying inputs, results, time and energy using a confirmed Forge 1.20.1 serializer schema. Export via datapack JSON or compatible KubeJS.
+- Explain supported GregTech 7.5.3 conditions with examples and a live preview from the KubeJS emitter. Select cleanroom types from the captured registry when available.
+- Switch between ticks and decimal seconds in the GregTech editor. Exclude and restore saved recipe revisions from the export queue.
+
+### Changed
+
+- Group recipes by type and primary result, and display the GregTech machine icon, title and paging controls together.
+- Limit resource and recipe filters to project content. Display the observed voltage tier beside energy usage.
+
+### Fixed
+
+- Keep nested Forge NBT ingredients visible and preserve strict stack data during quantity edits and native GregTech 7.5.3 export.
+- Reconcile formatted legacy GregTech scripts against their verified manifest and saved recipe revisions.
+
 ## 1.14.1-alpha — Unreleased
 
 ### Fixed

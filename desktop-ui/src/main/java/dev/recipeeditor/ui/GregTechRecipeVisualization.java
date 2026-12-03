@@ -69,8 +69,7 @@ final class GregTechRecipeVisualization {
             final var json = circle.isPresent() ? circuitPreview(circle.getAsInt()) : slot(value, fluid, 0);
             final var typed = RecipeSlotContent.parse(json.toString());
             if (typed.state() == RecipeSlotState.UNKNOWN || typed.state() == RecipeSlotState.INVALID) {
-              note(diagnostics, source, "Unresolved " + direction + " · " + capability + " #" + index);
-              continue;
+              throw new IllegalArgumentException("Unresolved slot");
             }
             final String label = capability + " " + direction + " #" + index;
             final var chance = chance(content, input, presentation.defaultChanceScale());
@@ -97,7 +96,12 @@ final class GregTechRecipeVisualization {
             }
           } catch (IllegalArgumentException | IllegalStateException | NoSuchElementException |
                    ArithmeticException invalid) {
-            note(diagnostics, source, "Unresolved " + direction + " · " + capability + " #" + index);
+            final String label = capability + " " + direction + " #" + index;
+            note(diagnostics, source, "Unresolved " + label);
+            slots.add(new Slot(fluid ? SlotKind.FLUID : SlotKind.ITEM, label, entry.toString(), index - 1,
+                "Unrecognized ingredient format. See Raw JSON.", "", ""));
+            if (input) inputs.add(new IngredientDefinition.Unknown(entry.toString()));
+            else outputs.add(new RecipeOutput.Dynamic("Unresolved " + label));
           }
         }
         if (!slots.isEmpty()) groups.add(new Group((fluid ? "Fluid " : "Item ") + direction,
@@ -159,8 +163,9 @@ final class GregTechRecipeVisualization {
     final var result = new JsonObject();
     if (value.isJsonObject()) {
       final var object = value.getAsJsonObject();
-      if (object.has("type")) throw new IllegalArgumentException("Specialized ingredient codec");
-      for (final String key : List.of(fluid ? "fluid" : "item", "tag", "nbt", "count", "amount", "components"))
+      if (object.has("type") && (fluid || !object.get("type").getAsString().equals("forge:nbt")
+          || !object.has("item"))) throw new IllegalArgumentException("Specialized ingredient codec");
+      for (final String key : List.of(fluid ? "fluid" : "item", "tag", "nbt", "nbtSnbt", "count", "amount", "components"))
         if (object.has(key)) result.add(key, object.get(key));
     } else if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
       final String id = value.getAsString();
@@ -190,7 +195,8 @@ final class GregTechRecipeVisualization {
       case ITEM, TAG -> {
         if (fluid) yield new IngredientDefinition.Fluid(slot.id(), true, slot.amount(), slot.toString());
         final var value = slot.kind() == RecipeSlotContent.Kind.TAG ? new IngredientDefinition.Tag(slot.id()) : new IngredientDefinition.Item(slot.id());
-        yield slot.amount() == 1 ? value : new IngredientDefinition.Sized(value, slot.amount(), slot.toString());
+        yield slot.amount() == 1 && slot.nbt().isEmpty() && slot.components().isEmpty() ? value
+            : new IngredientDefinition.Sized(value, slot.amount(), slot.toString());
       }
       default -> new IngredientDefinition.Unknown(slot.toString());
     };

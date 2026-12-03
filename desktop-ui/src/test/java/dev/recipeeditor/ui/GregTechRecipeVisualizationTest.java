@@ -23,6 +23,25 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class GregTechRecipeVisualizationTest {
   @Test
+  void preservesNestedRotorIdentityAndShowsUnsupportedSlotsAsOccupied() {
+    final var catalog = catalog("gtceu:macerator", "gtceu-runtime-codec", """
+        {"codecPayload":{"inputs":{"item":[
+          {"content":{"type":"gtceu:sized","count":2,"ingredient":{"type":"forge:nbt","item":"gtceu:turbine_rotor","count":1,
+            "nbt":"{GT:{PartStats:{Material:\\"gtceu:iron\\",Damage:8928}}}"}}},
+          {"content":{"type":"addon:unknown","field":true}}]}}}
+        """);
+    final var recipe = catalog.visible().recipes().getFirst();
+    final var group = recipe.layout().machine().orElseThrow().groups().getFirst();
+    final var rotor = RecipeSlotContent.parse(group.slots().getFirst().rawJson());
+    assertEquals(RecipeSlotState.FILLED, rotor.state());
+    assertEquals("gtceu:turbine_rotor", rotor.id().toString());
+    assertEquals(2, rotor.amount());
+    assertTrue(rotor.nbt().contains("gtceu:iron"));
+    assertTrue(rotor.nbt().contains("8928"));
+    assertFalse(group.slots().get(1).rawJson().isBlank());
+  }
+
+  @Test
   void supportsCurrentCapabilityPayloadWithoutMachineRegistryOrKubeJsSchema() {
     final var catalog = catalog("addon:custom", "gtceu-runtime-codec", """
         {"codecPayload":{"duration":120,"outputs":{"gtceu:fluid":[

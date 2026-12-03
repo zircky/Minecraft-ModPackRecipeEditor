@@ -134,10 +134,13 @@ final class GregTechIngredientEmitter {
     if (sized) fields(node, Set.of("type", "count", "ingredient"), path);
     final long count = sized ? integer(node.path("count"), 1, Integer.MAX_VALUE, path + ".count") : 1;
     if ("forge:nbt".equals(ingredient.path("type").asText())) {
-      fields(ingredient, Set.of("type", "item", "nbt"), path);
-      if (input) throw unsupported(path, "strict NBT input requires a verified NBT ingredient wrapper");
-      return "Item.of(" + quote(id(ingredient.path("item"), path)) + ", " + count + ", "
+      fields(ingredient, Set.of("type", "item", "count", "nbt"), path);
+      if (sized && ingredient.has("count")) integer(ingredient.path("count"), 1, 1, path + ".ingredient.count");
+      final long units = !sized && ingredient.has("count")
+          ? integer(ingredient.path("count"), 1, Integer.MAX_VALUE, path + ".count") : count;
+      final String stack = "Item.of(" + quote(id(ingredient.path("item"), path)) + ", " + (input ? 1 : units) + ", "
           + quote(GregTechConditionEmitter.compound(ingredient.path("nbt"), path + ".nbt")) + ")";
+      return input ? "Java.loadClass('dev.latvian.mods.kubejs.item.InputItem').of(" + stack + ".strongNBT(), " + units + ")" : stack;
     }
     fields(ingredient, Set.of("item", "tag"), path);
     if (ingredient.has("item") == ingredient.has("tag")) throw unsupported(path, "expected exactly one item or tag");

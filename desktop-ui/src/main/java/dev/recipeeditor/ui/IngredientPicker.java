@@ -52,8 +52,9 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
     final var mods = new ComboBox<String>();
     mods.setAccessibleText("Installed mod filter");
     mods.getItems().add("All mods");
-    mods.getItems().addAll(result.installedMods().filterIds());
-    new ModFilterCells().install(mods, result.installedMods(), () -> true);
+    final var filters = new ModFilterCells();
+    mods.getItems().addAll(filters.resourceIds(result.installedMods(), result.registry().entries(kind).stream(), true));
+    filters.install(mods, result.installedMods(), () -> true);
     mods.getSelectionModel().selectFirst();
     final var textures = new TextureResourceService();
     final var resourceNames = new ResourceBrowserViewModel(result.registry());
@@ -131,6 +132,17 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
       spec.getChildren().add(new VBox(4, new Label(amountLabel), amount));
     }
     fields.getChildren().add(spec);
+    final var originalStack = RecipeSlotContent.parse(initialJson);
+    if (!originalStack.nbt().isBlank() || !originalStack.components().isBlank()) {
+      final var variant = new TextArea((originalStack.nbt().isBlank() ? "" : "NBT\n" + originalStack.nbt())
+          + (originalStack.components().isBlank() ? "" : "\nData components\n" + originalStack.components()));
+      variant.setEditable(false);
+      variant.setWrapText(true);
+      variant.setPrefRowCount(3);
+      final var detailsPane = new TitledPane("Original stack data", variant);
+      detailsPane.setExpanded(false);
+      fields.getChildren().add(detailsPane);
+    }
     if (allowTag)
       fields.getChildren().addAll(globalTags, membership, tags, variants, choices, new HBox(8, applyChoice, addChoice, removeChoice));
     final var fieldScroll = new ScrollPane(fields);

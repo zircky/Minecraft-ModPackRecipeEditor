@@ -13,6 +13,7 @@ import java.util.Map;
  */
 public final class KubeJsJavaScriptExporter implements RecipeExporter {
   private final Gtceu714Adapter gregTech = new Gtceu714Adapter();
+  private final ModdedExportSupport modded = new ModdedExportSupport();
   @Override
   public ExportFormat format() {
     return ExportFormat.KUBEJS_JAVASCRIPT;
@@ -23,6 +24,8 @@ public final class KubeJsJavaScriptExporter implements RecipeExporter {
     final String version = KubeJsCompatibility.check(context);
     if (!version.isEmpty()) return ExportCapability.unsupported(version);
     if (gregTech.recognizes(change, context)) return gregTech.check(change, context);
+    if (modded.supports(change, context))
+      return ExportCapability.supported("Verified mod serializer via KubeJS event.custom and exact recipe ID");
     final String error = new VanillaExportSupport().checkKubeJs(change, context);
     if (error.isEmpty())
       return ExportCapability.supported("JavaScript: exact-ID removal and version-compatible Vanilla builders, with lossless JSON for fields unavailable in a builder.");
@@ -61,9 +64,13 @@ public final class KubeJsJavaScriptExporter implements RecipeExporter {
       }
       if (change.type() != RecipeChangeType.CREATE)
         script.append("  event.remove({id: ").append(text.quote(change.id().toString())).append("});\n");
-      if (change.type() != RecipeChangeType.DELETE)
-        script.append("  ").append(nativeRecipe.expression(change.replacement().getFirst(), modern))
+      if (change.type() != RecipeChangeType.DELETE) {
+        final var recipe = change.replacement().getFirst();
+        final String expression = modded.supports(change, context)
+            ? "event.custom(" + text.json(recipe.rawJson()) + ")" : nativeRecipe.expression(recipe, modern);
+        script.append("  ").append(expression)
             .append(".id(").append(text.quote(change.id().toString())).append(");\n");
+      }
     }
     return Map.of(targetFile(context), script.append("});\n").toString());
   }

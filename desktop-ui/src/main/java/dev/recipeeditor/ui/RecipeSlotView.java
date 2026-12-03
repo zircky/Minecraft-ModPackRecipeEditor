@@ -55,6 +55,8 @@ public final class RecipeSlotView extends ToggleButton {
     details.append("\nIngredient type: ").append(tag && tagKind == ResourceKind.FLUID ? "FLUID TAG" : content.kind());
     if (tag) details.append("\nTag ID: ").append(content.id());
     else if (content.id() != null) details.append("\nResource ID: ").append(content.id());
+    if (!content.nbt().isBlank()) details.append("\nNBT: ").append(variantSummary(content.nbt()));
+    if (!content.components().isBlank()) details.append("\nData components: ").append(variantSummary(content.components()));
     if (predicate) details.append("\nBase: ").append(ingredientId(content.alternatives().getFirst()))
         .append("\nExcluded: ").append(ingredientId(content.alternatives().getLast()));
     if (tag || predicate || multiple) {
@@ -154,5 +156,9 @@ public final class RecipeSlotView extends ToggleButton {
       if (getContextMenu() == null) setContextMenu(new ContextMenu());
       getContextMenu().getItems().add(action);
     }
+  }
+
+  private String variantSummary(final String data) {
+    return data.length() > 240 ? data.substring(0, 240) + "… (full value in Raw JSON)" : data;
   }
 }

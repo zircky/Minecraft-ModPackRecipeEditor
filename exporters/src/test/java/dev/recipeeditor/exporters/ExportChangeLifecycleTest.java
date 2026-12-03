@@ -16,6 +16,24 @@ final class ExportChangeLifecycleTest {
   @TempDir Path root;
 
   @Test
+  void excludesAndRestoresOnlyTheSelectedRevisionsWithoutCreatingExportHistory() throws Exception {
+    final var fixture = new ExportFixtures(root);
+    final var first = fixture.create("test:first", fixture.raw);
+    final var other = fixture.create("test:other", fixture.raw);
+    final var revised = fixture.create(first.id().toString(), fixture.raw.replace("\"count\":2", "\"count\":3"));
+    final var store = new ExportMetadataStore();
+    store.setDismissed(fixture.project, List.of(first, other), true);
+    final var saved = new ExportMetadataStore().load(fixture.project);
+    assertTrue(saved.dismissed(first));
+    assertTrue(saved.dismissed(other));
+    assertFalse(saved.dismissed(revised));
+    assertTrue(saved.manifests().isEmpty());
+    store.setDismissed(fixture.project, List.of(first), false);
+    assertFalse(store.load(fixture.project).dismissed(first));
+    assertTrue(store.load(fixture.project).dismissed(other));
+  }
+
+  @Test
   void onlyWrittenRevisionsForTheVerifiedFileAndProfileAreAcknowledged() throws Exception {
     final var fixture = new ExportFixtures(root);
     final var first = fixture.create("test:first", fixture.raw);

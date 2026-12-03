@@ -87,6 +87,11 @@ public final class GregTechRecipeMapper implements RecipeMapper<GregTechRecipeDe
     }
     if (value.isObject() && value.size() == 1 && value.has("item"))
       return new IngredientDefinition.Item(ResourceLocation.parse(value.get("item").asText()));
+    if (value.path("type").asText().equals("forge:nbt") && value.path("item").isTextual()) {
+      final var item = new IngredientDefinition.Item(ResourceLocation.parse(value.get("item").textValue()));
+      final long amount = value.has("count") ? number(value.get("count")).orElseThrow() : 1;
+      return new IngredientDefinition.Sized(item, amount, value.toString());
+    }
     if (value.isObject() && value.size() == 1 && value.has("tag"))
       return new IngredientDefinition.Tag(ResourceLocation.parse(value.get("tag").asText()));
     return new IngredientDefinition.Custom(value.path("type").asText("unknown"), value.toString());

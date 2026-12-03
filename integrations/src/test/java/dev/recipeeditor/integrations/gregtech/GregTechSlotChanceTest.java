@@ -10,6 +10,23 @@ final class GregTechSlotChanceTest {
   private final GregTechSlotEditing slots = new GregTechSlotEditing();
 
   @Test
+  void changesNestedNbtQuantityWithoutReplacingTheStackVariant() {
+    final String raw = """
+        {"type":"gtceu:macerator","inputs":{"item":[{"content":{"type":"gtceu:sized","count":1,
+        "ingredient":{"type":"forge:nbt","item":"gtceu:turbine_rotor","count":1,
+        "nbt":"{GT.PartStats:{Damage:8928,Material:\\"gtceu:iron\\"}}"}}}]}}
+        """;
+    final String pointer = "/inputs/item/0/content";
+    final var original = mapper.object(raw).at(pointer);
+    final var result = mapper.object(slots.replace(raw, "inputs", "item", 0, 1,
+        "{\"item\":\"gtceu:turbine_rotor\"}", 3)).at(pointer);
+    assertEquals(3, result.path("count").intValue());
+    assertEquals(original.path("ingredient"), result.path("ingredient"));
+    assertThrows(IllegalArgumentException.class, () -> slots.replace(raw, "inputs", "item", 0, 1,
+        "{\"item\":\"minecraft:iron_ingot\"}", 3));
+  }
+
+  @Test
   void outputChanceRoundTripsAtExactScaleAndPreservesOtherOutputs() {
     final String raw = """
         {"type":"gtceu:autoclave","duration":12000,"outputs":{"item":[

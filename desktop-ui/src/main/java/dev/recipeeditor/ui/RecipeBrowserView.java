@@ -838,7 +838,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     next.setOnAction(event -> {
       if (index + 1 < group.size()) leaveFor(group.recipes().get(index + 1));
     });
-    final var status = new Label("Page " + (pageIndex + 1) + " of " + group.size());
+    final var status = new Label((pageIndex + 1) + " / " + group.size());
+    status.setAccessibleText("Page " + (pageIndex + 1) + " of " + group.size());
     status.setId("recipe-page-status");
     final var row = new HBox(8, previous, status, next);
     row.setAlignment(javafx.geometry.Pos.CENTER);
@@ -869,7 +870,15 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     mod.getItems().clear();
     mod.getItems().add("All");
     final boolean byMod = modMode.getValue() != RecipeFilterMode.RECIPE_NAMESPACE;
-    mod.getItems().addAll(editorDiscovery.installedMods().filterIds());
+    final var content = editor.effective().recipes();
+    if (byMod) {
+      final var ids = new HashSet<String>();
+      content.forEach(recipe -> {
+        if (recipe.source().type() == SourceType.VANILLA_ASSET) ids.add("minecraft");
+        ids.addAll(recipe.source().sourceModIds());
+      });
+      mod.getItems().addAll(editorDiscovery.installedMods().filterIds().stream().filter(ids::contains).toList());
+    } else mod.getItems().addAll(content.stream().map(recipe -> recipe.id().namespace()).distinct().sorted().toList());
     new ModFilterCells().install(mod, editorDiscovery.installedMods(), () -> byMod);
     if (mod.getItems().contains(selected)) mod.setValue(selected);
     else mod.getSelectionModel().selectFirst();
@@ -1076,6 +1085,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     if (recipe.type().displayId().startsWith("gtceu:") &&
         !new dev.recipeeditor.integrations.gregtech.GregTechIntegration().capabilities(integration).enabled("Visual Editing"))
       return true;
+    if (recipe.type().displayId().equals("ad_astra:alloying"))
+      return dev.recipeeditor.integrations.ModdedRecipeSchema.editable(recipe, integration).isEmpty();
     return recipe.type().location().flatMap(moddedAdapters::find).map(adapter -> !adapter.capabilities(recipe).supports(dev.recipeeditor.integrations.api.RecipeTypeCapabilities.Feature.CAN_EDIT)).orElse(false);
   }
 
@@ -1337,7 +1348,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         shownDiscovery = editorDiscovery;
         final var recipe = group.first();
         final var value = display(recipe);
-        title.setText(value.name() + (value.additionalOutputs() > 0 ? " +" + value.additionalOutputs() : ""));
+        final String suffix = group.size() == 1 && value.additionalOutputs() > 0 ? " +" + value.additionalOutputs() : "";
+        title.setText(value.name() + suffix);
         id.setText(recipe.id().toString());
         id.setVisible(group.size() == 1);
         id.setManaged(group.size() == 1);
@@ -1348,11 +1360,11 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
               final var image = new ResourcePreview(entry, discovery, textures, 36,
                   () -> getItem() == group && editorDiscovery == discovery && locale.equals(language.getValue()), preview -> {
               }, output.nbt(), output.components(), false);
-              image.localize(title, locale, value.additionalOutputs() > 0 ? " +" + value.additionalOutputs() : "");
+              image.localize(title, locale, suffix);
               row.getChildren().addFirst(image);
             }));
         setGraphic(row);
-        tooltip.setText(value.name() + (group.size() > 1 ? "\n" + group.size() + " recipes" : "\nRecipe ID: " + recipe.id()) + "\nType: " + recipe.type().displayId() + "\nMachine: " + value.machine() + (value.additionalOutputs() > 0 ? "\nAdditional outputs: " + value.additionalOutputs() : ""));
+        tooltip.setText(value.name() + (group.size() > 1 ? "\n" + group.size() + " recipes" : "\nRecipe ID: " + recipe.id()) + "\nType: " + recipe.type().displayId() + "\nMachine: " + value.machine() + (group.size() == 1 && value.additionalOutputs() > 0 ? "\nAdditional outputs: " + value.additionalOutputs() : ""));
         setTooltip(tooltip);
       }
     });
@@ -1493,7 +1505,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         .flatMap(group -> group.slots().stream()).anyMatch(slot -> !slot.chanceOverlay().isBlank());
     if (!chanceInSlots) outputChance(recipe).filter(chance -> !chance.equals("100%"))
         .ifPresent(chance -> viewer.getChildren().add(label("Base output chance " + chance)));
-    pagination(table.getSelectionModel().getSelectedItem()).ifPresent(viewer.getChildren()::add);
+    final boolean machinePagination = gregTech && viewed.layout().machine().isPresent();
+    if (!machinePagination) pagination(table.getSelectionModel().getSelectedItem()).ifPresent(viewer.getChildren()::add);
     presentation.previewOutput().ifPresent(output -> editorDiscovery.registry().find(output.id()).stream()
         .filter(entry -> entry.kind() == output.kind()).findFirst().ifPresent(entry -> viewer.getChildren().addFirst(
             new ResourcePreview(entry, editorDiscovery, textures, 48, () -> currentPage == recipe, preview -> {
@@ -1527,10 +1540,14 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
               ? machine.map(value -> new GregTechMachineSlots().apply(layout.get(), value)).orElse(layout.get())
               : layout.get();
           final var view = new RecipeLayoutRenderer(rendered, editorDiscovery, textures, scale.getValue(), language.getValue(),
-              editable ? RecipeLayoutRenderer.Mode.EDITOR : RecipeLayoutRenderer.Mode.VIEWER, actions, presentation.machine());
+              editable ? RecipeLayoutRenderer.Mode.EDITOR : RecipeLayoutRenderer.Mode.VIEWER, actions, presentation.machine(),
+              machinePagination ? pagination(table.getSelectionModel().getSelectedItem()).orElse(null) : null);
           view.resourceNavigation(resourceNavigation);
           if (editableMachine) RecipeEditorSidebar.configureMachineSlots(view, machine.orElseThrow(), recipe.rawJson(),
               (slot, clear) -> edit(recipe, draft -> draft.editMachineSlot(slot, clear)));
+          if (canEdit(recipe)) dev.recipeeditor.integrations.ModdedRecipeSchema.editable(recipe, integration)
+              .ifPresent(schema -> RecipeEditorSidebar.configureSchemaSlots(view,
+                  (group, index) -> edit(recipe, draft -> draft.chooseSchemaSlot(schema, group, index))));
           drawing.getChildren().setAll(view);
         };
         scale.valueProperty().addListener((o, a, b) -> render.run());

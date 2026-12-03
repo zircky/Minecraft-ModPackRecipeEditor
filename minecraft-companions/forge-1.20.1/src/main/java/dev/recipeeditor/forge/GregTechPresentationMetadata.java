@@ -31,6 +31,16 @@ final class GregTechPresentationMetadata {
   Map<String, String> shared() {
     final var values = new HashMap<String, String>();
     try {
+      final var type = Class.forName(API + "machine.multiblock.CleanroomType");
+      final var names = new TreeMap<String, String>();
+      for (final var entry : (Iterable<?>) type.getMethod("getAllTypes").invoke(null)) {
+        final var id = (String) type.getMethod("getName").invoke(entry);
+        final var key = (String) type.getMethod("getTranslationKey").invoke(entry);
+        names.put(id, net.minecraft.network.chat.Component.translatable(key).getString());
+      }
+      values.put("gt.presentation.cleanrooms", ProtocolCodec.GSON.toJson(names));
+    } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) { /* Optional cleanroom registry. */ }
+    try {
       final var type = Class.forName(API + "GTValues");
       final var names = (String[]) type.getField("VN").get(null);
       final var volts = (long[]) type.getField("V").get(null);

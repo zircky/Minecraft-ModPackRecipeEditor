@@ -28,6 +28,20 @@ final class GregTechNativeJavaScriptExporterTest {
   @TempDir Path root;
 
   @Test
+  void nestedStrictNbtRetainsTheOuterQuantityAndExactTag() {
+    final var emitter = new GregTechBuilder();
+    final var contents = new ExportText().json("""
+        {"item":[{"content":{"type":"gtceu:sized","count":3,"ingredient":{
+          "type":"forge:nbt","item":"gtceu:turbine_rotor","count":1,
+          "nbt":"{GT.PartStats:{Damage:8928,Material:\\"gtceu:iron\\"}}"}}}]}
+        """);
+    new GregTechIngredientEmitter(emitter).emit(contents, "inputs", true, false);
+    assertEquals(".itemInputs(Java.loadClass('dev.latvian.mods.kubejs.item.InputItem').of("
+        + "Item.of('gtceu:turbine_rotor', 1, '{GT.PartStats:{Damage:8928,Material:\\\"gtceu:iron\\\"}}').strongNBT(), 3));",
+        emitter.finish().strip());
+  }
+
+  @Test
   void actualSnapshotDraftsExportOfflineWithExactIdentityAndStableFileContents() throws Exception {
     final var files = new ExportFixtures(root);
     final var snapshot = new ExportText().json(resource("runtime-753.json"));

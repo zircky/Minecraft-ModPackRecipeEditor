@@ -16,6 +16,10 @@ final class GregTechConditionEmitter {
   }
 
   void emit(final JsonNode conditions, final ExportContext context) {
+    emit(conditions, mod -> !context.modVersion(mod).equals("UNKNOWN"));
+  }
+
+  void emit(final JsonNode conditions, final java.util.function.Predicate<String> installed) {
     if (conditions.isMissingNode()) return;
     if (!conditions.isArray()) throw unsupported("recipeConditions", "expected an array");
     boolean hasResearch = false;
@@ -60,7 +64,7 @@ final class GregTechConditionEmitter {
           builder.call("environmentalHazard", quote(string(node.path("condition"), path)), Boolean.toString(reverse));
         }
         case "adjacent_fluid", "adjacent_block" -> adjacent(node, reverse, path, type.equals("adjacent_fluid"));
-        case "ftb_quest", "heracles_quest", "game_stage" -> modCondition(node, type, reverse, path, context);
+        case "ftb_quest", "heracles_quest", "game_stage" -> modCondition(node, type, reverse, path, installed);
         case "steam_vent" -> throw unsupported(path, "Vent is automatically managed by GregTech and has no script builder");
         case "research" -> {
           fields(node, Set.of("type", "reverse", "research"), path);
@@ -94,13 +98,13 @@ final class GregTechConditionEmitter {
   }
 
   private void modCondition(final JsonNode node, final String type, final boolean reverse, final String path,
-                            final ExportContext context) {
+                            final java.util.function.Predicate<String> installed) {
     final String mod = switch (type) {
       case "ftb_quest" -> "ftbquests";
       case "game_stage" -> "gamestages";
       default -> "heracles";
     };
-    if (context.modVersion(mod).equals("UNKNOWN")) throw unsupported(path, "required mod is missing: " + mod);
+    if (!installed.test(mod)) throw unsupported(path, "required mod is missing: " + mod);
     final String key = type.equals("game_stage") ? "stageName" : "questId";
     fields(node, Set.of("type", "reverse", key), path);
     final String method = switch (type) {

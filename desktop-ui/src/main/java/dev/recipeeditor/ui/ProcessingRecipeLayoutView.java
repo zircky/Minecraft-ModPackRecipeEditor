@@ -26,11 +26,17 @@ final class ProcessingRecipeLayoutView extends VBox {
     addresses.forEach(configure);
   }
 
-  ProcessingRecipeLayoutView(final RecipeMachineLayout model, final DiscoveryResult discovery, final TextureResourceService textures, final double size, final String language) {
+  ProcessingRecipeLayoutView(final RecipeMachineLayout model, final DiscoveryResult discovery, final TextureResourceService textures,
+                             final double size, final String language, final Label machineTitle, final Node navigation) {
     setSpacing(14);
     setAlignment(Pos.TOP_CENTER);
     getStyleClass().add("processing-recipe-layout");
-    addIcon(model.icons().get("Machine"), discovery, textures).ifPresent(getChildren()::add);
+    final var header = new HBox(8);
+    header.setAlignment(Pos.CENTER);
+    addIcon(model.icons().get("Machine"), discovery, textures, 32).ifPresent(header.getChildren()::add);
+    header.getChildren().add(machineTitle);
+    if (navigation != null) header.getChildren().add(navigation);
+    getChildren().add(header);
     if (model.geometry().isPresent()) {
       nativeGrid(model, discovery, textures, size, language);
       properties(model, discovery, textures);
@@ -118,8 +124,18 @@ final class ProcessingRecipeLayoutView extends VBox {
       final var text = new Label(name + ": " + (value.length() > 240 ? value.substring(0, 240) + "… (full value in Raw JSON)" : value));
       text.setWrapText(true);
       text.setMaxWidth(600);
-      addIcon(model.icons().get(name), discovery, textures).ifPresent(text::setGraphic);
+      addIcon(model.icons().get(name), discovery, textures, 24).ifPresent(text::setGraphic);
       final var rgb = model.colors().get(name);
+      if (name.startsWith("Energy ") && value.contains(" · ")) {
+        final int separator = value.lastIndexOf(" · ");
+        final var usage = new Label(name + ": " + value.substring(0, separator));
+        final var tier = new Label(value.substring(separator));
+        if (rgb != null) tier.setTextFill(javafx.scene.paint.Color.rgb(rgb >> 16, (rgb >> 8) & 255, rgb & 255));
+        final var row = new HBox(usage, tier);
+        row.setAlignment(Pos.CENTER);
+        getChildren().add(row);
+        return;
+      }
       if (rgb != null) {
         final var badge = new javafx.scene.shape.Circle(5, javafx.scene.paint.Color.rgb(rgb >> 16, (rgb >> 8) & 255, rgb & 255));
         badge.setStroke(javafx.scene.paint.Color.LIGHTGRAY);
@@ -129,12 +145,12 @@ final class ProcessingRecipeLayoutView extends VBox {
     });
   }
 
-  private Optional<Node> addIcon(final String rawId, final DiscoveryResult discovery, final TextureResourceService textures) {
+  private Optional<Node> addIcon(final String rawId, final DiscoveryResult discovery, final TextureResourceService textures, final int size) {
     if (rawId == null) return Optional.empty();
     try {
       final var id = dev.recipeeditor.core.ResourceLocation.parse(rawId);
       return discovery.registry().find(id).stream().filter(entry -> entry.kind() == ResourceKind.ITEM || entry.kind() == ResourceKind.BLOCK)
-          .findFirst().map(entry -> new ResourcePreview(entry, discovery, textures, 24, () -> getScene() != null, preview -> {
+          .findFirst().map(entry -> new ResourcePreview(entry, discovery, textures, size, () -> getScene() != null, preview -> {
           }));
     } catch (IllegalArgumentException invalid) {
       return Optional.empty();

@@ -90,7 +90,7 @@ final class RecipeBrowserIntegrationTest {
           assertNotNull(next);
           assertFalse(next.isDisabled());
           next.fire();
-          assertEquals("Page 2 of 2", ((Label) view.lookup("#recipe-page-status")).getText());
+          assertEquals("2 / 2", ((Label) view.lookup("#recipe-page-status")).getText());
           assertTrue(((Button) view.lookup("#recipe-next-page")).isDisabled());
           final var tabs = (TabPane) view.lookup("#recipe-details");
           assertEquals("", ((TextArea) tabs.getTabs().get(2).getContent()).getText());

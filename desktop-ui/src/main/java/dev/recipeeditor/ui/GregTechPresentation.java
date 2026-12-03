@@ -132,14 +132,12 @@ final class GregTechPresentation {
   private void describeEnergy(final Map<String, String> fields, final Map<String, Integer> colors, final Energy energy, final String label,
                               final Optional<BigInteger> ticks) {
     fields.put(label, group(energy.totalPerTick()) + " EU/t");
-    if (fields.containsKey("Voltage")) return;
-    fields.put("Voltage", group(energy.voltage()) + " V");
-    if (energy.amperage().compareTo(BigInteger.ONE) > 0) fields.put("Amperage", group(energy.amperage()) + " A");
     final var tier = tiers.stream().filter(value -> energy.voltage().compareTo(BigInteger.valueOf(value.voltage())) <= 0).findFirst();
     tier.ifPresent(value -> {
-      fields.put("Voltage tier", value.name());
-      if (value.rgb() != null && value.rgb() >= 0 && value.rgb() <= 0xffffff) colors.put("Voltage tier", value.rgb());
+      fields.put(label, fields.get(label) + " · " + value.name());
+      if (value.rgb() != null && value.rgb() >= 0 && value.rgb() <= 0xffffff) colors.put(label, value.rgb());
     });
+    if (energy.amperage().compareTo(BigInteger.ONE) > 0) fields.putIfAbsent("Amperage", group(energy.amperage()) + " A");
     ticks.ifPresent(value -> fields.put("Total energy", group(energy.totalPerTick().multiply(value)) + " EU"));
   }
 

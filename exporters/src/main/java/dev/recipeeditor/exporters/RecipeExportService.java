@@ -35,6 +35,19 @@ public final class RecipeExportService implements AutoCloseable {
     }, worker);
   }
 
+  public CompletableFuture<ExportWorkspace> setDismissed(final Path project,
+      final List<dev.recipeeditor.recipeengine.editor.RecipeChange> changes, final boolean dismiss) {
+    final var selected = List.copyOf(changes);
+    return CompletableFuture.supplyAsync(() -> {
+      try {
+        metadata.setDismissed(project, selected, dismiss);
+        return metadata.load(project);
+      } catch (java.io.IOException e) {
+        throw new CompletionException(e);
+      }
+    }, worker);
+  }
+
   public CompletableFuture<Void> saveProfile(final Path project, final ExportProfile profile) {
     return CompletableFuture.runAsync(() -> {
       try {

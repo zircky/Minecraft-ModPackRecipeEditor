@@ -3,6 +3,7 @@ package dev.recipeeditor.ui;
 import com.fasterxml.jackson.databind.JsonNode;
 import dev.recipeeditor.integrations.api.IntegrationContext;
 import dev.recipeeditor.integrations.gregtech.GregTechConditions;
+import dev.recipeeditor.integrations.gregtech.GregTechConditionHelp;
 import dev.recipeeditor.integrations.gregtech.GregTechIntegration;
 import dev.recipeeditor.integrations.gregtech.GregTechRecipeMapper;
 import dev.recipeeditor.integrations.gregtech.GregTechRecipeParser;
@@ -89,13 +90,34 @@ public final class GregTechRecipeEditorProvider implements RecipeEditorProvider 
     final var dialog = new Dialog<JsonNode>();
     prepare(dialog, owner, type.title());
     dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
-    final var fields = new LinkedHashMap<String, TextInputControl>();
-    final var layout = new VBox(8);
+    final var fields = new LinkedHashMap<String, javafx.beans.value.ObservableValue<String>>();
+    final var help = GregTechConditionHelp.forType(type);
+    final var description = new Label(help.description());
+    description.setWrapText(true);
+    final var hints = new Label(help.parameters());
+    hints.setWrapText(true);
+    final var layout = new VBox(8, description, hints);
+    layout.setPrefWidth(470);
     for (final var field : type.fields()) {
       final var input = new TextField(original == null ? "" : conditions.display(field, original.get(field.key())));
       input.setAccessibleText(field.label());
-      fields.put(field.key(), input);
       layout.getChildren().add(new Label(field.label()));
+      if (type.id().equals("cleanroom")) {
+        final var choices = cleanrooms(context);
+        final var select = new ComboBox<String>(javafx.collections.FXCollections.observableArrayList(choices.keySet()));
+        final String current = input.getText();
+        if (!current.isBlank() && !choices.containsKey(current)) select.getItems().add(current);
+        select.setConverter(new javafx.util.StringConverter<>() {
+          @Override public String toString(final String id) { return id == null ? "" : choices.getOrDefault(id, id); }
+          @Override public String fromString(final String label) { return label; }
+        });
+        select.setAccessibleText(field.label());
+        select.setValue(current.isBlank() ? select.getItems().getFirst() : current);
+        fields.put(field.key(), select.valueProperty());
+        layout.getChildren().add(select);
+        continue;
+      }
+      fields.put(field.key(), input.textProperty());
       if (field.kind() == GregTechConditions.Kind.ADJACENT) {
         final var kind = type.id().equals("adjacent_fluid") ? ResourceKind.FLUID : ResourceKind.BLOCK;
         final var pick = new Button("Choose…");
@@ -107,26 +129,70 @@ public final class GregTechRecipeEditorProvider implements RecipeEditorProvider 
         layout.getChildren().add(new HBox(8, input, pick));
       } else layout.getChildren().add(input);
     }
-    final var reverse = new CheckBox(type.id().equals("daytime") ? "Night" : "Invert condition");
+    final var reverse = new CheckBox("Invert condition");
     reverse.setSelected(original != null && original.path("reverse").asBoolean());
-    if (type.inverted()) layout.getChildren().add(reverse);
+    final var time = new ComboBox<>(javafx.collections.FXCollections.observableArrayList("Day", "Night"));
+    time.setValue(reverse.isSelected() ? "Night" : "Day");
+    if (type.id().equals("daytime")) {
+      reverse.selectedProperty().bind(time.valueProperty().isEqualTo("Night"));
+      layout.getChildren().add(time);
+    } else if (type.inverted()) layout.getChildren().add(reverse);
+    final var emitter = new dev.recipeeditor.exporters.GregTechConditionPreview();
+    final var installed = context.integration().mods().keySet();
+    final var example = new Label(emitter.render(conditions.condition(type, help.example(), false), installed));
+    example.setWrapText(true);
+    final var generated = new Label();
+    generated.setWrapText(true);
     final var error = new Label();
     error.setWrapText(true);
-    layout.getChildren().add(error);
+    error.getStyleClass().add("validation-error");
+    layout.getChildren().addAll(new Label("KubeJS example (GTCEu 7.5.3)"), example,
+        new Label("Generated JavaScript"), generated, error);
     dialog.getDialogPane().setContent(layout);
     final var result = new java.util.concurrent.atomic.AtomicReference<JsonNode>();
-    dialog.getDialogPane().lookupButton(ButtonType.OK).addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
+    final var ok = dialog.getDialogPane().lookupButton(ButtonType.OK);
+    final Runnable validate = () -> {
       try {
         final var values = new LinkedHashMap<String, String>();
-        fields.forEach((key, input) -> values.put(key, input.getText()));
-        result.set(conditions.condition(type, values, reverse.isSelected()));
+        fields.forEach((key, input) -> values.put(key, input.getValue()));
+        final var condition = conditions.condition(type, values, reverse.isSelected());
+        generated.setText(emitter.render(condition, installed));
+        result.set(condition);
+        error.setText("");
+        ok.setDisable(false);
       } catch (IllegalArgumentException invalid) {
+        generated.setText("");
+        result.set(null);
         error.setText(invalid.getMessage());
-        event.consume();
+        ok.setDisable(true);
       }
-    });
+    };
+    fields.values().forEach(field -> field.addListener((observable, before, after) -> validate.run()));
+    reverse.selectedProperty().addListener((observable, before, after) -> validate.run());
+    validate.run();
     dialog.setResultConverter(button -> button == ButtonType.OK ? result.get() : null);
     dialog.showAndWait().ifPresent(commit);
+  }
+
+  private java.util.Map<String, String> cleanrooms(final RecipeEditorContext context) {
+    final var result = new LinkedHashMap<String, String>();
+    final String captured = context.machineMetadata().get("gt.presentation.cleanrooms");
+    if (captured != null) {
+      try {
+        com.google.gson.JsonParser.parseString(captured).getAsJsonObject().entrySet().stream()
+            .sorted(java.util.Map.Entry.comparingByKey()).forEach(entry -> {
+              if (entry.getValue().isJsonPrimitive() && entry.getValue().getAsJsonPrimitive().isString())
+                result.put(entry.getKey(), entry.getValue().getAsString());
+            });
+      } catch (RuntimeException invalid) {
+        result.clear();
+      }
+    }
+    if (result.isEmpty()) {
+      result.put("cleanroom", "Cleanroom");
+      result.put("sterile_cleanroom", "Sterile Cleanroom");
+    }
+    return result;
   }
 
   private void prepare(final Dialog<?> dialog, final javafx.stage.Window owner, final String title) {

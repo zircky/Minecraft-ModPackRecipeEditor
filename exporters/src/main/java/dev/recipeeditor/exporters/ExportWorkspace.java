@@ -6,10 +6,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-public record ExportWorkspace(List<ExportProfile> profiles, List<ExportManifest> manifests, String selectedProfileId) {
+public record ExportWorkspace(List<ExportProfile> profiles, List<ExportManifest> manifests, String selectedProfileId,
+                              Map<String, String> dismissedRevisions) {
   public ExportWorkspace {
     profiles = List.copyOf(profiles);
     manifests = List.copyOf(manifests);
+    dismissedRevisions = Map.copyOf(dismissedRevisions);
+  }
+
+  public ExportWorkspace(final List<ExportProfile> profiles, final List<ExportManifest> manifests,
+                         final String selectedProfileId) {
+    this(profiles, manifests, selectedProfileId, Map.of());
+  }
+
+  public boolean dismissed(final dev.recipeeditor.recipeengine.editor.RecipeChange change) {
+    return ExportManifest.revision(change).equals(dismissedRevisions.get(change.id().toString()));
   }
 
   public ExportWorkspace(final List<ExportProfile> profiles, final List<ExportManifest> manifests) {

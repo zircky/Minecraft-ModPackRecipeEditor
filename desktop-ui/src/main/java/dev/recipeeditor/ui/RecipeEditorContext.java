@@ -9,5 +9,11 @@ import java.util.function.BiConsumer;
 
 public record RecipeEditorContext(RecipeDefinition recipe, IntegrationContext integration,
                                   DiscoveryResult discovery, String language,
-                                  BiConsumer<Integer, JsonNode> changeCondition) {
+                                  BiConsumer<Integer, JsonNode> changeCondition,
+                                  java.util.Map<String, String> machineMetadata) {
+  public RecipeEditorContext(final RecipeDefinition recipe, final IntegrationContext integration,
+                             final DiscoveryResult discovery, final String language,
+                             final BiConsumer<Integer, JsonNode> changeCondition) {
+    this(recipe, integration, discovery, language, changeCondition, java.util.Map.of());
+  }
 }

@@ -37,7 +37,6 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
   private final Button saveButton = new Button("Save recipe");
   private final FlowPane actions = new FlowPane(8, 6);
   private final PauseTransition debounce = new PauseTransition(Duration.millis(300));
-  private final PauseTransition propertyDebounce = new PauseTransition(Duration.millis(500));
   private final boolean creating;
   private RecipeEditPreview preview;
   private final Map<String, String> pendingAdvanced = new LinkedHashMap<>();
@@ -50,6 +49,8 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
   private final TextField migrationId = new TextField();
   private long validationSequence;
   private boolean migrationSaved;
+  private final java.util.prefs.Preferences preferences = java.util.prefs.Preferences.userNodeForPackage(RecipeEditorSidebar.class);
+  private boolean durationSeconds = preferences.getBoolean("gregTechDurationSeconds", false);
   private Runnable saved = () -> {
   };
   private Runnable cancelled = () -> {
@@ -153,7 +154,6 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       }
     });
     debounce.setOnFinished(e -> validateDraft());
-    propertyDebounce.setOnFinished(e -> commitMachineProperties());
     validateDraft();
   }
 
@@ -198,7 +198,6 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
   public void close() {
     alive = false;
     debounce.stop();
-    propertyDebounce.stop();
     textures.close();
   }
 
@@ -331,11 +330,17 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
         visual.getChildren().add(new VBox(5, new Label("Target ID · namespace:" + selected.path() + "/name"), migrationId));
       }
       visual.getChildren().add(machineProperties(draft));
-      advanced.getChildren().add(modEditor.createEditor(new RecipeEditorContext(draft, integration, discovery, language, this::changeCondition)));
+      advanced.getChildren().add(modEditor.createEditor(new RecipeEditorContext(draft, integration, discovery, language,
+          this::changeCondition, target.map(GregTechMachineCatalog.Machine::metadata).orElse(Map.of()))));
       final var data = new GregTechRecipeMapper().object(draft.rawJson()).path("data");
       machineProperty(advanced, "Blast temperature (K)", "/data/ebf_temp", data.path("ebf_temp"));
       if (selected.namespace().equals("gtceu") && selected.path().equals("fusion_reactor"))
         machineProperty(advanced, "Fusion start energy (EU)", "/data/eu_to_start", data.path("eu_to_start"));
+      return;
+    }
+    final var schema = dev.recipeeditor.integrations.ModdedRecipeSchema.editable(value.validation().recipe(), integration);
+    if (schema.isPresent()) {
+      renderModdedRecipe(value.validation().recipe(), schema.get());
       return;
     }
     if (!value.visualSupported()) {
@@ -365,6 +370,50 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     }
     visual.getChildren().add(new Label("No visual adapter for this recipe. Inspect Raw JSON."));
     renderAdvancedFields(value);
+  }
+
+  private void renderModdedRecipe(final RecipeDefinition recipe, final dev.recipeeditor.integrations.ModdedRecipeSchema schema) {
+    layoutResolver.resolve(recipe).ifPresent(layout -> {
+      final var view = new RecipeLayoutRenderer(layout, discovery, textures, slotSize, language,
+          RecipeLayoutRenderer.Mode.VIEWER, null);
+      configureSchemaSlots(view, (group, index) -> chooseSchemaSlot(schema, group, index));
+      visual.getChildren().add(view);
+    });
+    final var values = forms.fields(recipe.rawJson());
+    for (final String property : schema.numericProperties()) {
+      final var input = new TextField(values.get(property));
+      final var apply = new Button("Apply");
+      final String label = property.equals("cookingtime") ? "Cooking time (ticks)" : "Energy";
+      input.setAccessibleText(label);
+      final Runnable commit = () -> patch(text -> schema.replaceProperty(text, property, Integer.parseInt(input.getText().strip())));
+      input.setOnAction(event -> commit.run());
+      apply.setOnAction(event -> commit.run());
+      advanced.getChildren().add(new HBox(8, new Label(label), input, apply));
+    }
+  }
+
+  static void configureSchemaSlots(final RecipeLayoutRenderer view, final java.util.function.BiConsumer<String, Integer> edit) {
+    view.machineSlots((slot, address) -> {
+      if (address.group().equals("ingredients") || address.group().equals("result"))
+        slot.editable(() -> edit.accept(address.group(), address.index()), null);
+    });
+  }
+
+  void chooseSchemaSlot(final dev.recipeeditor.integrations.ModdedRecipeSchema schema, final String group, final int index) {
+    final var json = new GregTechRecipeMapper().object(raw.getText());
+    final boolean output = group.equals("result");
+    final var initial = output ? json.path("result") : json.path("ingredients").path(index);
+    if (!output && (!initial.isObject() || initial.size() != 1
+        || !initial.path("item").isTextual() && !initial.path("tag").isTextual())) {
+      issues.setText("Use Raw JSON to edit this specialized ingredient.");
+      return;
+    }
+    final String initialJson = output ? "{\"item\":\"" + initial.path("id").asText() + "\",\"count\":"
+        + initial.path("count").asInt() + "}" : initial.toString();
+    new IngredientPicker(getScene().getWindow(), discovery, ResourceKind.ITEM, !output, output, initialJson, language)
+        .showAndWait().ifPresent(selection -> patch(text -> output
+            ? schema.replaceOutput(text, selection.id(), selection.amount())
+            : schema.replaceInput(text, index, selection.json())));
   }
 
   private void renderAdvancedFields(final RecipeEditPreview value) {
@@ -403,7 +452,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     final var root = new GregTechRecipeMapper().object(recipe.rawJson());
     final var fields = new VBox(6, new Label("Recipe Properties"));
     machineProperties.clear();
-    machineProperty(fields, "Duration (ticks)", "/duration", root.at("/duration"));
+    durationProperty(fields, root.at("/duration"));
     final var energy = root.at("/tickInputs/eu/0/content");
     if (root.at("/tickInputs/eu").size() == 1) {
       if (energy.isIntegralNumber()) machineProperty(fields, "Energy (EU/t)", "/tickInputs/eu/0/content", energy);
@@ -428,13 +477,69 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     machineProperties.add(pointer);
     final var field = new TextField(pendingAdvanced.getOrDefault("GT" + pointer, value.asText()));
     field.setAccessibleText(label);
-    field.textProperty().addListener((observable, before, after) -> {
-      pendingAdvanced.put("GT" + pointer, after);
-      saveButton.setDisable(true);
-      state.setText("Checking recipe properties…");
-      propertyDebounce.playFromStart();
-    });
+    field.textProperty().addListener((observable, before, after) -> bufferMachineProperty(pointer, after));
+    commitOnExit(field);
     fields.getChildren().add(new HBox(8, new Label(label), field));
+  }
+
+  private void durationProperty(final VBox fields, final com.fasterxml.jackson.databind.JsonNode value) {
+    if (!value.isIntegralNumber()) return;
+    final String pointer = "/duration";
+    machineProperties.add(pointer);
+    final var units = new ComboBox<>(javafx.collections.FXCollections.observableArrayList("Ticks", "Seconds"));
+    units.setValue(durationSeconds ? "Seconds" : "Ticks");
+    final var field = new TextField(durationDisplay(value.asText()));
+    final var formatting = new javafx.beans.property.SimpleBooleanProperty();
+    field.setAccessibleText("Duration");
+    units.setAccessibleText("Duration unit");
+    field.textProperty().addListener((observable, before, after) -> {
+      if (formatting.get()) return;
+      bufferMachineProperty(pointer, durationSeconds ? durationTicks(after) : after);
+    });
+    units.valueProperty().addListener((observable, before, after) -> {
+      final String ticks = pendingAdvanced.getOrDefault("GT" + pointer, value.asText());
+      durationSeconds = "Seconds".equals(after);
+      preferences.putBoolean("gregTechDurationSeconds", durationSeconds);
+      formatting.set(true);
+      try {
+        field.setText(durationDisplay(ticks));
+      } finally {
+        formatting.set(false);
+      }
+    });
+    commitOnExit(field);
+    fields.getChildren().add(new HBox(8, new Label("Duration"), field, units));
+  }
+
+  private String durationDisplay(final String ticks) {
+    if (!durationSeconds) return ticks;
+    try {
+      return new java.math.BigDecimal(ticks).divide(java.math.BigDecimal.valueOf(20)).stripTrailingZeros().toPlainString();
+    } catch (NumberFormatException invalid) {
+      return ticks;
+    }
+  }
+
+  private String durationTicks(final String seconds) {
+    try {
+      return Integer.toString(new java.math.BigDecimal(seconds.strip()).multiply(java.math.BigDecimal.valueOf(20)).intValueExact());
+    } catch (IllegalArgumentException | ArithmeticException invalid) {
+      return "";
+    }
+  }
+
+  private void bufferMachineProperty(final String pointer, final String value) {
+    if (!alive) return;
+    pendingAdvanced.put("GT" + pointer, value);
+    saveButton.setDisable(true);
+    state.setText("Press Enter or leave the field to apply the property.");
+  }
+
+  private void commitOnExit(final TextField field) {
+    field.setOnAction(event -> commitMachineProperties());
+    field.focusedProperty().addListener((observable, before, after) -> {
+      if (!after && alive && field.getScene() != null) commitMachineProperties();
+    });
   }
 
   private void commitMachineProperties() {
@@ -446,10 +551,13 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
         final long number = Long.parseLong(value.strip());
         final boolean energy = pointer.endsWith("/voltage") || pointer.contains("/eu/0/content") && pointer.endsWith("/content")
             || pointer.equals("/data/eu_to_start");
-        if (number < (energy ? 0 : 1)) throw new IllegalArgumentException("out of range");
+        if (number < (energy ? 0 : 1) || pointer.equals("/duration") && number > Integer.MAX_VALUE)
+          throw new IllegalArgumentException("out of range");
         changes.put(pointer, Long.toString(number));
       } catch (IllegalArgumentException invalid) {
-        issues.setText("Enter a valid integer for " + pointer);
+        issues.setText(pointer.equals("/duration") && durationSeconds
+            ? "Duration must be positive and exactly representable in ticks. Use steps of 0.05 seconds."
+            : "Enter a valid integer for " + pointer);
         return;
       }
     }
@@ -463,7 +571,9 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       for (final var field : changes.entrySet()) changed = editing.replace(changed, field.getKey(), field.getValue());
       return changed;
     }, changed -> {
-      if (!alive || revision != session.revision()) return;
+      if (!alive || revision != session.revision()
+          || changes.keySet().stream().anyMatch(pointer -> !Objects.equals(
+              pendingAdvanced.get("GT" + pointer), pending.get("GT" + pointer)))) return;
       changes.keySet().forEach(pointer -> pendingAdvanced.remove("GT" + pointer, pending.get("GT" + pointer)));
       raw.setText(changed);
       if (current.equals(changed)) validateDraft();
@@ -649,6 +759,8 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     if (recipe == null) return true;
     if (recipe.type().displayId().startsWith("gtceu:"))
       return new GregTechIntegration().capabilities(integration).enabled("Visual Editing");
+    if (recipe.type().displayId().equals("ad_astra:alloying"))
+      return dev.recipeeditor.integrations.ModdedRecipeSchema.editable(recipe, integration).isPresent();
     return recipe.type().location().flatMap(new dev.recipeeditor.integrations.ProjectRecipeAdapters().registry()::find).map(adapter -> adapter.capabilities(recipe).supports(dev.recipeeditor.integrations.api.RecipeTypeCapabilities.Feature.CAN_EDIT)).orElse(true);
   }
 
