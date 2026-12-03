@@ -1,5 +1,8 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.recipeengine.RecipeSlotContent;
+import dev.recipeeditor.recipeengine.RecipeSlotState;
+
 import dev.recipeeditor.recipeengine.DiscoveryResult;
 import dev.recipeeditor.registry.ResourceKind;
 import dev.recipeeditor.registry.TextureResourceService;
@@ -45,10 +48,13 @@ public final class RecipeSlotView extends ToggleButton {
     final var candidates = selection.candidates();
     final boolean tag = content.kind() == RecipeSlotContent.Kind.TAG;
     final boolean multiple = content.kind() == RecipeSlotContent.Kind.ALTERNATIVES;
-    final boolean predicate = content.kind() == RecipeSlotContent.Kind.DIFFERENCE;
+    final boolean difference = content.kind() == RecipeSlotContent.Kind.DIFFERENCE;
+    final boolean intersection = content.kind() == RecipeSlotContent.Kind.INTERSECTION;
+    final boolean predicate = difference || intersection;
     baseState = content.state() == RecipeSlotState.FILLED && candidates.isEmpty() ? RecipeSlotState.UNKNOWN : content.state();
     final var names = new ResourceBrowserViewModel(discovery.registry());
-    final String heading = tag ? "Tag #" + content.id() : predicate ? "Ingredient difference" :
+    final String heading = tag ? "Tag #" + content.id() : difference ? "Ingredient difference" :
+        intersection ? "Ingredient intersection" :
         candidates.isEmpty() ? content.kind().name() : names.displayName(candidates.getFirst().entry(), language);
     final var details = new StringBuilder(heading).append("\nAmount: ").append(content.amount());
     if (tagKind == ResourceKind.FLUID) details.append(" mB");
@@ -57,8 +63,9 @@ public final class RecipeSlotView extends ToggleButton {
     else if (content.id() != null) details.append("\nResource ID: ").append(content.id());
     if (!content.nbt().isBlank()) details.append("\nNBT: ").append(variantSummary(content.nbt()));
     if (!content.components().isBlank()) details.append("\nData components: ").append(variantSummary(content.components()));
-    if (predicate) details.append("\nBase: ").append(ingredientId(content.alternatives().getFirst()))
+    if (difference) details.append("\nBase: ").append(ingredientId(content.alternatives().getFirst()))
         .append("\nExcluded: ").append(ingredientId(content.alternatives().getLast()));
+    if (intersection) content.alternatives().forEach(child -> details.append("\nRequired: ").append(ingredientId(child)));
     if (tag || predicate || multiple) {
       details.append("\nAccepted indexed members: ").append(candidates.size());
       if (!selection.resolved()) details.append("\nTag or ingredient could not be fully resolved");

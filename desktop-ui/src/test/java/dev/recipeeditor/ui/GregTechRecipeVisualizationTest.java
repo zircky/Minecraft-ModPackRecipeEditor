@@ -1,5 +1,8 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.recipeengine.RecipeSlotContent;
+import dev.recipeeditor.recipeengine.RecipeSlotState;
+
 import com.google.gson.JsonParser;
 import dev.recipeeditor.companionclient.RecipeMergeService;
 import dev.recipeeditor.companionprotocol.RuntimeData;

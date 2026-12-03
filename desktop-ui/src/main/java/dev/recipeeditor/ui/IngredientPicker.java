@@ -1,5 +1,7 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.recipeengine.RecipeSlotContent;
+
 import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.integrations.gregtech.GregTechSlotChance;
 import dev.recipeeditor.recipeengine.DiscoveryResult;

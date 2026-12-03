@@ -1,4 +1,4 @@
-package dev.recipeeditor.ui;
+package dev.recipeeditor.integrations.gregtech;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -7,28 +7,25 @@ import dev.recipeeditor.companionprotocol.RuntimeData;
 import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.core.importing.ImportDiagnostic;
 import dev.recipeeditor.core.importing.ScanStatus;
-import dev.recipeeditor.integrations.gregtech.GregTechCircuit;
 import dev.recipeeditor.recipeengine.*;
 import dev.recipeeditor.recipeengine.RecipeMachineLayout.*;
 
 import java.util.*;
 
-/**
- * Read-only projection of GTCEu codec content with optional captured machine geometry.
- */
-final class GregTechRecipeVisualization {
-  boolean supports(final RuntimeData.Recipe recipe) {
+/** Normalizes observed GTCEu definitions for the shared recipe renderer. */
+public final class GregTechRecipeVisualization {
+  public boolean supports(final RuntimeData.Recipe recipe) {
     return recipe.adapter().startsWith("gtceu-") || recipe.serializer().equals("gtceu:machine")
         || recipe.runtimeClass().equals("com.gregtechceu.gtceu.api.recipe.GTRecipe");
   }
 
-  Optional<RecipeDefinition> project(final ResourceLocation id, final RuntimeData.Recipe observed,
+  public Optional<RecipeDefinition> project(final ResourceLocation id, final RuntimeData.Recipe observed,
                                      final JsonObject state, final RecipeSource source, final GregTechPresentation presentation) {
     if (!supports(observed) || observed.type().equals("UNKNOWN")) return Optional.empty();
     return project(id, observed.type(), state, source, presentation);
   }
 
-  Optional<RecipeDefinition> project(final ResourceLocation id, final String type, final JsonObject state,
+  public Optional<RecipeDefinition> project(final ResourceLocation id, final String type, final JsonObject state,
                                      final RecipeSource source, final GregTechPresentation presentation) {
     final var payload = object(state.get("codecPayload")).orElse(state);
     final var captured = object(state.get("visualPayload")).orElseGet(JsonObject::new);
@@ -65,8 +62,10 @@ final class GregTechRecipeVisualization {
           try {
             final var content = object(entry).orElseThrow();
             final var value = content.get("content");
-            final var circle = fluid ? OptionalInt.empty() : circuit(value);
-            final var json = circle.isPresent() ? circuitPreview(circle.getAsInt()) : slot(value, fluid, 0);
+            final boolean sized = sized(value, fluid);
+            final var circle = fluid ? OptionalInt.empty() : circuit(sized ? value.getAsJsonObject().get("ingredient") : value);
+            final var json = circle.isPresent() ? circuitPreview(circle.getAsInt(), sized && !value.getAsJsonObject().has("type"))
+                : slot(value, fluid, 0);
             final var typed = RecipeSlotContent.parse(json.toString());
             if (typed.state() == RecipeSlotState.UNKNOWN || typed.state() == RecipeSlotState.INVALID) {
               throw new IllegalArgumentException("Unresolved slot");
@@ -78,7 +77,10 @@ final class GregTechRecipeVisualization {
             slots.add(new Slot(fluid ? SlotKind.FLUID : SlotKind.ITEM, label, json.toString(), index - 1, annotation,
                 circle.isPresent() ? Integer.toString(circle.getAsInt()) : "",
                 chance.badge()));
-            final var ingredient = circle.isPresent() ? new IngredientDefinition.Custom(GregTechCircuit.TYPE, value.toString()) : ingredient(typed, fluid, 0);
+            final var ingredient = switch (typed.kind()) {
+              case INTERSECTION -> new IngredientDefinition.Custom("neoforge:intersection", value.toString());
+              default -> circle.isPresent() ? new IngredientDefinition.Custom(GregTechCircuit.TYPE, value.toString()) : ingredient(typed, fluid, 0);
+            };
             if (input) inputs.add(ingredient);
             else {
               final var details = content.deepCopy();
@@ -92,7 +94,11 @@ final class GregTechRecipeVisualization {
                 for (final String field : List.of("chance", "maxChance", "tierChanceBoost", "outputRole", "outputChanceLogic"))
                   if (details.has(field)) stack.add(field, details.get(field));
                 outputs.add(new RecipeOutput.Fixed(typed.id(), Math.toIntExact(typed.amount()), false, stack.toString()));
-              } else outputs.add(new RecipeOutput.Capability(capability, ingredient, details.toString()));
+              } else {
+                // Use the normalized stack for grouping. The complete serializer payload remains on RecipeDefinition.
+                details.add("content", json);
+                outputs.add(new RecipeOutput.Capability(capability, ingredient, details.toString()));
+              }
             }
           } catch (IllegalArgumentException | IllegalStateException | NoSuchElementException |
                    ArithmeticException invalid) {
@@ -127,13 +133,17 @@ final class GregTechRecipeVisualization {
   private OptionalInt circuit(final JsonElement value) {
     if (object(value).filter(node -> node.has("type") && node.get("type").isJsonPrimitive()
         && GregTechCircuit.TYPE.equals(node.get("type").getAsString())).isEmpty()) return OptionalInt.empty();
-    return new GregTechCircuit().configuration(new dev.recipeeditor.integrations.gregtech.GregTechRecipeMapper().object(value.toString()));
+    return new GregTechCircuit().configuration(new GregTechRecipeMapper().object(value.toString()));
   }
 
-  private JsonObject circuitPreview(final int configuration) {
+  private JsonObject circuitPreview(final int configuration, final boolean components) {
     final var visual = new JsonObject();
     visual.addProperty("item", GregTechCircuit.PREVIEW_ITEM);
-    visual.addProperty("nbtSnbt", "{Configuration:" + configuration + "}");
+    if (components) {
+      final var patch = new JsonObject();
+      patch.addProperty("gtceu:circuit_config", configuration);
+      visual.add("components", patch);
+    } else visual.addProperty("nbtSnbt", "{Configuration:" + configuration + "}");
     return visual;
   }
 
@@ -146,9 +156,8 @@ final class GregTechRecipeVisualization {
     }
     if (!value.isJsonObject()) return reference(value, fluid);
     final var original = value.getAsJsonObject();
-    if (original.has("ingredient") && original.has("count") && !fluid
-        && original.has("type") && original.get("type").getAsString().equals("gtceu:sized"))
-      return quantity(slot(original.get("ingredient"), false, depth + 1), "count", original);
+    if (sized(original, fluid))
+      return quantity(slot(original.get("ingredient"), fluid, depth + 1), fluid ? "amount" : "count", original);
     if (fluid && original.has("value") && original.has("amount")) {
       final var raw = original.get("value");
       if (!raw.isJsonArray()) return quantity(reference(raw, true), "amount", original);
@@ -159,12 +168,32 @@ final class GregTechRecipeVisualization {
     return reference(value, fluid);
   }
 
+  private boolean sized(final JsonElement value, final boolean fluid) {
+    return object(value).filter(wrapper -> wrapper.has("ingredient") && wrapper.has(fluid ? "amount" : "count")
+        && (fluid ? !wrapper.has("type") : !wrapper.has("type")
+            || new com.google.gson.JsonPrimitive("gtceu:sized").equals(wrapper.get("type")))).isPresent();
+  }
+
   private JsonObject reference(final JsonElement value, final boolean fluid) {
     final var result = new JsonObject();
     if (value.isJsonObject()) {
       final var object = value.getAsJsonObject();
-      if (object.has("type") && (fluid || !object.get("type").getAsString().equals("forge:nbt")
-          || !object.has("item"))) throw new IllegalArgumentException("Specialized ingredient codec");
+      if (object.has("type")) {
+        final var type = object.get("type");
+        if (!fluid && new com.google.gson.JsonPrimitive("neoforge:intersection").equals(type))
+          return object.deepCopy();
+        if (!fluid && new com.google.gson.JsonPrimitive("neoforge:components").equals(type)
+            && object.has("items") && object.get("items").isJsonPrimitive()
+            && object.get("items").getAsJsonPrimitive().isString()
+            && !object.get("items").getAsString().startsWith("#")
+            && object.has("components") && object.get("components").isJsonObject()) {
+          result.add("item", object.get("items"));
+          result.add("components", object.get("components"));
+          return result;
+        }
+        if (fluid || !new com.google.gson.JsonPrimitive("forge:nbt").equals(type) || !object.has("item"))
+          throw new IllegalArgumentException("Specialized ingredient codec");
+      }
       for (final String key : List.of(fluid ? "fluid" : "item", "tag", "nbt", "nbtSnbt", "count", "amount", "components"))
         if (object.has(key)) result.add(key, object.get(key));
     } else if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {

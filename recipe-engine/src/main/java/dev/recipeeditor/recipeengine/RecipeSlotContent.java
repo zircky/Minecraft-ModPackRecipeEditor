@@ -1,4 +1,4 @@
-package dev.recipeeditor.ui;
+package dev.recipeeditor.recipeengine;
 
 import dev.recipeeditor.core.ResourceLocation;
 
@@ -8,13 +8,13 @@ import java.util.Locale;
 import java.util.Objects;
 
 /**
- * Desktop DTO; chemical references are deliberately distinct from fluids.
+ * Canonical slot value; chemical references are deliberately distinct from fluids.
  */
 public record RecipeSlotContent(Kind kind, ResourceLocation id, long amount, List<RecipeSlotContent> alternatives,
                                 RecipeSlotState state, String nbt, String components) {
   private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
 
-  public enum Kind {EMPTY, ITEM, BLOCK, FLUID, CHEMICAL, TAG, ALTERNATIVES, DIFFERENCE, UNKNOWN}
+  public enum Kind {EMPTY, ITEM, BLOCK, FLUID, CHEMICAL, TAG, ALTERNATIVES, DIFFERENCE, INTERSECTION, UNKNOWN}
 
   public RecipeSlotContent(final Kind kind, final ResourceLocation id, final long amount, final List<RecipeSlotContent> alternatives, final RecipeSlotState state) {
     this(kind, id, amount, alternatives, state, "");
@@ -40,7 +40,7 @@ public record RecipeSlotContent(Kind kind, ResourceLocation id, long amount, Lis
     }
   }
 
-  static RecipeSlotContent parseResult(final String json) {
+  public static RecipeSlotContent parseResult(final String json) {
     if (json.isBlank()) return parse(json);
     try {
       final var node = JSON.readTree(json);
@@ -79,6 +79,12 @@ public record RecipeSlotContent(Kind kind, ResourceLocation id, long amount, Lis
       final var base = read(node.path("base"), depth + 1);
       final var subtracted = read(node.path("subtracted"), depth + 1);
       return new RecipeSlotContent(Kind.DIFFERENCE, null, amount, List.of(base, subtracted), RecipeSlotState.FILLED);
+    }
+    if (node.path("type").asText().equals("neoforge:intersection") && node.path("children").isArray()) {
+      final var children = new ArrayList<RecipeSlotContent>();
+      for (final var child : node.path("children")) children.add(read(child, depth + 1));
+      return new RecipeSlotContent(Kind.INTERSECTION, null, amount, children,
+          children.size() < 2 ? RecipeSlotState.INVALID : RecipeSlotState.FILLED);
     }
     if (node.path("type").asText().equals("neoforge:components") && node.path("items").isTextual()) {
       final String items = node.path("items").textValue();

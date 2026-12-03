@@ -1,5 +1,7 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.recipeengine.RecipeSlotContent;
+
 import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.recipeengine.IngredientDefinition;
 import dev.recipeeditor.recipeengine.RecipeDefinition;
@@ -54,7 +56,7 @@ public final class RecipeDisplayNameResolver {
         .orElseGet(() -> fallback(recipe, language));
     final String type = recipe.type().displayId();
     final String machine = typeName(type, language);
-    return new Display(name.equals(type) ? machine : name, categoryName(type, language), machine, output, Math.max(0, recipe.outputs().size() - 1));
+    return new Display(name, categoryName(type, language), machine, output, Math.max(0, recipe.outputs().size() - 1));
   }
 
   String typeName(final String type, final String language) {

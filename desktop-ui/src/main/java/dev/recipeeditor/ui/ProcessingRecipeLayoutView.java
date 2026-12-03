@@ -1,5 +1,8 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.recipeengine.RecipeSlotContent;
+import dev.recipeeditor.recipeengine.RecipeSlotState;
+
 import dev.recipeeditor.recipeengine.DiscoveryResult;
 import dev.recipeeditor.recipeengine.RecipeMachineLayout;
 import dev.recipeeditor.recipeengine.RecipeMachineLayout.*;
@@ -86,7 +89,8 @@ final class ProcessingRecipeLayoutView extends VBox {
       directions.put(group.label(), group.direction());
     }
     for (final var position : geometry.slots()) {
-      final boolean output = directions.get(position.group()) == Direction.OUTPUT;
+      final boolean output = directions.get(position.group()) == Direction.OUTPUT
+          || !directions.containsKey(position.group()) && position.group().endsWith(" outputs");
       final var slots = indexed.get(position.group());
       final var value = slots == null ? null : slots.remove(position.index());
       final var kind = position.group().startsWith("Fluid ") ? SlotKind.FLUID : SlotKind.ITEM;

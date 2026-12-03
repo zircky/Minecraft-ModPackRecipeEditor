@@ -1,5 +1,8 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.recipeengine.RecipeSlotContent;
+import dev.recipeeditor.recipeengine.RecipeSlotState;
+
 import dev.recipeeditor.core.ResourceLocation;
 import org.junit.jupiter.api.Test;
 

@@ -1,5 +1,7 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.recipeengine.RecipeSlotContent;
+
 import dev.recipeeditor.registry.TextureResourceService;
 import dev.recipeeditor.ui.rendering.InventoryPreviewProvider;
 import javafx.scene.Scene;

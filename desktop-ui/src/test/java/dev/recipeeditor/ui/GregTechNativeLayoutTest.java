@@ -1,5 +1,9 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.recipeengine.RecipeSlotContent;
+import dev.recipeeditor.integrations.gregtech.GregTechRecipeVisualization;
+import dev.recipeeditor.integrations.gregtech.GregTechPresentation;
+
 import com.google.gson.JsonParser;
 import dev.recipeeditor.companionclient.RuntimeSnapshotService;
 import dev.recipeeditor.companionprotocol.RuntimeData;

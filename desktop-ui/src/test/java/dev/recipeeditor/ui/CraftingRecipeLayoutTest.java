@@ -1,5 +1,7 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.recipeengine.RecipeSlotContent;
+
 import dev.recipeeditor.integrations.Vanilla1201Parsers;
 import dev.recipeeditor.recipeengine.RecipeSource;
 import dev.recipeeditor.recipeengine.editor.*;

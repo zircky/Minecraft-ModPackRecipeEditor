@@ -1,0 +1,334 @@
+[
+  {
+    "id": "gtceu:alloy_blast_smelter/battery_alloy",
+    "type": "gtceu:alloy_blast_smelter",
+    "serializer": "gtceu:alloy_blast_smelter",
+    "runtimeClass": "com.gregtechceu.gtceu.api.recipe.GTRecipe",
+    "adapter": "neoforge-1.21.1-codec",
+    "status": "PARTIALLY_SUPPORTED",
+    "properties": {
+      "codecPayload": {
+        "category": "gtceu:alloy_blast_smelter",
+        "duration": 187,
+        "data": {
+          "ebf_temp": 660
+        },
+        "type": "gtceu:alloy_blast_smelter",
+        "inputs": {
+          "gtceu:item": [
+            {
+              "content": {
+                "ingredient": {
+                  "tag": "c:dusts/lead"
+                },
+                "count": 4
+              }
+            },
+            {
+              "content": {
+                "ingredient": {
+                  "tag": "c:dusts/antimony"
+                },
+                "count": 1
+              }
+            },
+            {
+              "content": {
+                "ingredient": {
+                  "configuration": 5,
+                  "type": "gtceu:circuit"
+                },
+                "count": 1
+              },
+              "chance": 0
+            }
+          ]
+        },
+        "outputs": {
+          "gtceu:fluid": [
+            {
+              "content": {
+                "ingredient": {
+                  "fluid": "gtceu:battery_alloy"
+                },
+                "amount": 720
+              }
+            }
+          ]
+        },
+        "tickInputs": {
+          "gtceu:eu": [
+            {
+              "content": 16
+            }
+          ]
+        }
+      }
+    },
+    "sourceInformation": "Observed runtime recipe",
+    "diagnostics": []
+  },
+  {
+    "id": "gtceu:alloy_blast_smelter/brass",
+    "type": "gtceu:alloy_blast_smelter",
+    "serializer": "gtceu:alloy_blast_smelter",
+    "runtimeClass": "com.gregtechceu.gtceu.api.recipe.GTRecipe",
+    "adapter": "neoforge-1.21.1-codec",
+    "status": "PARTIALLY_SUPPORTED",
+    "properties": {
+      "codecPayload": {
+        "category": "gtceu:alloy_blast_smelter",
+        "duration": 300,
+        "data": {
+          "ebf_temp": 1160
+        },
+        "type": "gtceu:alloy_blast_smelter",
+        "inputs": {
+          "gtceu:item": [
+            {
+              "content": {
+                "ingredient": {
+                  "tag": "c:dusts/copper"
+                },
+                "count": 3
+              }
+            },
+            {
+              "content": {
+                "ingredient": {
+                  "tag": "c:dusts/zinc"
+                },
+                "count": 1
+              }
+            },
+            {
+              "content": {
+                "ingredient": {
+                  "configuration": 4,
+                  "type": "gtceu:circuit"
+                },
+                "count": 1
+              },
+              "chance": 0
+            }
+          ]
+        },
+        "outputs": {
+          "gtceu:fluid": [
+            {
+              "content": {
+                "ingredient": {
+                  "fluid": "gtceu:brass"
+                },
+                "amount": 576
+              }
+            }
+          ]
+        },
+        "tickInputs": {
+          "gtceu:eu": [
+            {
+              "content": 16
+            }
+          ]
+        }
+      }
+    },
+    "sourceInformation": "Observed runtime recipe",
+    "diagnostics": []
+  },
+  {
+    "id": "gtceu:autoclave/raw_crystal_chip_emerald",
+    "type": "gtceu:autoclave",
+    "serializer": "gtceu:autoclave",
+    "runtimeClass": "com.gregtechceu.gtceu.api.recipe.GTRecipe",
+    "adapter": "neoforge-1.21.1-codec",
+    "status": "PARTIALLY_SUPPORTED",
+    "properties": {
+      "codecPayload": {
+        "category": "gtceu:autoclave",
+        "duration": 12000,
+        "recipeConditions": [
+          {
+            "cleanroom": "cleanroom",
+            "type": "gtceu:cleanroom"
+          }
+        ],
+        "type": "gtceu:autoclave",
+        "inputs": {
+          "gtceu:fluid": [
+            {
+              "content": {
+                "ingredient": {
+                  "tag": "c:europium"
+                },
+                "amount": 16
+              }
+            }
+          ],
+          "gtceu:item": [
+            {
+              "content": {
+                "ingredient": {
+                  "tag": "c:exquisite_gems/emerald"
+                },
+                "count": 1
+              }
+            }
+          ]
+        },
+        "outputs": {
+          "gtceu:item": [
+            {
+              "content": {
+                "ingredient": {
+                  "item": "gtceu:raw_crystal_chip"
+                },
+                "count": 1
+              },
+              "chance": 2500
+            }
+          ]
+        },
+        "tickInputs": {
+          "gtceu:eu": [
+            {
+              "content": 320
+            }
+          ]
+        }
+      }
+    },
+    "sourceInformation": "Observed runtime recipe",
+    "diagnostics": []
+  },
+  {
+    "id": "gtceu:forge_hammer/hammer_basalt_pyrite_ore_to_crushed_ore",
+    "type": "gtceu:forge_hammer",
+    "serializer": "gtceu:forge_hammer",
+    "runtimeClass": "com.gregtechceu.gtceu.api.recipe.GTRecipe",
+    "adapter": "neoforge-1.21.1-codec",
+    "status": "PARTIALLY_SUPPORTED",
+    "properties": {
+      "codecPayload": {
+        "category": "gtceu:ore_forging",
+        "duration": 10,
+        "type": "gtceu:forge_hammer",
+        "inputs": {
+          "gtceu:item": [
+            {
+              "content": {
+                "ingredient": {
+                  "children": [
+                    {
+                      "tag": "c:ores/pyrite"
+                    },
+                    {
+                      "tag": "c:ores_in_ground/basalt"
+                    }
+                  ],
+                  "type": "neoforge:intersection"
+                },
+                "count": 1
+              }
+            }
+          ]
+        },
+        "outputs": {
+          "gtceu:item": [
+            {
+              "content": {
+                "ingredient": {
+                  "item": "gtceu:crushed_pyrite_ore"
+                },
+                "count": 2
+              }
+            }
+          ]
+        },
+        "tickInputs": {
+          "gtceu:eu": [
+            {
+              "content": 16
+            }
+          ]
+        }
+      }
+    },
+    "sourceInformation": "Observed runtime recipe",
+    "diagnostics": []
+  },
+  {
+    "id": "gtceu:assembler/assemble_sterling_silver_turbine_blade",
+    "type": "gtceu:assembler",
+    "serializer": "gtceu:assembler",
+    "runtimeClass": "com.gregtechceu.gtceu.api.recipe.GTRecipe",
+    "adapter": "neoforge-1.21.1-codec",
+    "status": "PARTIALLY_SUPPORTED",
+    "properties": {
+      "codecPayload": {
+        "category": "gtceu:assembler",
+        "duration": 200,
+        "type": "gtceu:assembler",
+        "inputs": {
+          "gtceu:item": [
+            {
+              "content": {
+                "ingredient": {
+                  "item": "gtceu:sterling_silver_turbine_blade"
+                },
+                "count": 8
+              }
+            },
+            {
+              "content": {
+                "ingredient": {
+                  "tag": "c:rods/long/magnalium"
+                },
+                "count": 1
+              }
+            }
+          ]
+        },
+        "outputs": {
+          "gtceu:item": [
+            {
+              "content": {
+                "ingredient": {
+                  "items": "gtceu:turbine_rotor",
+                  "components": {
+                    "minecraft:attribute_modifiers": {
+                      "modifiers": []
+                    },
+                    "minecraft:damage": 0,
+                    "minecraft:max_stack_size": 1,
+                    "gtceu:item_material": "gtceu:sterling_silver",
+                    "minecraft:max_damage": 24000,
+                    "minecraft:repair_cost": 0,
+                    "minecraft:rarity": "common",
+                    "minecraft:lore": [],
+                    "minecraft:enchantments": {
+                      "levels": {}
+                    }
+                  },
+                  "strict": true,
+                  "type": "neoforge:components"
+                },
+                "count": 1
+              }
+            }
+          ]
+        },
+        "tickInputs": {
+          "gtceu:eu": [
+            {
+              "content": 400
+            }
+          ]
+        }
+      }
+    },
+    "sourceInformation": "Observed runtime recipe",
+    "diagnostics": []
+  }
+]

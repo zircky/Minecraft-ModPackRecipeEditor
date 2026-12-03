@@ -2,6 +2,16 @@
 
 ## 1.16.0-alpha — Unreleased
 
+### Changed
+
+- Normalize Forge and NeoForge GregTech recipes into the shared recipe and slot models before rendering. Keep each original codec payload for diagnostics.
+- Capture GregTech slot limits, machine icons, tier thresholds and chance scales from registered NeoForge recipe types. Capture client fluid sprite references, tint and localized name components.
+
+### Fixed
+
+- Read GregTech 8 item, circuit and fluid wrappers, component-based stacks and NeoForge tag intersections. Display and group recipes by their decoded fluid outputs.
+- Restore localized names already captured by older NeoForge Companion builds when the snapshot identifies the language and rendered name.
+
 ## 1.15.1-alpha — Unreleased
 
 ### Added

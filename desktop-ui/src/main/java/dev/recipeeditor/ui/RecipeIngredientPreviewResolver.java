@@ -1,5 +1,7 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.recipeengine.RecipeSlotContent;
+
 import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.recipeengine.DiscoveryResult;
 import dev.recipeeditor.registry.RegistryEntry;
@@ -16,6 +18,7 @@ final class RecipeIngredientPreviewResolver {
       case ITEM, BLOCK, FLUID, TAG -> direct(content, discovery, tagKind);
       case ALTERNATIVES -> alternatives(content, discovery, tagKind);
       case DIFFERENCE -> difference(content, discovery, tagKind);
+      case INTERSECTION -> intersection(content, discovery, tagKind);
       default -> new Selection(List.of(), false);
     };
   }
@@ -58,5 +61,15 @@ final class RecipeIngredientPreviewResolver {
 
   private boolean hasVariant(final Candidate candidate) {
     return !candidate.nbt().isEmpty() || !candidate.components().isEmpty();
+  }
+
+  private Selection intersection(final RecipeSlotContent content, final DiscoveryResult discovery, final ResourceKind tagKind) {
+    if (content.alternatives().size() < 2) return new Selection(List.of(), false);
+    final var children = content.alternatives().stream().map(child -> resolve(child, discovery, tagKind)).toList();
+    if (children.stream().anyMatch(child -> !child.resolved() || child.candidates().stream().anyMatch(this::hasVariant)))
+      return new Selection(List.of(), false);
+    final var shared = new LinkedHashSet<>(children.getFirst().candidates());
+    for (final var child : children.subList(1, children.size())) shared.retainAll(new HashSet<>(child.candidates()));
+    return new Selection(List.copyOf(shared), true);
   }
 }

@@ -5,6 +5,9 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.extensions.common.IClientFluidTypeExtensions;
+import net.neoforged.neoforge.fluids.FluidStack;
+import net.minecraft.world.level.material.Fluid;
 
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -35,8 +38,7 @@ final class ClientLocalization {
           value.getDefaultInstance().getHoverName(), value.getDescriptionId())));
       BuiltInRegistries.BLOCK.forEach(value -> work.add(() -> add("BLOCK:" + BuiltInRegistries.BLOCK.getKey(value),
           value.getName(), value.getDescriptionId())));
-      BuiltInRegistries.FLUID.forEach(value -> work.add(() -> add("FLUID:" + BuiltInRegistries.FLUID.getKey(value),
-          value.getFluidType().getDescription(), "")));
+      BuiltInRegistries.FLUID.forEach(value -> work.add(() -> fluid(value)));
       jobs = work.iterator();
       active = result;
     });
@@ -69,7 +71,25 @@ final class ClientLocalization {
     final String key = component.getContents() instanceof TranslatableContents translation ? translation.getKey() : fallbackKey;
     final String name = component.getString();
     if (!name.isBlank() && !name.equals(key) && !name.equals(id.substring(id.indexOf(':') + 1))) {
-      names.put(id, Map.of("name." + language, name, "runtimeNameLanguage", language, "localizationKey", key));
+      final var data = new HashMap<>(Map.of("name." + language, name, "runtimeNameLanguage", language, "localizationKey", key));
+      final var level = Minecraft.getInstance().level;
+      if (level != null) data.put("nameComponent", Component.Serializer.toJson(component, level.registryAccess()));
+      names.put(id, Map.copyOf(data));
     }
+  }
+
+  private void fluid(final Fluid value) {
+    final String id = "FLUID:" + BuiltInRegistries.FLUID.getKey(value);
+    final var stack = new FluidStack(value, 1000);
+    add(id, value.getFluidType().getDescription(stack), "");
+    if (stack.isEmpty()) return;
+    final var data = new HashMap<>(names.getOrDefault(id, Map.of()));
+    final var extension = IClientFluidTypeExtensions.of(value);
+    final var still = extension.getStillTexture(stack);
+    final var flowing = extension.getFlowingTexture(stack);
+    if (still != null) data.put("stillTexture", still.toString());
+    if (flowing != null) data.put("flowingTexture", flowing.toString());
+    data.put("tintColor", HexFormat.of().toHexDigits(extension.getTintColor(stack)));
+    names.put(id, Map.copyOf(data));
   }
 }

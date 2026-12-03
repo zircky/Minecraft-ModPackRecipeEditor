@@ -1,5 +1,8 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.integrations.gregtech.GregTechRecipeVisualization;
+import dev.recipeeditor.integrations.gregtech.GregTechPresentation;
+
 import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.recipeengine.*;
 import dev.recipeeditor.recipeengine.editor.*;

@@ -1,5 +1,8 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.integrations.gregtech.GregTechRecipeVisualization;
+import dev.recipeeditor.integrations.gregtech.GregTechPresentation;
+
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.recipeeditor.companionclient.RecipeMergeService;
@@ -52,8 +55,17 @@ final class RuntimeRecipeCatalog {
     final boolean gtEditing = new GregTechIntegration().capabilities(integration).enabled("Visual Editing");
     final boolean verified753 = gtEditing && "7.5.3".equals(gtVersion) && gtVersion.equals(integration.mods().get("gtceu"));
     final var genericPresentation = new GregTechPresentation(Map.of(), gtVersion);
-    snapshot.registries().stream().filter(row -> row.kind() == RuntimeData.Kind.RECIPE_TYPE && "GTCEU".equals(row.metadata().get("gt.registry")))
-        .forEach(row -> presentation.put(row.id(), new GregTechPresentation(row.metadata(), gtVersion)));
+    final var machineItems = new HashSet<String>();
+    snapshot.registries().stream().filter(row -> row.kind() == RuntimeData.Kind.ITEM
+        && row.runtimeClass().equals("com.gregtechceu.gtceu.api.item.MetaMachineItem"))
+        .forEach(row -> machineItems.add(row.id()));
+    snapshot.registries().stream().filter(row -> row.kind() == RuntimeData.Kind.RECIPE_TYPE
+        && ("GTCEU".equals(row.metadata().get("gt.registry"))
+        || row.runtimeClass().equals("com.gregtechceu.gtceu.api.recipe.GTRecipeType"))).forEach(row -> {
+          final var metadata = new HashMap<>(row.metadata());
+          if (machineItems.contains(row.id())) metadata.putIfAbsent("gt.presentation.icon", row.id());
+          presentation.put(row.id(), new GregTechPresentation(metadata, gtVersion));
+        });
     for (final var entry : merge.entries()) {
       dev.recipeeditor.core.io.SafeFiles.checkCancelled();
       if (entry.runtime() == null) {
@@ -131,6 +143,9 @@ final class RuntimeRecipeCatalog {
     }
     final var externalIds = new HashSet<>(evidence.keySet());
     externalIds.removeAll(ownedCreates);
+    logger.info("Prepared runtime recipe catalog: Minecraft {}, loader {}, GTCEu {}, observed={}, authoring definitions={}, incompatible={}, machine types={}",
+        snapshot.environment().minecraftVersion(), snapshot.environment().loader(), gtVersion, evidence.size(), bases.size(),
+        incompatible.size(), presentation.size());
     return new Catalog(new RecipeIndex(visible, tags), new RecipeIndex(bases, tags), Collections.unmodifiableMap(evidence),
         Set.copyOf(incompatible), Set.copyOf(externalIds), snapshot.environment().minecraftVersion(), snapshot.snapshotId(), gtVersion);
   }
