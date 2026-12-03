@@ -57,7 +57,7 @@ final class GregTechNativeJavaScript {
     if (recipe.has("category")) builder.call("category", quote(id(recipe.get("category"), "category")));
     final var conditions = new GregTechConditionEmitter(builder);
     conditions.data(recipe.path("data"));
-    conditions.emit(recipe.path("recipeConditions"));
+    conditions.emit(recipe.path("recipeConditions"), context);
     return (operation == RecipeChangeType.UPDATE ? removal : "") + builder.finish();
   }
 

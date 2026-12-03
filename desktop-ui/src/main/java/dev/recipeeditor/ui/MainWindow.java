@@ -751,7 +751,7 @@ public final class MainWindow {
       performance.debug("Runtime recipe normalization and indexing: recipes={}, elapsedMs={}", snapshot.recipes().size(),
           java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - normalizationStarted));
       final String fingerprint = previewFingerprint(pack, file);
-      current.applyRuntimeCatalog(registry.preferred(), catalog.visible(), catalog.authorable(), catalog.incompatible(), catalog.evidence().keySet(),
+      current.applyRuntimeCatalog(registry.preferred(), catalog.visible(), catalog.authorable(), catalog.incompatible(), catalog.externalRuntimeIds(),
           snapshot.environment().sourceInstance() + " @ " + snapshot.environment().collectedAt());
       final var machines = new dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog().load(snapshot);
       final var unified = new DiscoveryResult(source.selectedRoot(), registry.preferred(), new RecipeIndex(source.recipes().recipes(),

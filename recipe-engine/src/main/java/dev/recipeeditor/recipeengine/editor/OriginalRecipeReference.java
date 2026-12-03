@@ -10,8 +10,12 @@ import java.util.HexFormat;
 
 public record OriginalRecipeReference(RecipeSource source, String contentHash) {
   public static OriginalRecipeReference from(final RecipeDefinition recipe) {
+    return new OriginalRecipeReference(recipe.source(), hash(recipe.rawJson()));
+  }
+
+  static String hash(final String raw) {
     try {
-      return new OriginalRecipeReference(recipe.source(), HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(recipe.rawJson().getBytes(StandardCharsets.UTF_8))));
+      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8)));
     } catch (NoSuchAlgorithmException error) {
       throw new IllegalStateException(error);
     }

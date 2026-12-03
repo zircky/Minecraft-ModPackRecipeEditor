@@ -43,4 +43,23 @@ public record ExportWorkspace(List<ExportProfile> profiles, List<ExportManifest>
     return manifests.stream().flatMap(manifest -> manifest.revisions().values().stream())
         .anyMatch(members -> revision.equals(members.get(recipeId)));
   }
+
+  public boolean verifiesInstalledRevision(final Path game, final String recipeId, final String operation, final String raw) {
+    final String revision = ExportManifest.revision(operation, raw);
+    final var instance = game.toAbsolutePath().normalize();
+    for (final var manifest : manifests) {
+      final var root = manifest.targetDirectory().toAbsolutePath().normalize();
+      for (final var entry : manifest.revisions().entrySet()) {
+        if (!revision.equals(entry.getValue().get(recipeId))) continue;
+        try {
+          final var target = ExportPaths.inside(root, entry.getKey());
+          if (target.startsWith(instance) && ExportPaths.hash(target).equals(manifest.fileHashes().get(entry.getKey())))
+            return true;
+        } catch (java.io.IOException | IllegalArgumentException unavailable) {
+          // An absent or manually changed export cannot establish provenance.
+        }
+      }
+    }
+    return false;
+  }
 }

@@ -155,6 +155,38 @@ final class GregTechNativeJavaScriptExporterTest {
   }
 
   @Test
+  void exportsEditedConditionsAndBlocksMissingIntegrations() throws Exception {
+    final var f = new ExportFixtures(root);
+    final var model = new dev.recipeeditor.integrations.gregtech.GregTechConditions();
+    final var api = new dev.recipeeditor.integrations.api.IntegrationContext("1.20.1",
+        dev.recipeeditor.core.importing.ModLoaderType.FORGE, VERSIONS, Map.of());
+    final var choices = model.available(api);
+    assertFalse(choices.stream().anyMatch(type -> type.id().equals("ftb_quest")));
+    String raw = new ExportText().json(resource("runtime-753.json")).get(ASSEMBLER).toString();
+    raw = model.replace(raw, -1, model.condition(choices.stream().filter(type -> type.id().equals("dimension")).findFirst().orElseThrow(),
+        Map.of("dimension", "minecraft:the_end"), false));
+    raw = model.replace(raw, -1, model.condition(choices.stream().filter(type -> type.id().equals("pos_y")).findFirst().orElseThrow(),
+        Map.of("min", "120", "max", "130"), false));
+    raw = model.replace(raw, -1, model.condition(choices.stream().filter(type -> type.id().equals("daytime")).findFirst().orElseThrow(),
+        Map.of(), true));
+    final var change = f.create(ASSEMBLER, raw);
+    final var plan = f.planner.plan(f.request(context(f, List.of(change), List.of(), List.of(), Map.of())));
+    assertTrue(plan.valid(), plan.diagnostics().toString());
+    final String script = plan.files().get(ExportTargetResolver.DEFAULT_SCRIPT);
+    assertTrue(script.contains(".dimension('minecraft:the_end', false)"));
+    assertTrue(script.contains(".posY(120, 130, false)"));
+    assertTrue(script.contains(".daytime(true)"));
+    final var unknown = new ExportText().json("{\"type\":\"other_condition\",\"data\":{\"keep\":[1,2]}}");
+    final var extended = model.replace(raw, -1, unknown);
+    assertEquals(unknown, new ExportText().json(model.replace(extended, 0, null)).at("/recipeConditions/2"));
+    final var quest = new ExportText().json("{\"type\":\"ftb_quest\",\"questId\":42}");
+    final var withQuest = f.create(ASSEMBLER, model.replace(raw, -1, quest));
+    final var blocked = f.planner.plan(f.request(context(f, List.of(withQuest), List.of(), List.of(), Map.of())));
+    assertFalse(blocked.valid());
+    assertTrue(blocked.diagnostics().stream().anyMatch(d -> d.message().contains("ftbquests")));
+  }
+
+  @Test
   void unsupportedSchemasAndPropertiesStopExplicitJavascriptWithoutFallback() throws Exception {
     final var f = new ExportFixtures(root);
     final JsonNode base = new ExportText().json(resource("runtime-753.json")).get(ADDON);

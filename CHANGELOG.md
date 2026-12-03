@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.14.0-alpha — Unreleased
+
+### Added
+
+- Edit supported GregTech 7.5.3 recipe conditions in Advanced properties and export them through native KubeJS methods.
+
+### Fixed
+
+- Hide acknowledged revisions for the selected export profile and verified target file while retaining all project changes.
+- Recover runtime recipe edits when the same verified original JSON is serialized with a different object key order.
+- Remove duplicate GregTech input, output, circuit and energy fields from Advanced properties.
+
 ## 1.13.0-alpha — Unreleased
 
 ### Added

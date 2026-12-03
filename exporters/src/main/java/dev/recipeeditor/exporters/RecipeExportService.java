@@ -6,6 +6,9 @@ import java.util.concurrent.*;
 import java.util.function.Consumer;
 
 public final class RecipeExportService implements AutoCloseable {
+  public CompletableFuture<java.util.Set<dev.recipeeditor.core.ResourceLocation>> acknowledged(final ExportRequest request) {
+    return CompletableFuture.supplyAsync(() -> planner.acknowledged(request), worker);
+  }
   private final org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(RecipeExportService.class);
   private final ExecutorService worker = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("recipe-export-", 0).factory());
   private final ExportPlanner planner;
@@ -174,7 +177,16 @@ public final class RecipeExportService implements AutoCloseable {
         checked.files().keySet().stream().filter(path -> !incremental.contains(path)).forEach(partial::remove);
         incremental.stream().filter(path -> previous.isEmpty() || !previous.orElseThrow().fileHashes().containsKey(path)).forEach(partial::add);
         final var manifest = new ExportManifest(context.profile().id(), root, hashes.keySet().stream().map(ExportArtifacts::pathFormat).collect(java.util.stream.Collectors.toSet()), context.modpack().minecraftVersion().value(), java.time.Instant.now(), hashes, checked.recipes().stream().map(r -> r.change().id().toString()).toList(), needsDependency ? "GENERATED_DEPENDENCY_REQUIRED" : "GENERATED_RUNTIME_UNVERIFIED", revisions, partial);
-        writer.write(checked, control, progress, () -> metadata.commit(context.projectFile(), context.profile(), manifest));
+        writer.write(checked, control, progress, () -> {
+          try {
+            metadata.commit(context.projectFile(), context.profile(), manifest);
+          } catch (java.io.IOException failure) {
+            logger.error("Export metadata persistence failed: project={}, target={}", context.projectFile(), root, failure);
+            throw failure;
+          }
+        });
+        logger.debug("Exported revisions recorded: profile={}, recipes={}, target={}",
+            context.profile().id(), checked.recipes().size(), root);
         logger.info("Export finished: {} files in {} ms", checked.files().size(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
         diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.INFO, ExportDiagnostic.Code.EXPORT_SUCCESS,
             needsDependency ? "GENERATED — DEPENDENCY REQUIRED" : "Generated files and saved export manifest; loading in Minecraft has not been tested",

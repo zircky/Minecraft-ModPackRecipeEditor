@@ -63,7 +63,12 @@ public final class RecipeEditorService {
     validator.updateRegistry(registry);
     final var affected = new ArrayList<ResourceLocation>();
     final var blockedIds = new HashSet<ResourceLocation>();
-    for (final var change : changes.values()) {
+    for (final var previous : List.copyOf(changes.values())) {
+      final var change = reconciled(previous);
+      if (change != previous) {
+        applyWithoutNotification(change.id(), change);
+        affected.add(change.id());
+      }
       final boolean blocked = change.type() == RecipeChangeType.CREATE ? runtimeIds.contains(change.id()) : !matchesBase(change);
       if (blocked) {
         blockedIds.add(change.id());
@@ -79,15 +84,17 @@ public final class RecipeEditorService {
       affected.add(id);
     }
     for (final var conflict : List.copyOf(conflicts.values())) {
-      final var change = conflict.savedChange();
+      final var change = reconciled(conflict.savedChange());
       if (runtimeChange(change) && matchesBase(change)) {
         final String linked = change.metadata().get(RecipeMigrationLink.PEER);
         if (linked != null) {
           final var peer = conflicts.get(ResourceLocation.parse(linked));
-          if (peer == null || !matchesBase(peer.savedChange()) || !RecipeMigrationLink.valid(change, Map.of(peer.recipeId(), peer.savedChange())))
+          if (peer == null) continue;
+          final var linkedChange = reconciled(peer.savedChange());
+          if (!matchesBase(linkedChange) || !RecipeMigrationLink.valid(change, Map.of(peer.recipeId(), linkedChange)))
             continue;
           conflicts.remove(peer.recipeId());
-          applyWithoutNotification(peer.recipeId(), peer.savedChange());
+          applyWithoutNotification(peer.recipeId(), linkedChange);
           affected.add(peer.recipeId());
         }
         conflicts.remove(change.id());
@@ -181,7 +188,8 @@ public final class RecipeEditorService {
   }
 
   public synchronized boolean dirty() {
-    return !persistentSnapshot().equals(persisted);
+    final var current = persistentSnapshot();
+    return !current.equals(persisted) && !current.equals(reconcileSaved(persisted));
   }
 
   public synchronized RecipeChangeSet persistedSnapshot() {
@@ -356,7 +364,10 @@ public final class RecipeEditorService {
     final var current = reconciliation.reconcile(change, authoringBases.findById(change.id()));
     if (current.isEmpty()) return change;
     logger.debug("Source identity reconciled: recipe={}, references={}", change.id(), current);
-    return withReferences(change, current);
+    if (!runtimeChange(change)) return withReferences(change, current);
+    final var metadata = new LinkedHashMap<>(change.metadata());
+    metadata.putAll(runtimeMetadata(change.id()));
+    return new RecipeChange(change.id(), change.type(), current, change.replacement(), change.timestamp(), metadata);
   }
 
   private RecipeChange withReferences(final RecipeChange change, final List<OriginalRecipeReference> current) {
@@ -371,7 +382,7 @@ public final class RecipeEditorService {
     final var bases = authoringBases.findById(id);
     if (bases.size() != 1 || !new RuntimeRecipeBase().matches(bases.getFirst().source())) return Map.of();
     final var recipe = bases.getFirst();
-    return Map.of("mre.runtime.originalSerializerJson", recipe.rawJson());
+    return Map.of(SourceReconciliation.RUNTIME_ORIGINAL, recipe.rawJson());
   }
 
   private boolean runtimeChange(final RecipeChange change) {

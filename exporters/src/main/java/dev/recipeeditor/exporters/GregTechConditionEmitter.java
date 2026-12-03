@@ -15,7 +15,7 @@ final class GregTechConditionEmitter {
     this.builder = builder;
   }
 
-  void emit(final JsonNode conditions) {
+  void emit(final JsonNode conditions, final ExportContext context) {
     if (conditions.isMissingNode()) return;
     if (!conditions.isArray()) throw unsupported("recipeConditions", "expected an array");
     boolean hasResearch = false;
@@ -34,11 +34,34 @@ final class GregTechConditionEmitter {
             default -> "CleanroomType.getByName(" + quote(name) + ")";
           });
         }
-        case "dimension", "biome" -> {
+        case "dimension", "biome", "biome_tag" -> {
           fields(node, Set.of("type", "reverse", type), path);
-          builder.call(type, quote(id(node.path(type), path)), Boolean.toString(reverse));
+          builder.call(type.equals("biome_tag") ? "biomeTag" : type, quote(id(node.path(type), path)), Boolean.toString(reverse));
         }
-        case "adjacent_fluid" -> adjacentFluid(node, reverse, path);
+        case "pos_y" -> {
+          fields(node, Set.of("type", "reverse", "min", "max"), path);
+          final long min = integer(node.path("min"), Integer.MIN_VALUE, Integer.MAX_VALUE, path + ".min");
+          final long max = integer(node.path("max"), min, Integer.MAX_VALUE, path + ".max");
+          builder.call("posY", Long.toString(min), Long.toString(max), Boolean.toString(reverse));
+        }
+        case "rain", "thunder" -> {
+          fields(node, Set.of("type", "reverse", "level"), path);
+          final var level = node.path("level");
+          if (!level.isNumber() || !Double.isFinite(level.doubleValue()) || level.doubleValue() < 0 || level.doubleValue() > 1)
+            throw unsupported(path + ".level", "expected a number from 0 to 1");
+          builder.call(type, level.asText(), Boolean.toString(reverse));
+        }
+        case "daytime" -> {
+          fields(node, Set.of("type", "reverse"), path);
+          builder.call("daytime", Boolean.toString(reverse));
+        }
+        case "environmental_hazard" -> {
+          fields(node, Set.of("type", "reverse", "condition"), path);
+          builder.call("environmentalHazard", quote(string(node.path("condition"), path)), Boolean.toString(reverse));
+        }
+        case "adjacent_fluid", "adjacent_block" -> adjacent(node, reverse, path, type.equals("adjacent_fluid"));
+        case "ftb_quest", "heracles_quest", "game_stage" -> modCondition(node, type, reverse, path, context);
+        case "steam_vent" -> throw unsupported(path, "Vent is automatically managed by GregTech and has no script builder");
         case "research" -> {
           fields(node, Set.of("type", "reverse", "research"), path);
           if (reverse || hasResearch) throw unsupported(path, "reversed or separate research conditions cannot be preserved");
@@ -50,21 +73,48 @@ final class GregTechConditionEmitter {
     }
   }
 
-  private void adjacentFluid(final JsonNode node, final boolean reverse, final String path) {
-    fields(node, Set.of("type", "reverse", "fluids"), path);
-    final var fluids = node.path("fluids");
-    if (!fluids.isArray() || fluids.isEmpty()) throw unsupported(path, "expected fluid groups");
-    final boolean tags = fluids.get(0).isTextual() && fluids.get(0).textValue().startsWith("#");
+  private void adjacent(final JsonNode node, final boolean reverse, final String path, final boolean fluidKind) {
+    final String key = fluidKind ? "fluids" : "blocks";
+    fields(node, Set.of("type", "reverse", key), path);
+    final var groups = node.path(key);
+    if (!groups.isArray() || groups.isEmpty()) throw unsupported(path, "expected adjacent resource groups");
+    final boolean tags = groups.get(0).isTextual() && groups.get(0).textValue().startsWith("#");
     final var arguments = new ArrayList<String>();
     if (reverse) arguments.add("true");
-    for (var fluid : fluids) {
+    for (var fluid : groups) {
       if (fluid.isArray() && fluid.size() == 1) fluid = fluid.get(0);
       final String value = string(fluid, path);
       if (value.startsWith("#") != tags) throw unsupported(path, "mixed tag and fluid groups");
       if (tags) arguments.add(quote(dev.recipeeditor.core.ResourceLocation.parse(value.substring(1)).toString()));
-      else arguments.add("Fluid.of(" + quote(id(fluid, path)) + ", 1).getFluid()");
+      else if (fluidKind) arguments.add("Fluid.of(" + quote(id(fluid, path)) + ", 1).getFluid()");
+      else arguments.add("Block.getBlock(" + quote(id(fluid, path)) + ")");
     }
-    builder.call(tags ? "adjacentFluidTag" : "adjacentFluids", arguments.toArray(String[]::new));
+    builder.call(fluidKind ? (tags ? "adjacentFluidTag" : "adjacentFluids") : (tags ? "adjacentBlockTag" : "adjacentBlocks"),
+        arguments.toArray(String[]::new));
+  }
+
+  private void modCondition(final JsonNode node, final String type, final boolean reverse, final String path,
+                            final ExportContext context) {
+    final String mod = switch (type) {
+      case "ftb_quest" -> "ftbquests";
+      case "game_stage" -> "gamestages";
+      default -> "heracles";
+    };
+    if (context.modVersion(mod).equals("UNKNOWN")) throw unsupported(path, "required mod is missing: " + mod);
+    final String key = type.equals("game_stage") ? "stageName" : "questId";
+    fields(node, Set.of("type", "reverse", key), path);
+    final String method = switch (type) {
+      case "ftb_quest" -> "ftbQuest";
+      case "game_stage" -> "gameStage";
+      default -> "heraclesQuest";
+    };
+    final String value;
+    if (type.equals("ftb_quest")) {
+      final long quest = integer(node.path(key), Long.MIN_VALUE, Long.MAX_VALUE, path);
+      if (quest == 0) throw unsupported(path, "quest ID must be nonzero");
+      value = Long.toUnsignedString(quest, 16).toUpperCase(java.util.Locale.ROOT);
+    } else value = string(node.path(key), path);
+    builder.call(method, quote(value), Boolean.toString(reverse));
   }
 
   private void research(final JsonNode entries, final String path) {

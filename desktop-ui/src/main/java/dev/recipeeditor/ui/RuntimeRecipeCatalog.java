@@ -27,7 +27,8 @@ final class RuntimeRecipeCatalog {
   private final GregTechRecipeVisualization gregTech = new GregTechRecipeVisualization();
 
   record Catalog(RecipeIndex visible, RecipeIndex authorable, Map<ResourceLocation, RecipeMergeService.Entry> evidence,
-                 Set<ResourceLocation> incompatible, String minecraftVersion, String snapshotId, String gtVersion) {
+                 Set<ResourceLocation> incompatible, Set<ResourceLocation> externalRuntimeIds,
+                 String minecraftVersion, String snapshotId, String gtVersion) {
   }
 
   Catalog prepare(final RecipeMergeService.Result merge, final RuntimeData.Snapshot snapshot, final TagIndex tags,
@@ -42,6 +43,7 @@ final class RuntimeRecipeCatalog {
     final var visible = new ArrayList<RecipeDefinition>();
     final var bases = new ArrayList<RecipeDefinition>();
     final var incompatible = new HashSet<>(merge.changedOrMissing());
+    final var ownedCreates = new HashSet<ResourceLocation>();
     final var instance = Path.of(snapshot.environment().sourceInstance());
     final var presentation = new HashMap<String, GregTechPresentation>();
     final String gtVersion = snapshot.mods().stream().filter(mod -> mod.id().equals("gtceu"))
@@ -64,8 +66,18 @@ final class RuntimeRecipeCatalog {
       final var observed = entry.runtime();
       final var state = observed.properties();
       final var projected = verified(entry.id(), observed, instance, validator, gtEditing, verified753);
-      final var prior = knownOverride(entry, projected.map(RecipeDefinition::rawJson).orElseGet(() -> nativeBuilderPayload(observed)),
-          saved, previousBases, exports);
+      final String raw = projected.map(RecipeDefinition::rawJson).orElseGet(() -> nativeBuilderPayload(observed));
+      final var change = saved.changes().get(entry.id());
+      if (change != null && change.type() == RecipeChangeType.CREATE && entry.staticDefinitions().isEmpty()
+          && !raw.isEmpty() && !state.has("runtimeVariants")
+          && exports.verifiesInstalledRevision(instance, entry.id().toString(), "CREATE", raw)) {
+        ownedCreates.add(entry.id());
+        incompatible.remove(entry.id());
+        visible.add(projected.orElseGet(() -> inspect(entry, state)));
+        continue;
+      }
+      final var prior = knownOverride(entry, raw,
+          saved, previousBases, exports, instance, validator);
       if (!prior.isEmpty()) incompatible.remove(entry.id());
       final var metadata = presentation.getOrDefault(observed.type(), genericPresentation);
       final boolean singleStatic = entry.staticDefinitions().size() == 1 && !incompatible.contains(entry.id())
@@ -94,8 +106,21 @@ final class RuntimeRecipeCatalog {
         visible.add(inspect(entry, state));
       }
     }
+    final var basedIds = bases.stream().map(RecipeDefinition::id).collect(java.util.stream.Collectors.toSet());
+    for (final var change : saved.changes().values()) {
+      if (change.type() != RecipeChangeType.DELETE || evidence.containsKey(change.id())
+          || basedIds.contains(change.id())
+          || snapshot.gregTechOnly() && change.originals().stream().noneMatch(r -> r.source().discoveryMethod().endsWith(" | gtceu:machine"))
+          || !exports.verifiesInstalledRevision(instance, change.id().toString(), "DELETE", "")) continue;
+      savedRuntimeBase(change, instance, validator).ifPresent(base -> {
+        bases.add(base);
+        incompatible.remove(change.id());
+      });
+    }
+    final var externalIds = new HashSet<>(evidence.keySet());
+    externalIds.removeAll(ownedCreates);
     return new Catalog(new RecipeIndex(visible, tags), new RecipeIndex(bases, tags), Collections.unmodifiableMap(evidence),
-        Set.copyOf(incompatible), snapshot.environment().minecraftVersion(), snapshot.snapshotId(), gtVersion);
+        Set.copyOf(incompatible), Set.copyOf(externalIds), snapshot.environment().minecraftVersion(), snapshot.snapshotId(), gtVersion);
   }
 
   private String nativeBuilderPayload(final RuntimeData.Recipe observed) {
@@ -113,15 +138,36 @@ final class RuntimeRecipeCatalog {
   }
 
   private List<RecipeDefinition> knownOverride(final RecipeMergeService.Entry entry, final String observed,
-                                               final RecipeChangeSet saved, final RecipeIndex previous, final dev.recipeeditor.exporters.ExportWorkspace exports) {
+                                               final RecipeChangeSet saved, final RecipeIndex previous,
+                                               final dev.recipeeditor.exporters.ExportWorkspace exports, final Path instance,
+                                               final RecipeValidator validator) {
     final var change = saved.changes().get(entry.id());
     if (change == null || change.type() != RecipeChangeType.UPDATE || previous == null || observed.isEmpty()
         || entry.runtime().properties().has("runtimeVariants")) return List.of();
     final var prior = entry.staticDefinitions().isEmpty() ? previous.findById(entry.id()) : entry.staticDefinitions();
+    if (entry.staticDefinitions().isEmpty() && change.originals().stream().anyMatch(ref -> new RuntimeRecipeBase().matches(ref.source())))
+      return exports.verifiesInstalledRevision(instance, entry.id().toString(), "UPDATE", observed)
+          ? savedRuntimeBase(change, instance, validator).stream().toList() : List.of();
     if (prior.isEmpty() || !new HashSet<>(change.originals()).equals(prior.stream().map(OriginalRecipeReference::from)
         .collect(java.util.stream.Collectors.toSet()))) return List.of();
     final boolean same = new RecipeDiffService().compare(change.replacement().getFirst().rawJson(), observed).isEmpty();
     return same || exports.recognizesExportedUpdate(entry.id().toString(), observed) ? prior : List.of();
+  }
+
+  private Optional<RecipeDefinition> savedRuntimeBase(final dev.recipeeditor.recipeengine.editor.RecipeChange change,
+                                                       final Path instance, final RecipeValidator validator) {
+    if (change.originals().size() != 1) return Optional.empty();
+    final var reference = change.originals().getFirst();
+    final String raw = change.metadata().get("mre.runtime.originalSerializerJson");
+    if (raw == null || !new RuntimeRecipeBase().matches(reference.source())
+        || !reference.source().archivePath().equals(instance.toAbsolutePath().normalize())) return Optional.empty();
+    try {
+      final var verified = validator.validate(change.id(), raw, reference.source());
+      return verified.valid() && reference.equals(OriginalRecipeReference.from(verified.recipe()))
+          ? Optional.of(verified.recipe()) : Optional.empty();
+    } catch (IllegalArgumentException invalid) {
+      return Optional.empty();
+    }
   }
 
   private boolean compatibleStatic(final RecipeMergeService.Entry entry, final RuntimeData.Recipe observed, final JsonObject state) {

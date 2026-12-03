@@ -56,6 +56,12 @@ public final class ExportWizard {
   private final CheckBox sourceConsent = new CheckBox("Allow writing into the imported modpack for this export"), reviewed = new CheckBox("I reviewed generated files, replacements and removals");
   private final CheckBox stageKubeJs = new CheckBox("Prepare files for a future KubeJS installation (staging only)");
   private final TableView<RecipeChange> changes = new TableView<>();
+  private final CheckBox showExported = new CheckBox("Include exported revisions");
+  private Set<ResourceLocation> acknowledged = Set.of();
+  private Runnable filterChanges = () -> {};
+  private ExportProfile pendingProfile;
+  private ExportFormat pendingFormat;
+  private long pendingRevision;
   private final TableView<PlannedRecipe> planned = new TableView<>();
   private final TextArea diagnostics = area();
   private final TextArea provenanceDetails = area();
@@ -410,16 +416,22 @@ public final class ExportWizard {
     rows.stream().flatMap(c -> definitions(c).stream()).map(r -> r.type().displayId()).distinct().sorted().forEach(type.getItems()::add);
     type.getSelectionModel().selectFirst();
     final Runnable filter = () -> {
-      visible.setPredicate(c -> (mod.getSelectionModel().getSelectedIndex() <= 0 || (mode.getValue() == RecipeFilterMode.RECIPE_NAMESPACE ? c.id().namespace().equals(mod.getValue()) : mods(c).contains(mod.getValue()) || (mod.getValue().equals("UNKNOWN") && mods(c).isEmpty()))) && (type.getSelectionModel().getSelectedIndex() == 0 || definitions(c).stream().anyMatch(r -> r.type().displayId().equals(type.getValue()))));
+      visible.setPredicate(c -> (showExported.isSelected() || !acknowledged.contains(c.id()))
+          && (mod.getSelectionModel().getSelectedIndex() <= 0 || (mode.getValue() == RecipeFilterMode.RECIPE_NAMESPACE ? c.id().namespace().equals(mod.getValue()) : mods(c).contains(mod.getValue()) || (mod.getValue().equals("UNKNOWN") && mods(c).isEmpty()))) && (type.getSelectionModel().getSelectedIndex() == 0 || definitions(c).stream().anyMatch(r -> r.type().displayId().equals(type.getValue()))));
+    };
+    filterChanges = filter;
+    final Runnable selectFiltered = () -> {
+      filter.run();
       changes.getSelectionModel().selectAll();
       invalidate();
       updateCounts();
     };
-    mod.valueProperty().addListener((o, a, b) -> filter.run());
-    type.valueProperty().addListener((o, a, b) -> filter.run());
+    mod.valueProperty().addListener((o, a, b) -> selectFiltered.run());
+    type.valueProperty().addListener((o, a, b) -> selectFiltered.run());
+    showExported.selectedProperty().addListener((o, a, b) -> selectFiltered.run());
     mode.valueProperty().addListener((o, a, b) -> {
       options.run();
-      filter.run();
+      selectFiltered.run();
     });
     final var all = new Button("Select all visible");
     all.setOnAction(e -> changes.getSelectionModel().selectAll());
@@ -431,7 +443,7 @@ public final class ExportWizard {
     });
     updateCounts();
     VBox.setVgrow(changes, Priority.ALWAYS);
-    return new VBox(8, new Label("Source Mod uses container metadata, not authorship. Namespace is independent. Inspect every source in Sources / provenance; runtime winner remains UNKNOWN."), new HBox(10, mode, mod, type, all, none), counts, changes);
+    return new VBox(8, new Label("Inspect original definitions in Sources / provenance."), new HBox(10, mode, mod, type, all, none, showExported), counts, changes);
   }
 
   private List<RecipeDefinition> definitions(final RecipeChange change) {
@@ -1080,9 +1092,9 @@ public final class ExportWizard {
   }
 
   private void showEmpty() {
-    final boolean noChanges = saved.changes().isEmpty();
-    final String title = noChanges ? "No changes to export" : "No recipes selected";
-    final String detail = noChanges ? "Create, modify or delete a recipe, then save the project."
+    final boolean noChanges = saved.changes().keySet().stream().allMatch(acknowledged::contains);
+    final String title = noChanges ? "No pending recipe changes." : "No recipes selected";
+    final String detail = noChanges ? "0 recipes · 0 updates · 0 created · 0 deleted · 0 blocked"
         : "Select one or more saved changes in Changes.";
     planned.getItems().clear();
     diagnostics.clear();
@@ -1240,6 +1252,12 @@ public final class ExportWizard {
         planReady.set(false);
         setBusy(false);
         updateButtons();
+        if (failure == null && result.status() == ExportResult.Status.SUCCESS) {
+          pendingProfile = null;
+          showExported.setSelected(false);
+          refreshAcknowledged();
+          tabs.getSelectionModel().selectFirst();
+        }
       }));
     }));
   }
@@ -1262,6 +1280,7 @@ public final class ExportWizard {
 
   private void invalidate() {
     if (loading) return;
+    refreshAcknowledged();
     if (plan != null || pendingPlan != null)
       logger.debug("Previous export plan invalidated; global format {}", format.getValue());
     cancelPlan();
@@ -1282,6 +1301,39 @@ public final class ExportWizard {
     targetPreview.show("PENDING", "Checking target path…");
     if (stage.isShowing() && !busy) planDelay.playFromStart();
     updateButtons();
+  }
+
+  private void refreshAcknowledged() {
+    if (!stage.isShowing()) return;
+    final ExportRequest query;
+    try {
+      query = request(overrides);
+    } catch (IllegalArgumentException invalid) {
+      pendingProfile = null;
+      pendingRevision++;
+      updateAcknowledged(Set.of());
+      return;
+    }
+    if (query.context().profile().equals(pendingProfile) && query.globalFormat() == pendingFormat) return;
+    pendingProfile = query.context().profile();
+    pendingFormat = query.globalFormat();
+    final long revision = ++pendingRevision;
+    service.acknowledged(query).whenComplete((result, error) -> Platform.runLater(() -> {
+      if (stage.isShowing() && revision == pendingRevision)
+        updateAcknowledged(error == null ? result : Set.of());
+    }));
+  }
+
+  private void updateAcknowledged(final Set<ResourceLocation> result) {
+    if (acknowledged.equals(result)) return;
+    final var selected = changes.getSelectionModel().getSelectedItems().stream().map(RecipeChange::id).collect(Collectors.toSet());
+    final boolean allSelected = selected.size() == changes.getItems().size();
+    acknowledged = result;
+    filterChanges.run();
+    if (allSelected) changes.getSelectionModel().selectAll();
+    else changes.getItems().stream().filter(c -> selected.contains(c.id())).forEach(changes.getSelectionModel()::select);
+    updateCounts();
+    invalidate();
   }
 
   private void setBusy(final boolean value) {

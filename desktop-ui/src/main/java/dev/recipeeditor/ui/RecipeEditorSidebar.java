@@ -331,14 +331,11 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
         visual.getChildren().add(new VBox(5, new Label("Target ID · namespace:" + selected.path() + "/name"), migrationId));
       }
       visual.getChildren().add(machineProperties(draft));
-      advanced.getChildren().add(modEditor.createEditor(new RecipeEditorContext(value.validation().recipe(), pendingAdvanced,
-          (name, text) -> {
-            pendingAdvanced.put(name, text);
-            state.setText("Unapplied GregTech fields: " + pendingAdvanced.keySet());
-            saveButton.setDisable(true);
-          },
-          this::applyGregTechField)));
-      advanced.getChildren().add(new Label("Unknown properties are preserved. Unsupported properties block export rather than being omitted."));
+      advanced.getChildren().add(modEditor.createEditor(new RecipeEditorContext(draft, integration, discovery, language, this::changeCondition)));
+      final var data = new GregTechRecipeMapper().object(draft.rawJson()).path("data");
+      machineProperty(advanced, "Blast temperature (K)", "/data/ebf_temp", data.path("ebf_temp"));
+      if (selected.namespace().equals("gtceu") && selected.path().equals("fusion_reactor"))
+        machineProperty(advanced, "Fusion start energy (EU)", "/data/eu_to_start", data.path("eu_to_start"));
       return;
     }
     if (!value.visualSupported()) {
@@ -389,13 +386,14 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     });
   }
 
-  private void applyGregTechField(final String pointer, final String json) {
-    final String key = "GT" + pointer, pending = pendingAdvanced.get(key), current = raw.getText();
+  private void changeCondition(final int index, final com.fasterxml.jackson.databind.JsonNode value) {
+    final String current = raw.getText();
     final long revision = session.revision();
-    tasks.submit(() -> new dev.recipeeditor.integrations.gregtech.GregTechRecipeEditing().replace(current, pointer, json), changed -> {
+    tasks.submit(() -> new GregTechConditions().replace(current, index, value), changed -> {
       if (!alive || revision != session.revision()) return;
-      if (Objects.equals(pendingAdvanced.get(key), pending)) pendingAdvanced.remove(key);
       raw.setText(changed);
+      logger.debug("GregTech condition {}: recipe={}, index={}",
+          index == -1 ? "added" : value == null ? "removed" : "updated", session.id(), index);
     }, failure -> {
       if (alive) issues.setText(failure.getMessage());
     });
@@ -414,7 +412,14 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
         machineProperty(fields, "Amperage", "/tickInputs/eu/0/content/amperage", energy.path("amperage"));
       }
     }
-    machineProperty(fields, "Temperature (K)", "/data/ebf_temp", root.at("/data/ebf_temp"));
+    if (root.at("/tickOutputs/eu").size() == 1) {
+      final var produced = root.at("/tickOutputs/eu/0/content");
+      if (produced.isIntegralNumber()) machineProperty(fields, "Energy production (EU/t)", "/tickOutputs/eu/0/content", produced);
+      else {
+        machineProperty(fields, "Output voltage (EU)", "/tickOutputs/eu/0/content/voltage", produced.path("voltage"));
+        machineProperty(fields, "Output amperage", "/tickOutputs/eu/0/content/amperage", produced.path("amperage"));
+      }
+    }
     return fields;
   }
 
@@ -439,7 +444,8 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       if (value == null) continue;
       try {
         final long number = Long.parseLong(value.strip());
-        final boolean energy = pointer.endsWith("/voltage") || pointer.equals("/tickInputs/eu/0/content");
+        final boolean energy = pointer.endsWith("/voltage") || pointer.contains("/eu/0/content") && pointer.endsWith("/content")
+            || pointer.equals("/data/eu_to_start");
         if (number < (energy ? 0 : 1)) throw new IllegalArgumentException("out of range");
         changes.put(pointer, Long.toString(number));
       } catch (IllegalArgumentException invalid) {

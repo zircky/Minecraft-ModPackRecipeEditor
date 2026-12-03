@@ -379,6 +379,51 @@ public final class ExportPlanner {
         resolution.mechanism().equals(KubeJsRecipePlan.Mechanism.KUBEJS_DATA.name()), request.globalFormat() == ExportFormat.AUTO);
   }
 
+  Set<dev.recipeeditor.core.ResourceLocation> acknowledged(final ExportRequest request) {
+    final var context = request.context();
+    final var checked = new java.util.HashMap<String, Boolean>();
+    final var result = new java.util.HashSet<dev.recipeeditor.core.ResourceLocation>();
+    try {
+      final var root = context.profile().targetDirectory().toRealPath();
+      final var previous = context.previousManifest(root).orElse(null);
+      if (previous == null) return Set.of();
+      for (final var change : context.savedChanges().changes().values()) {
+        final String id = change.id().toString();
+        if (context.blockedIds().contains(change.id())
+            || previous.revisions().values().stream().noneMatch(rows -> rows.containsKey(id))) continue;
+        final var target = inspectTarget(request, change);
+        if (target.state() != ExportTargetResolver.State.FILE_EXISTS || target.path() == null) continue;
+        final var absolute = target.path().toAbsolutePath().normalize();
+        final var configuredRoot = context.profile().targetDirectory().toAbsolutePath().normalize();
+        if (!absolute.startsWith(configuredRoot)) continue;
+        final String path = configuredRoot.relativize(absolute).toString().replace('\\', '/');
+        if (!ExportManifest.revision(change).equals(previous.revisions().getOrDefault(path, Map.of()).get(id))) continue;
+        if (checked.computeIfAbsent(path, key -> matchesExportFile(root, key, previous.fileHashes().get(key))))
+          result.add(change.id());
+      }
+    } catch (java.io.IOException | IllegalArgumentException failure) {
+      logger.debug("Export remains pending: {}", failure.getMessage());
+    }
+    final var matched = Set.copyOf(result);
+    result.removeIf(id -> {
+      final String peer = context.savedChanges().changes().get(id).metadata()
+          .get(dev.recipeeditor.recipeengine.editor.RecipeMigrationLink.PEER);
+      return peer != null && !matched.contains(dev.recipeeditor.core.ResourceLocation.parse(peer));
+    });
+    logger.debug("Export pending changes resolved: profile={}, acknowledged={}", context.profile().id(), result.size());
+    return Set.copyOf(result);
+  }
+
+  private boolean matchesExportFile(final java.nio.file.Path root, final String path, final String hash) {
+    if (hash == null) return false;
+    try {
+      return hash.equals(ExportPaths.hash(ExportPaths.inside(root, path)));
+    } catch (java.io.IOException | IllegalArgumentException failure) {
+      logger.debug("Export remains pending: target={}, reason={}", path, failure.getMessage());
+      return false;
+    }
+  }
+
   private ExportDiagnostic.Code resolutionError(final ExportFormatResolver.Resolution result) {
     final String reason = result.capability().reason();
     if (reason.contains("required mod is not installed")) return ExportDiagnostic.Code.KUBEJS_NOT_INSTALLED;
