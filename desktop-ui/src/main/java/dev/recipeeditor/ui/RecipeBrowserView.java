@@ -219,7 +219,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     table.setItems(groups);
     table.setFixedCellSize(56);
     table.setSortPolicy(view -> {
-      filter();
+      if (detailTabs != null) filter();
       return true;
     });
     final var emptyRecipes = new EmptyStateView("No matching recipes", "Clear the search or adjust the filters. A static index may not contain recipes created by scripts.", "Show all recipes", () -> {
@@ -841,6 +841,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final var status = new Label((pageIndex + 1) + " / " + group.size());
     status.setAccessibleText("Page " + (pageIndex + 1) + " of " + group.size());
     status.setId("recipe-page-status");
+    status.setMinWidth(javafx.scene.layout.Region.USE_PREF_SIZE);
     final var row = new HBox(8, previous, status, next);
     row.setAlignment(javafx.geometry.Pos.CENTER);
     if (group.size() > 10) {
