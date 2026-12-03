@@ -13,6 +13,7 @@
 - Center the shared recipe header and align all machine properties together.
 - Resolve recipe type labels independently of the retained serializer IDs.
 - Use Grouped for ambiguous legacy view preferences and preserve explicit choices made in the new setting.
+- Reconcile supported Ad Astra and AE2 changes against the actual loaded serializer payload after synchronization.
 
 ## 1.15.0-alpha — Unreleased
 

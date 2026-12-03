@@ -67,7 +67,9 @@ final class RuntimeRecipeCatalog {
       final var observed = entry.runtime();
       final var state = observed.properties();
       final var projected = verified(entry.id(), observed, instance, validator, gtEditing, verified753);
-      final String raw = projected.map(RecipeDefinition::rawJson).orElseGet(() -> nativeBuilderPayload(observed));
+      final String moddedPayload = verifiedModdedPayload(observed, integration);
+      final String raw = projected.map(RecipeDefinition::rawJson).orElseGet(() ->
+          moddedPayload.isEmpty() ? nativeBuilderPayload(observed) : moddedPayload);
       final var change = saved.changes().get(entry.id());
       if (change != null && change.type() == RecipeChangeType.CREATE && entry.staticDefinitions().isEmpty()
           && !raw.isEmpty() && !state.has("runtimeVariants")
@@ -81,6 +83,9 @@ final class RuntimeRecipeCatalog {
           saved, previousBases, exports, instance, validator, verified753 && projected.isPresent()
               && observed.adapter().equals("gtceu-runtime-codec"));
       if (!prior.isEmpty()) incompatible.remove(entry.id());
+      if (!moddedPayload.isEmpty() && prior.isEmpty() && entry.staticDefinitions().size() == 1
+          && !new RecipeDiffService().compare(entry.staticDefinitions().getFirst().rawJson(), moddedPayload).isEmpty())
+        incompatible.add(entry.id());
       final var metadata = presentation.getOrDefault(observed.type(), genericPresentation);
       final boolean singleStatic = entry.staticDefinitions().size() == 1 && !incompatible.contains(entry.id())
           && !state.has("runtimeVariants") && compatibleStatic(entry, observed, state);
@@ -105,7 +110,8 @@ final class RuntimeRecipeCatalog {
       } else if (singleStatic && entry.staticDefinitions().getFirst().type().displayId().equals(observed.serializer())) {
         final var original = entry.staticDefinitions().getFirst();
         if (dev.recipeeditor.integrations.ModdedRecipeSchema.editable(original, integration).isPresent()
-            && com.google.gson.JsonParser.parseString(original.rawJson()).equals(state.get("datapackLayoutCandidate")))
+            && (!moddedPayload.isEmpty()
+            || com.google.gson.JsonParser.parseString(original.rawJson()).equals(state.get("datapackLayoutCandidate"))))
           bases.add(original);
         visible.add(observedOutput(original, state));
       } else {
@@ -127,6 +133,16 @@ final class RuntimeRecipeCatalog {
     externalIds.removeAll(ownedCreates);
     return new Catalog(new RecipeIndex(visible, tags), new RecipeIndex(bases, tags), Collections.unmodifiableMap(evidence),
         Set.copyOf(incompatible), Set.copyOf(externalIds), snapshot.environment().minecraftVersion(), snapshot.snapshotId(), gtVersion);
+  }
+
+  private String verifiedModdedPayload(final RuntimeData.Recipe observed, final IntegrationContext integration) {
+    if (!observed.adapter().equals("verified-modded-forge-1.20.1") || !observed.type().equals(observed.serializer())) return "";
+    final var payload = observed.properties().get("codecPayload");
+    if (payload == null || !payload.isJsonObject()) return "";
+    final String raw = payload.toString();
+    return dev.recipeeditor.integrations.ModdedRecipeSchema.find(observed.type(), raw)
+        .filter(schema -> schema.supports(integration.minecraftVersion(), integration.loader(), integration.mods().get(schema.modId())))
+        .map(schema -> raw).orElse("");
   }
 
   private String nativeBuilderPayload(final RuntimeData.Recipe observed) {
@@ -220,9 +236,11 @@ final class RuntimeRecipeCatalog {
   private RecipeDefinition inspect(final RecipeMergeService.Entry entry, final JsonObject state) {
     final var observed = entry.runtime();
     final var source = entry.provenance().activeDefinition().orElseThrow();
-    if (!observed.serializer().startsWith("gtceu:") && state.has("datapackLayoutCandidate")) {
+    final var layoutPayload = observed.adapter().equals("verified-modded-forge-1.20.1")
+        ? state.get("codecPayload") : state.get("datapackLayoutCandidate");
+    if (!observed.serializer().startsWith("gtceu:") && layoutPayload != null) {
       final var serializer = new RecipeTypeDefinition(observed.serializer());
-      final var context = new RecipeParseContext(entry.id(), serializer, source, state.get("datapackLayoutCandidate").toString());
+      final var context = new RecipeParseContext(entry.id(), serializer, source, layoutPayload.toString());
       if (serializer.location().filter(modded::supports).isPresent()) {
         try {
           final var recipe = modded.parse(context).recipe();
