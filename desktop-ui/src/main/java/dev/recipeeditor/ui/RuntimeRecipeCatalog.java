@@ -1,5 +1,8 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.integrations.gregtech.GregTechRecipeVisualization;
+import dev.recipeeditor.integrations.gregtech.GregTechPresentation;
+
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.recipeeditor.companionclient.RecipeMergeService;
@@ -25,9 +28,11 @@ final class RuntimeRecipeCatalog {
   private final dev.recipeeditor.integrations.MachineRecipeAdapter machineSchemas = new dev.recipeeditor.integrations.MachineRecipeAdapter();
   private final dev.recipeeditor.integrations.api.ModdedRecipeAdapterRegistry modded = new dev.recipeeditor.integrations.ProjectRecipeAdapters().registry();
   private final GregTechRecipeVisualization gregTech = new GregTechRecipeVisualization();
+  private final org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(RuntimeRecipeCatalog.class);
 
   record Catalog(RecipeIndex visible, RecipeIndex authorable, Map<ResourceLocation, RecipeMergeService.Entry> evidence,
-                 Set<ResourceLocation> incompatible, String minecraftVersion, String snapshotId, String gtVersion) {
+                 Set<ResourceLocation> incompatible, Set<ResourceLocation> externalRuntimeIds,
+                 String minecraftVersion, String snapshotId, String gtVersion) {
   }
 
   Catalog prepare(final RecipeMergeService.Result merge, final RuntimeData.Snapshot snapshot, final TagIndex tags,
@@ -42,6 +47,7 @@ final class RuntimeRecipeCatalog {
     final var visible = new ArrayList<RecipeDefinition>();
     final var bases = new ArrayList<RecipeDefinition>();
     final var incompatible = new HashSet<>(merge.changedOrMissing());
+    final var ownedCreates = new HashSet<ResourceLocation>();
     final var instance = Path.of(snapshot.environment().sourceInstance());
     final var presentation = new HashMap<String, GregTechPresentation>();
     final String gtVersion = snapshot.mods().stream().filter(mod -> mod.id().equals("gtceu"))
@@ -49,8 +55,17 @@ final class RuntimeRecipeCatalog {
     final boolean gtEditing = new GregTechIntegration().capabilities(integration).enabled("Visual Editing");
     final boolean verified753 = gtEditing && "7.5.3".equals(gtVersion) && gtVersion.equals(integration.mods().get("gtceu"));
     final var genericPresentation = new GregTechPresentation(Map.of(), gtVersion);
-    snapshot.registries().stream().filter(row -> row.kind() == RuntimeData.Kind.RECIPE_TYPE && "GTCEU".equals(row.metadata().get("gt.registry")))
-        .forEach(row -> presentation.put(row.id(), new GregTechPresentation(row.metadata(), gtVersion)));
+    final var machineItems = new HashSet<String>();
+    snapshot.registries().stream().filter(row -> row.kind() == RuntimeData.Kind.ITEM
+        && row.runtimeClass().equals("com.gregtechceu.gtceu.api.item.MetaMachineItem"))
+        .forEach(row -> machineItems.add(row.id()));
+    snapshot.registries().stream().filter(row -> row.kind() == RuntimeData.Kind.RECIPE_TYPE
+        && ("GTCEU".equals(row.metadata().get("gt.registry"))
+        || row.runtimeClass().equals("com.gregtechceu.gtceu.api.recipe.GTRecipeType"))).forEach(row -> {
+          final var metadata = new HashMap<>(row.metadata());
+          if (machineItems.contains(row.id())) metadata.putIfAbsent("gt.presentation.icon", row.id());
+          presentation.put(row.id(), new GregTechPresentation(metadata, gtVersion));
+        });
     for (final var entry : merge.entries()) {
       dev.recipeeditor.core.io.SafeFiles.checkCancelled();
       if (entry.runtime() == null) {
@@ -64,9 +79,25 @@ final class RuntimeRecipeCatalog {
       final var observed = entry.runtime();
       final var state = observed.properties();
       final var projected = verified(entry.id(), observed, instance, validator, gtEditing, verified753);
-      final var prior = knownOverride(entry, projected.map(RecipeDefinition::rawJson).orElseGet(() -> nativeBuilderPayload(observed)),
-          saved, previousBases, exports);
+      final String moddedPayload = verifiedModdedPayload(observed, integration);
+      final String raw = projected.map(RecipeDefinition::rawJson).orElseGet(() ->
+          moddedPayload.isEmpty() ? nativeBuilderPayload(observed) : moddedPayload);
+      final var change = saved.changes().get(entry.id());
+      if (change != null && change.type() == RecipeChangeType.CREATE && entry.staticDefinitions().isEmpty()
+          && !raw.isEmpty() && !state.has("runtimeVariants")
+          && exports.verifiesInstalledRevision(instance, entry.id().toString(), "CREATE", raw)) {
+        ownedCreates.add(entry.id());
+        incompatible.remove(entry.id());
+        visible.add(projected.orElseGet(() -> inspect(entry, state)));
+        continue;
+      }
+      final var prior = knownOverride(entry, raw,
+          saved, previousBases, exports, instance, validator, verified753 && projected.isPresent()
+              && observed.adapter().equals("gtceu-runtime-codec"));
       if (!prior.isEmpty()) incompatible.remove(entry.id());
+      if (!moddedPayload.isEmpty() && prior.isEmpty() && entry.staticDefinitions().size() == 1
+          && !new RecipeDiffService().compare(entry.staticDefinitions().getFirst().rawJson(), moddedPayload).isEmpty())
+        incompatible.add(entry.id());
       final var metadata = presentation.getOrDefault(observed.type(), genericPresentation);
       final boolean singleStatic = entry.staticDefinitions().size() == 1 && !incompatible.contains(entry.id())
           && !state.has("runtimeVariants") && compatibleStatic(entry, observed, state);
@@ -89,13 +120,44 @@ final class RuntimeRecipeCatalog {
         visible.add(semantic.orElseGet(() -> singleStatic && entry.staticDefinitions().getFirst().layout().machine().isPresent()
             ? entry.staticDefinitions().getFirst() : inspect(entry, state)));
       } else if (singleStatic && entry.staticDefinitions().getFirst().type().displayId().equals(observed.serializer())) {
-        visible.add(observedOutput(entry.staticDefinitions().getFirst(), state));
+        final var original = entry.staticDefinitions().getFirst();
+        if (dev.recipeeditor.integrations.ModdedRecipeSchema.editable(original, integration).isPresent()
+            && (!moddedPayload.isEmpty()
+            || com.google.gson.JsonParser.parseString(original.rawJson()).equals(state.get("datapackLayoutCandidate"))))
+          bases.add(original);
+        visible.add(observedOutput(original, state));
       } else {
         visible.add(inspect(entry, state));
       }
     }
+    final var basedIds = bases.stream().map(RecipeDefinition::id).collect(java.util.stream.Collectors.toSet());
+    for (final var change : saved.changes().values()) {
+      if (change.type() != RecipeChangeType.DELETE || evidence.containsKey(change.id())
+          || basedIds.contains(change.id())
+          || snapshot.gregTechOnly() && change.originals().stream().noneMatch(r -> r.source().discoveryMethod().endsWith(" | gtceu:machine"))
+          || !exports.verifiesInstalledRevision(instance, change.id().toString(), "DELETE", "")) continue;
+      savedRuntimeBase(change, instance, validator).ifPresent(base -> {
+        bases.add(base);
+        incompatible.remove(change.id());
+      });
+    }
+    final var externalIds = new HashSet<>(evidence.keySet());
+    externalIds.removeAll(ownedCreates);
+    logger.info("Prepared runtime recipe catalog: Minecraft {}, loader {}, GTCEu {}, observed={}, authoring definitions={}, incompatible={}, machine types={}",
+        snapshot.environment().minecraftVersion(), snapshot.environment().loader(), gtVersion, evidence.size(), bases.size(),
+        incompatible.size(), presentation.size());
     return new Catalog(new RecipeIndex(visible, tags), new RecipeIndex(bases, tags), Collections.unmodifiableMap(evidence),
-        Set.copyOf(incompatible), snapshot.environment().minecraftVersion(), snapshot.snapshotId(), gtVersion);
+        Set.copyOf(incompatible), Set.copyOf(externalIds), snapshot.environment().minecraftVersion(), snapshot.snapshotId(), gtVersion);
+  }
+
+  private String verifiedModdedPayload(final RuntimeData.Recipe observed, final IntegrationContext integration) {
+    if (!observed.adapter().equals("verified-modded-forge-1.20.1") || !observed.type().equals(observed.serializer())) return "";
+    final var payload = observed.properties().get("codecPayload");
+    if (payload == null || !payload.isJsonObject()) return "";
+    final String raw = payload.toString();
+    return dev.recipeeditor.integrations.ModdedRecipeSchema.find(observed.type(), raw)
+        .filter(schema -> schema.supports(integration.minecraftVersion(), integration.loader(), integration.mods().get(schema.modId())))
+        .map(schema -> raw).orElse("");
   }
 
   private String nativeBuilderPayload(final RuntimeData.Recipe observed) {
@@ -113,15 +175,43 @@ final class RuntimeRecipeCatalog {
   }
 
   private List<RecipeDefinition> knownOverride(final RecipeMergeService.Entry entry, final String observed,
-                                               final RecipeChangeSet saved, final RecipeIndex previous, final dev.recipeeditor.exporters.ExportWorkspace exports) {
+                                               final RecipeChangeSet saved, final RecipeIndex previous,
+                                               final dev.recipeeditor.exporters.ExportWorkspace exports, final Path instance,
+                                               final RecipeValidator validator, final boolean verifiedGregTech) {
     final var change = saved.changes().get(entry.id());
     if (change == null || change.type() != RecipeChangeType.UPDATE || previous == null || observed.isEmpty()
         || entry.runtime().properties().has("runtimeVariants")) return List.of();
     final var prior = entry.staticDefinitions().isEmpty() ? previous.findById(entry.id()) : entry.staticDefinitions();
+    if (entry.staticDefinitions().isEmpty() && change.originals().stream().anyMatch(ref -> new RuntimeRecipeBase().matches(ref.source()))) {
+      final boolean installed = exports.verifiesInstalledRevision(instance, entry.id().toString(), "UPDATE", observed);
+      final boolean knownRuntime = installed || verifiedGregTech && exports.verifiesGregTech753Observation(instance, entry.id().toString(), observed);
+      final var recovered = knownRuntime ? savedRuntimeBase(change, instance, validator).stream().toList() : List.<RecipeDefinition>of();
+      if (!recovered.isEmpty())
+        logger.debug("Runtime recipe baseline resolved from verified export: id={}, change={}, support={}, originalFingerprint={}, revision={}",
+            entry.id(), change.type(), recovered.getFirst().status(), change.originals().getFirst().contentHash(),
+            dev.recipeeditor.exporters.ExportManifest.revision(change));
+      return recovered;
+    }
     if (prior.isEmpty() || !new HashSet<>(change.originals()).equals(prior.stream().map(OriginalRecipeReference::from)
         .collect(java.util.stream.Collectors.toSet()))) return List.of();
     final boolean same = new RecipeDiffService().compare(change.replacement().getFirst().rawJson(), observed).isEmpty();
     return same || exports.recognizesExportedUpdate(entry.id().toString(), observed) ? prior : List.of();
+  }
+
+  private Optional<RecipeDefinition> savedRuntimeBase(final dev.recipeeditor.recipeengine.editor.RecipeChange change,
+                                                       final Path instance, final RecipeValidator validator) {
+    if (change.originals().size() != 1) return Optional.empty();
+    final var reference = change.originals().getFirst();
+    final String raw = change.metadata().get("mre.runtime.originalSerializerJson");
+    if (raw == null || !new RuntimeRecipeBase().matches(reference.source())
+        || !reference.source().archivePath().equals(instance.toAbsolutePath().normalize())) return Optional.empty();
+    try {
+      final var verified = validator.validate(change.id(), raw, reference.source());
+      return verified.valid() && reference.equals(OriginalRecipeReference.from(verified.recipe()))
+          ? Optional.of(verified.recipe()) : Optional.empty();
+    } catch (IllegalArgumentException invalid) {
+      return Optional.empty();
+    }
   }
 
   private boolean compatibleStatic(final RecipeMergeService.Entry entry, final RuntimeData.Recipe observed, final JsonObject state) {
@@ -147,7 +237,7 @@ final class RuntimeRecipeCatalog {
         final var model = new GregTechRecipeMapper().map(id, raw, false);
         if (!new GregTechRecipeExporter().unsupported(model).isEmpty()) return Optional.empty();
       } else if (verified753 && observed.adapter().equals("gtceu-runtime-codec")
-          && observed.type().startsWith("gtceu:") && observed.serializer().equals("gtceu:machine")) {
+          && observed.serializer().equals("gtceu:machine")) {
         raw = new GregTechRuntimeDraft().copyObserved753(observed);
       } else return Optional.empty();
       final var source = new RuntimeRecipeBase().source(instance, observed.adapter(), observed.type(), observed.serializer());
@@ -161,9 +251,11 @@ final class RuntimeRecipeCatalog {
   private RecipeDefinition inspect(final RecipeMergeService.Entry entry, final JsonObject state) {
     final var observed = entry.runtime();
     final var source = entry.provenance().activeDefinition().orElseThrow();
-    if (!observed.serializer().startsWith("gtceu:") && state.has("datapackLayoutCandidate")) {
+    final var layoutPayload = observed.adapter().equals("verified-modded-forge-1.20.1")
+        ? state.get("codecPayload") : state.get("datapackLayoutCandidate");
+    if (!observed.serializer().startsWith("gtceu:") && layoutPayload != null) {
       final var serializer = new RecipeTypeDefinition(observed.serializer());
-      final var context = new RecipeParseContext(entry.id(), serializer, source, state.get("datapackLayoutCandidate").toString());
+      final var context = new RecipeParseContext(entry.id(), serializer, source, layoutPayload.toString());
       if (serializer.location().filter(modded::supports).isPresent()) {
         try {
           final var recipe = modded.parse(context).recipe();

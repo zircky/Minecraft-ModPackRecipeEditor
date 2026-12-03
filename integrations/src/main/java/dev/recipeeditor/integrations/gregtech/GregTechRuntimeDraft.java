@@ -9,7 +9,7 @@ import dev.recipeeditor.companionprotocol.RuntimeData;
 public final class GregTechRuntimeDraft {
   public String copyObserved753(final RuntimeData.Recipe recipe) {
     final var state = recipe.properties();
-    if (!recipe.adapter().equals("gtceu-runtime-codec") || !recipe.type().startsWith("gtceu:")
+    if (!recipe.adapter().equals("gtceu-runtime-codec")
         || !recipe.serializer().equals("gtceu:machine") || state.has("runtimeVariants") || state.has("partialCodecPayload")
         || !state.has("gtExtraction") || !state.get("gtExtraction").isJsonObject()
         || !state.getAsJsonObject("gtExtraction").has("status")

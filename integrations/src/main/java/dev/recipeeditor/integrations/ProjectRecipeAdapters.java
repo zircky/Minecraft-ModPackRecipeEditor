@@ -10,6 +10,24 @@ import java.util.List;
  */
 public final class ProjectRecipeAdapters {
   public ModdedRecipeAdapterRegistry registry() {
-    return new ModdedRecipeAdapterRegistry(List.of(new BotaniaRecipeAdapter(), new BloodMagicArrayAdapter(), new MachineRecipeAdapter()));
+    final var adapters = new java.util.ArrayList<>(legacy());
+    adapters.addAll(modern());
+    return new ModdedRecipeAdapterRegistry(adapters);
+  }
+
+  ModdedRecipeAdapterRegistry modernRegistry() {
+    return new ModdedRecipeAdapterRegistry(modern());
+  }
+
+  ModdedRecipeAdapterRegistry legacyRegistry() {
+    return new ModdedRecipeAdapterRegistry(legacy());
+  }
+
+  private List<dev.recipeeditor.integrations.api.ModdedRecipeAdapter> legacy() {
+    return List.of(new BotaniaRecipeAdapter(), new BloodMagicArrayAdapter(), new MachineRecipeAdapter());
+  }
+
+  private List<dev.recipeeditor.integrations.api.ModdedRecipeAdapter> modern() {
+    return List.of(new TwilightDryingAdapter(), new SophisticatedUpgradeAdapter());
   }
 }

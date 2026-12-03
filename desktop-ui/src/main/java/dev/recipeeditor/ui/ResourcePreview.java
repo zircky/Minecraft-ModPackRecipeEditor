@@ -36,6 +36,11 @@ final class ResourcePreview extends StackPane {
   private java.util.concurrent.CompletableFuture<?> inventoryTask;
   private java.util.concurrent.CompletableFuture<?> decodeTask;
   private javafx.beans.InvalidationListener inventoryListener;
+  private final javafx.beans.property.ReadOnlyStringWrapper displayStatus = new javafx.beans.property.ReadOnlyStringWrapper("NOT_COLLECTED");
+
+  javafx.beans.property.ReadOnlyStringProperty displayStatus() {
+    return displayStatus.getReadOnlyProperty();
+  }
   private final javafx.beans.property.ReadOnlyObjectWrapper<dev.recipeeditor.companionprotocol.ItemPreviewResponse.LocalizedName> localizedName = new javafx.beans.property.ReadOnlyObjectWrapper<>();
 
   javafx.beans.property.ReadOnlyObjectProperty<dev.recipeeditor.companionprotocol.ItemPreviewResponse.LocalizedName> localizedName() {
@@ -83,10 +88,9 @@ final class ResourcePreview extends StackPane {
       if (!"PREVIEW_AVAILABLE".equals(getProperties().get("inventory.preview.status"))) {
         getProperties().remove("inventory.preview");
         getProperties().put("inventory.preview.status", "PREVIEW_REQUESTED");
+        displayStatus.set("LOADING");
       }
-      final var task = !components.isEmpty() ? provider.previewComponents(entry, discovery.registry(), discovery.selectedRoot(), size, components, allowClient)
-          : allowClient ? provider.preview(entry, discovery.registry(), discovery.selectedRoot(), size, nbt)
-          : provider.previewOffline(entry, discovery.registry(), discovery.selectedRoot(), size, nbt);
+      final var task = provider.previewStack(entry, discovery.registry(), discovery.selectedRoot(), size, nbt, components, allowClient);
       inventoryTask = task;
       task.whenComplete((image, error) -> Platform.runLater(() -> {
         if (inventoryTask != task || getScene() == null || !current.getAsBoolean() || task.isCancelled()) return;
@@ -103,7 +107,12 @@ final class ResourcePreview extends StackPane {
           getProperties().put("inventory.preview.status", valid ? "PREVIEW_AVAILABLE" : "PREVIEW_FAILED");
           imageView.setImage(valid ? decoded : null);
           getChildren().setAll(valid ? imageView : placeholder);
-          tooltip.setText(diagnostic);
+          final String state = !valid ? "PREVIEW_FAILED" : switch (image.source()) {
+            case "BASE_ITEM_FALLBACK", "STATIC_UNTINTED_MODEL" -> image.source();
+            default -> "READY";
+          };
+          displayStatus.set(state + " · " + diagnostic);
+          tooltip.setText(displayStatus.get());
           completed.accept(new TextureResourceService.Preview(png, valid ? ResourceVisual.Status.READY : ResourceVisual.Status.RENDERING_UNSUPPORTED, diagnostic));
         }));
       }));

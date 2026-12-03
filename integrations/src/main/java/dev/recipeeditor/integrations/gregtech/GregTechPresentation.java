@@ -1,4 +1,4 @@
-package dev.recipeeditor.ui;
+package dev.recipeeditor.integrations.gregtech;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -16,7 +16,7 @@ import java.util.*;
 /**
  * Presentation metadata and exact arithmetic for captured GTCEu recipe properties.
  */
-final class GregTechPresentation {
+public final class GregTechPresentation {
   private record Tier(String name, long voltage, Integer rgb) {
   }
 
@@ -32,21 +32,23 @@ final class GregTechPresentation {
   private final List<Coil> coils;
   private final int defaultChanceScale;
 
-  GregTechPresentation(final Map<String, String> metadata) {
+  public GregTechPresentation(final Map<String, String> metadata) {
     this(metadata, "UNKNOWN");
   }
 
-  GregTechPresentation(final Map<String, String> metadata, final String observedVersion) {
+  public GregTechPresentation(final Map<String, String> metadata, final String observedVersion) {
     geometry = decode(metadata.get("gt.presentation.layout"), Geometry.class).or(() -> capacityLayout(metadata));
     icon = metadata.getOrDefault("gt.presentation.icon", "");
     tiers = list(metadata.get("gt.presentation.tiers"), new TypeToken<List<Tier>>() {
     });
     coils = list(metadata.get("gt.presentation.coils"), new TypeToken<List<Coil>>() {
     });
-    defaultChanceScale = chanceScale(metadata.getOrDefault("gt.machineVersion", observedVersion));
+    final String scale = metadata.getOrDefault("gt.chanceScale", "");
+    final int reportedScale = scale.matches("[1-9][0-9]{0,8}") ? Integer.parseInt(scale) : 0;
+    defaultChanceScale = reportedScale > 0 ? reportedScale : chanceScale(metadata.getOrDefault("gt.machineVersion", observedVersion));
   }
 
-  Optional<Geometry> geometry() {
+  public Optional<Geometry> geometry() {
     return geometry;
   }
 
@@ -54,10 +56,10 @@ final class GregTechPresentation {
     return defaultChanceScale;
   }
 
-  static int chanceScale(final String version) {
+  public static int chanceScale(final String version) {
     // The installed builds' Content codecs use ChanceLogic.getMaxChancedValue() for omitted maxChance.
     return switch (version) {
-      case "7.1.4", "7.5.3", "8.0.0-SNAPSHOT+20261104-224207-e24b238" -> 10_000;
+      case "7.1.4", "7.5.3", "8.0.0-SNAPSHOT+20261104-224207-e24b238", "8.0.0-SNAPSHOT+57bb1ec" -> 10_000;
       default -> 0;
     };
   }
@@ -89,7 +91,7 @@ final class GregTechPresentation {
     return slots;
   }
 
-  void describe(final Map<String, String> fields, final Map<String, String> icons, final Map<String, Integer> colors,
+  public void describe(final Map<String, String> fields, final Map<String, String> icons, final Map<String, Integer> colors,
                 final JsonObject payload, final JsonObject observed) {
     if (!icon.isBlank()) icons.put("Machine", icon);
     final var duration = integer(observed.has("duration") ? observed.get("duration") : payload.get("duration")).filter(x -> x.signum() > 0);
@@ -132,14 +134,12 @@ final class GregTechPresentation {
   private void describeEnergy(final Map<String, String> fields, final Map<String, Integer> colors, final Energy energy, final String label,
                               final Optional<BigInteger> ticks) {
     fields.put(label, group(energy.totalPerTick()) + " EU/t");
-    if (fields.containsKey("Voltage")) return;
-    fields.put("Voltage", group(energy.voltage()) + " V");
-    if (energy.amperage().compareTo(BigInteger.ONE) > 0) fields.put("Amperage", group(energy.amperage()) + " A");
     final var tier = tiers.stream().filter(value -> energy.voltage().compareTo(BigInteger.valueOf(value.voltage())) <= 0).findFirst();
     tier.ifPresent(value -> {
-      fields.put("Voltage tier", value.name());
-      if (value.rgb() != null && value.rgb() >= 0 && value.rgb() <= 0xffffff) colors.put("Voltage tier", value.rgb());
+      fields.put(label, fields.get(label) + " · " + value.name());
+      if (value.rgb() != null && value.rgb() >= 0 && value.rgb() <= 0xffffff) colors.put(label, value.rgb());
     });
+    if (energy.amperage().compareTo(BigInteger.ONE) > 0) fields.putIfAbsent("Amperage", group(energy.amperage()) + " A");
     ticks.ifPresent(value -> fields.put("Total energy", group(energy.totalPerTick().multiply(value)) + " EU"));
   }
 

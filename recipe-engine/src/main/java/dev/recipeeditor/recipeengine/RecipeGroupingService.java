@@ -15,10 +15,7 @@ public final class RecipeGroupingService {
   public record OutputIdentity(String kind, String id, String variant) {
   }
 
-  public record Key(String type, Set<OutputIdentity> outputs) {
-    public Key {
-      outputs = Set.copyOf(outputs);
-    }
+  public record Key(String type, OutputIdentity primaryOutput) {
   }
 
   public record Group(Optional<Key> key, List<RecipeDefinition> recipes) {
@@ -106,16 +103,15 @@ public final class RecipeGroupingService {
 
   public Optional<Key> key(final RecipeDefinition recipe) {
     if (recipe.type().location().isEmpty() || recipe.outputs().isEmpty() || recipe.status() == RecipeParseStatus.INVALID
-        || recipe.status() == RecipeParseStatus.UNSUPPORTED || recipe.diagnostics().stream()
-        .anyMatch(note -> note.message().toLowerCase(Locale.ROOT).contains("unresolved") && note.message().toLowerCase(Locale.ROOT).contains("output")))
+        || recipe.status() == RecipeParseStatus.UNSUPPORTED)
       return Optional.empty();
-    final var outputs = new HashSet<OutputIdentity>();
-    for (final var output : recipe.outputs()) {
-      final var signature = output(output);
-      if (signature.isEmpty()) return Optional.empty();
-      outputs.add(signature.orElseThrow());
-    }
-    return Optional.of(new Key(recipe.type().displayId(), outputs));
+    return primaryOutput(recipe).flatMap(this::output).map(value -> new Key(recipe.type().displayId(), value));
+  }
+
+  public Optional<RecipeOutput> primaryOutput(final RecipeDefinition recipe) {
+    return recipe.outputs().stream().filter(value -> value instanceof RecipeOutput.Fixed
+            || value instanceof RecipeOutput.Capability capability && capability.capability().matches("(gtceu:)?item"))
+        .findFirst().or(() -> recipe.outputs().stream().findFirst());
   }
 
   private Optional<OutputIdentity> output(final RecipeOutput output) {

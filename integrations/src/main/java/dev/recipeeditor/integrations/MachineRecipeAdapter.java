@@ -88,7 +88,15 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
   @Override
   public Map<ResourceLocation, ModdedRecipeType> types() {
     final var types = new LinkedHashMap<ResourceLocation, ModdedRecipeType>();
-    schemas.keySet().forEach(id -> types.put(id, new ModdedRecipeType(id, Map.of(), Map.of())));
+    schemas.keySet().forEach(id -> types.put(id, switch (id.toString()) {
+      case "ad_astra:alloying" -> new ModdedRecipeType(id, Map.of("en_us", "Alloying", "ru_ru", "Получение сплавов"),
+          Map.of("en_us", "Etrionic Blast Furnace", "ru_ru", "Этрионная доменная печь"));
+      case "ad_astra:compressing" -> new ModdedRecipeType(id, Map.of("en_us", "Compressing", "ru_ru", "Сжатие"),
+          Map.of("en_us", "Compressor", "ru_ru", "Компрессор"));
+      case "ae2:charger" -> new ModdedRecipeType(id, Map.of("en_us", "Charger", "ru_ru", "Зарядник"),
+          Map.of("en_us", "Charger", "ru_ru", "Зарядник"));
+      default -> new ModdedRecipeType(id, Map.of(), Map.of());
+    }));
     return types;
   }
 
@@ -108,6 +116,10 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
 
   @Override
   public RecipeTypeCapabilities capabilities(final RecipeDefinition recipe) {
+    if (ModdedRecipeSchema.find(recipe.type().displayId(), recipe.rawJson()).isPresent())
+      return new RecipeTypeCapabilities(Set.of(RecipeTypeCapabilities.Feature.CAN_VIEW,
+          RecipeTypeCapabilities.Feature.CAN_EDIT, RecipeTypeCapabilities.Feature.CAN_EXPORT),
+          "Confirmed serializer fields; editing requires a compatible mod version");
     return new RecipeTypeCapabilities(Set.of(RecipeTypeCapabilities.Feature.CAN_VIEW), "Documented fields only; authoring and export are unverified");
   }
 
@@ -163,7 +175,10 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
         final String label = field.key() + " " + (++slot);
         final var prepared = slot(node, field.kind(), schema != null, label);
         if (prepared.isEmpty()) continue;
-        final var result = outputChance(type, field, root, node, prepared.get());
+        final var parsed = prepared.get();
+        final var indexed = new Slot(parsed.kind(), parsed.role(), parsed.rawJson(), slot - 1,
+            parsed.annotation(), parsed.badge(), parsed.chanceOverlay());
+        final var result = outputChance(type, field, root, node, indexed);
         slots.add(result);
         describe(result, field.direction(), inputs, outputs);
         for (final String detail : List.of("chance", "mainchance", "nonConsumable"))

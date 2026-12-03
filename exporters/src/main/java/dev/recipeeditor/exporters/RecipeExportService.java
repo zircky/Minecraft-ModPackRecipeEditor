@@ -6,6 +6,9 @@ import java.util.concurrent.*;
 import java.util.function.Consumer;
 
 public final class RecipeExportService implements AutoCloseable {
+  public CompletableFuture<java.util.Set<dev.recipeeditor.core.ResourceLocation>> acknowledged(final ExportRequest request) {
+    return CompletableFuture.supplyAsync(() -> planner.acknowledged(request), worker);
+  }
   private final org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(RecipeExportService.class);
   private final ExecutorService worker = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("recipe-export-", 0).factory());
   private final ExportPlanner planner;
@@ -25,6 +28,19 @@ public final class RecipeExportService implements AutoCloseable {
   public CompletableFuture<ExportWorkspace> workspace(final Path project) {
     return CompletableFuture.supplyAsync(() -> {
       try {
+        return metadata.load(project);
+      } catch (java.io.IOException e) {
+        throw new CompletionException(e);
+      }
+    }, worker);
+  }
+
+  public CompletableFuture<ExportWorkspace> setDismissed(final Path project,
+      final List<dev.recipeeditor.recipeengine.editor.RecipeChange> changes, final boolean dismiss) {
+    final var selected = List.copyOf(changes);
+    return CompletableFuture.supplyAsync(() -> {
+      try {
+        metadata.setDismissed(project, selected, dismiss);
         return metadata.load(project);
       } catch (java.io.IOException e) {
         throw new CompletionException(e);
@@ -173,8 +189,24 @@ public final class RecipeExportService implements AutoCloseable {
         partial.retainAll(hashes.keySet());
         checked.files().keySet().stream().filter(path -> !incremental.contains(path)).forEach(partial::remove);
         incremental.stream().filter(path -> previous.isEmpty() || !previous.orElseThrow().fileHashes().containsKey(path)).forEach(partial::add);
-        final var manifest = new ExportManifest(context.profile().id(), root, hashes.keySet().stream().map(ExportArtifacts::pathFormat).collect(java.util.stream.Collectors.toSet()), context.modpack().minecraftVersion().value(), java.time.Instant.now(), hashes, checked.recipes().stream().map(r -> r.change().id().toString()).toList(), needsDependency ? "GENERATED_DEPENDENCY_REQUIRED" : "GENERATED_RUNTIME_UNVERIFIED", revisions, partial);
-        writer.write(checked, control, progress, () -> metadata.commit(context.projectFile(), context.profile(), manifest));
+        final var runtimeRevisions = runtimeRevisions(checked, root, revisions, previous.orElse(null));
+        final var snapshotBase = new TreeMap<String, String>();
+        previous.ifPresent(prior -> snapshotBase.putAll(prior.snapshotBaseHashes()));
+        snapshotBase.keySet().retainAll(hashes.keySet());
+        checked.files().keySet().stream().filter(path -> root.equals(context.modpack().gameDirectory().toAbsolutePath().normalize())
+            && path.startsWith("kubejs/server_scripts/") && path.endsWith(".js")).forEach(path ->
+                snapshotBase.putIfAbsent(path, checked.expectedHashes().get(path)));
+        final var manifest = new ExportManifest(context.profile().id(), root, hashes.keySet().stream().map(ExportArtifacts::pathFormat).collect(java.util.stream.Collectors.toSet()), context.modpack().minecraftVersion().value(), java.time.Instant.now(), hashes, checked.recipes().stream().map(r -> r.change().id().toString()).toList(), needsDependency ? "GENERATED_DEPENDENCY_REQUIRED" : "GENERATED_RUNTIME_UNVERIFIED", revisions, partial, runtimeRevisions, snapshotBase);
+        writer.write(checked, control, progress, () -> {
+          try {
+            metadata.commit(context.projectFile(), context.profile(), manifest);
+          } catch (java.io.IOException failure) {
+            logger.error("Export metadata persistence failed: project={}, target={}", context.projectFile(), root, failure);
+            throw failure;
+          }
+        });
+        logger.debug("Exported revisions recorded: profile={}, recipes={}, target={}",
+            context.profile().id(), checked.recipes().size(), root);
         logger.info("Export finished: {} files in {} ms", checked.files().size(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
         diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.INFO, ExportDiagnostic.Code.EXPORT_SUCCESS,
             needsDependency ? "GENERATED — DEPENDENCY REQUIRED" : "Generated files and saved export manifest; loading in Minecraft has not been tested",
@@ -201,6 +233,45 @@ public final class RecipeExportService implements AutoCloseable {
         return control.applying();
       }
     };
+  }
+
+  private Map<String, Map<String, List<String>>> runtimeRevisions(final ExportPlan checked, final Path root,
+      final Map<String, Map<String, String>> revisions, final ExportManifest previous) throws java.io.IOException {
+    final var context = checked.request().context();
+    final var result = new TreeMap<String, Map<String, List<String>>>();
+    if (!new GregTechNativeJavaScript().applies(context)) return result;
+    final var legacy = new LegacyGregTechScript();
+    if (previous != null) for (final var file : revisions.entrySet()) {
+      final String path = file.getKey();
+      if (!path.startsWith("kubejs/server_scripts/") || !path.endsWith(".js")) continue;
+      final var members = new TreeMap<String, List<String>>();
+      previous.runtimeRevisions().getOrDefault(path, Map.of()).forEach((id, entries) -> {
+        if (file.getValue().containsKey(id)) members.put(id, new ArrayList<>(entries));
+      });
+      if (checked.expectedHashes().containsKey(path) && !checked.expectedHashes().get(path).isEmpty()) {
+        final var source = ExportPaths.inside(root, path);
+        legacy.verifiedPayloads(source, previous, path).forEach((id, payload) -> {
+          if (file.getValue().containsKey(id) && !members.containsKey(id))
+            members.put(id, new ArrayList<>(List.of(legacy.runtimeRevision753(payload))));
+        });
+      }
+      if (!members.isEmpty()) result.put(path, members);
+    }
+    final var adapter = new Gtceu714Adapter();
+    for (final var row : checked.recipes()) {
+      final var change = row.change();
+      if (change.replacement().isEmpty() || !adapter.recognizes(change, context)) continue;
+      final String digest = ExportManifest.runtimeRevision(change.replacement().getFirst().rawJson());
+      for (final String path : row.targetFiles()) {
+        if (!path.startsWith("kubejs/server_scripts/") || !path.endsWith(".js")) continue;
+        final var values = result.computeIfAbsent(path, ignored -> new TreeMap<>())
+            .computeIfAbsent(change.id().toString(), ignored -> new ArrayList<>());
+        if (values.contains(digest)) continue;
+        if (values.size() == 64) values.remove(1);
+        values.add(digest);
+      }
+    }
+    return result;
   }
 
   @Override

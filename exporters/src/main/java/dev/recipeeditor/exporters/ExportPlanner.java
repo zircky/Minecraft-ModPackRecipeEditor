@@ -238,6 +238,8 @@ public final class ExportPlanner {
   private Map<String, String> updateScripts(final ExportRequest request, final List<PlannedRecipe> rows, final Map<String, String> files,
                                             final List<ExportDiagnostic> diagnostics, final java.nio.file.Path root, final ExportManifest manifest) {
     final var mode = request.effectiveScriptMode();
+    final var knownGregTechTypes = request.context().gregTechSchemas().entrySet().stream()
+        .filter(entry -> entry.getValue().equals("OBSERVED")).map(Map.Entry::getKey).collect(java.util.stream.Collectors.toUnmodifiableSet());
     final var inspected = new HashMap<String, String>();
     final var groups = rows.stream().filter(row -> !row.targetFiles().isEmpty() && ExportArtifacts.concreteFormat(row) == ExportFormat.KUBEJS_JAVASCRIPT)
         .collect(java.util.stream.Collectors.groupingBy(row -> row.targetFiles().getFirst()));
@@ -253,7 +255,7 @@ public final class ExportPlanner {
             throw new IllegalArgumentException(row.change().id() + " already has a managed definition in " + prior.orElseThrow().getKey());
         }
         if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-          final var indexed = new ScriptRecipeIndex(files.get(path));
+          final var indexed = new ScriptRecipeIndex(files.get(path), knownGregTechTypes);
           if (!indexed.problems.isEmpty())
             throw new IllegalArgumentException("Generated JavaScript could not be indexed");
           scriptActions(diagnostics, path, group.getValue().stream().collect(java.util.stream.Collectors.toMap(
@@ -264,15 +266,18 @@ public final class ExportPlanner {
         final var content = readScript(target);
         final String hash = ExportText.hash(content);
         final boolean owned = manifest != null && manifest.fileHashes().containsKey(path);
-        if (owned && !Objects.equals(manifest.fileHashes().get(path), hash))
+        if (owned && !Objects.equals(manifest.fileHashes().get(path), hash)
+            && new LegacyGregTechScript().verifiedPayloads(content, manifest.fileHashes().get(path),
+                manifest.revisions().getOrDefault(path, Map.of())).isEmpty())
           throw new IllegalArgumentException("The exported file was modified outside Minecraft Recipe Editor");
         if (!owned && !request.adoptExistingScript()) {
-          final var indexed = new ScriptRecipeIndex(content);
+          final var indexed = new ScriptRecipeIndex(content, knownGregTechTypes);
           throw new IllegalArgumentException("Adopt existing script to edit it. Recognized registrations: "
               + indexed.operations.stream().filter(op -> !op.removal()).count() + "; unresolved operations: " + indexed.problems.size());
         }
         final var members = manifest == null ? Set.<String>of() : manifest.revisions().getOrDefault(path, Map.of()).keySet();
-        final var edit = new ScriptUpsert().apply(content, files.get(path), group.getValue(), mode == ScriptWriteMode.APPEND_ONLY, members);
+        final var edit = new ScriptUpsert(knownGregTechTypes).apply(content, files.get(path), group.getValue(), mode == ScriptWriteMode.APPEND_ONLY, members);
+        logger.debug("Export existing recipe operations updated: target={}, actions={}", path, edit.actions());
         if (edit.text().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 16 * 1024 * 1024)
           throw new IllegalArgumentException("Edited script exceeds the export byte limit");
         files.put(path, edit.text());
@@ -376,6 +381,61 @@ public final class ExportPlanner {
         resolution.mechanism().equals(KubeJsRecipePlan.Mechanism.KUBEJS_DATA.name()), request.globalFormat() == ExportFormat.AUTO);
   }
 
+  Set<dev.recipeeditor.core.ResourceLocation> acknowledged(final ExportRequest request) {
+    final var context = request.context();
+    final var checked = new java.util.HashMap<String, Boolean>();
+    final var result = new java.util.HashSet<dev.recipeeditor.core.ResourceLocation>();
+    try {
+      final var root = context.profile().targetDirectory().toRealPath();
+      final var previous = context.previousManifest(root).orElse(null);
+      if (previous == null) return Set.of();
+      final var legacy = new java.util.HashMap<String, Map<String, String>>();
+      for (final var change : context.savedChanges().changes().values()) {
+        final String id = change.id().toString();
+        if (context.blockedIds().contains(change.id())
+            || previous.revisions().values().stream().noneMatch(rows -> rows.containsKey(id))) continue;
+        final var target = inspectTarget(request, change);
+        if (target.state() != ExportTargetResolver.State.FILE_EXISTS || target.path() == null) continue;
+        final var absolute = target.path().toAbsolutePath().normalize();
+        final var configuredRoot = context.profile().targetDirectory().toAbsolutePath().normalize();
+        if (!absolute.startsWith(configuredRoot)) continue;
+        final String path = configuredRoot.relativize(absolute).toString().replace('\\', '/');
+        if (!ExportManifest.revision(change).equals(previous.revisions().getOrDefault(path, Map.of()).get(id))) continue;
+        if (checked.computeIfAbsent(path, key -> matchesExportFile(root, key, previous.fileHashes().get(key)))
+            || path.endsWith(".js") && legacy.computeIfAbsent(path, key -> verifiedLegacy(root, previous, key)).containsKey(id))
+          result.add(change.id());
+      }
+    } catch (java.io.IOException | IllegalArgumentException failure) {
+      logger.debug("Export remains pending: {}", failure.getMessage());
+    }
+    final var matched = Set.copyOf(result);
+    result.removeIf(id -> {
+      final String peer = context.savedChanges().changes().get(id).metadata()
+          .get(dev.recipeeditor.recipeengine.editor.RecipeMigrationLink.PEER);
+      return peer != null && !matched.contains(dev.recipeeditor.core.ResourceLocation.parse(peer));
+    });
+    logger.debug("Export pending changes resolved: profile={}, acknowledged={}", context.profile().id(), result.size());
+    return Set.copyOf(result);
+  }
+
+  private Map<String, String> verifiedLegacy(final java.nio.file.Path root, final ExportManifest manifest, final String path) {
+    try {
+      return new LegacyGregTechScript().verifiedPayloads(ExportPaths.inside(root, path), manifest, path);
+    } catch (java.io.IOException | IllegalArgumentException failure) {
+      return Map.of();
+    }
+  }
+
+  private boolean matchesExportFile(final java.nio.file.Path root, final String path, final String hash) {
+    if (hash == null) return false;
+    try {
+      return hash.equals(ExportPaths.hash(ExportPaths.inside(root, path)));
+    } catch (java.io.IOException | IllegalArgumentException failure) {
+      logger.debug("Export remains pending: target={}, reason={}", path, failure.getMessage());
+      return false;
+    }
+  }
+
   private ExportDiagnostic.Code resolutionError(final ExportFormatResolver.Resolution result) {
     final String reason = result.capability().reason();
     if (reason.contains("required mod is not installed")) return ExportDiagnostic.Code.KUBEJS_NOT_INSTALLED;
@@ -384,7 +444,8 @@ public final class ExportPlanner {
       return ExportDiagnostic.Code.KUBEJS_COMPATIBILITY_NOT_VERIFIED;
     if (reason.contains("No verified KubeJS exporter") || reason.contains("No verified GTCEu") || reason.contains("schema not confirmed"))
       return ExportDiagnostic.Code.KUBEJS_INTEGRATION_UNAVAILABLE;
-    if (reason.contains("Unverified property") || reason.contains("not export-verified"))
+    if (reason.contains("Unverified property") || reason.contains("not export-verified")
+        || reason.contains("GTCEu native export:"))
       return ExportDiagnostic.Code.UNSUPPORTED_RECIPE_PROPERTY;
     if (reason.contains("quarantined") || reason.contains("Original recipe definitions are missing"))
       return ExportDiagnostic.Code.EXPORT_SOURCE_CONFLICT;

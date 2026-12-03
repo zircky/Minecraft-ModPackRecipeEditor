@@ -1,5 +1,7 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.recipeengine.RecipeSlotContent;
+
 import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.integrations.gregtech.GregTechSlotChance;
 import dev.recipeeditor.recipeengine.DiscoveryResult;
@@ -23,6 +25,7 @@ import java.util.Set;
  * Resource evidence picker; Vanilla inputs have one item per occupied slot, not a made-up count field.
  */
 public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
+  private final org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(IngredientPicker.class);
   public record Selection(ResourceLocation id, boolean tag, int amount, String json, GregTechSlotChance chance) {
   }
 
@@ -51,8 +54,9 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
     final var mods = new ComboBox<String>();
     mods.setAccessibleText("Installed mod filter");
     mods.getItems().add("All mods");
-    mods.getItems().addAll(result.installedMods().filterIds());
-    new ModFilterCells().install(mods, result.installedMods(), () -> true);
+    final var filters = new ModFilterCells();
+    mods.getItems().addAll(filters.resourceIds(result.installedMods(), result.registry().entries(kind).stream(), true));
+    filters.install(mods, result.installedMods(), () -> true);
     mods.getSelectionModel().selectFirst();
     final var textures = new TextureResourceService();
     final var resourceNames = new ResourceBrowserViewModel(result.registry());
@@ -60,12 +64,23 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
     final var id = new TextField();
     id.setPromptText("namespace:path");
     id.setId("ingredient-id");
-    final var knownTags = new ComboBox<String>();
-    knownTags.setPromptText("Known tags");
-    knownTags.setDisable(!allowTag);
-    result.recipes().tagIndex().definitions().stream().filter(value -> value.kind() == kind).map(value -> value.id().toString()).distinct().sorted().forEach(knownTags.getItems()::add);
+    id.setEditable(false);
+    final var state = new IngredientIdentity(result, kind, allowTag);
+    final var exactId = new javafx.beans.property.SimpleStringProperty("");
+    final var picked = new javafx.beans.property.SimpleObjectProperty<ResourceLocation>();
+    final var tags = new ComboBox<ResourceLocation>();
+    tags.setId("ingredient-tags");
+    tags.setPromptText("Select a tag");
+    final var globalTags = new CheckBox("Browse all tags");
+    globalTags.setId("ingredient-global-tags");
+    final var membership = new Label();
+    membership.setId("ingredient-tag-membership");
+    final var validation = new Label();
+    validation.setWrapText(true);
+    validation.setId("ingredient-validation");
     final String exactMode = kind == ResourceKind.FLUID ? "Exact Fluid" : "Exact Item";
     final var mode = new ComboBox<String>();
+    mode.setId("ingredient-mode");
     mode.getItems().add(exactMode);
     if (allowTag) mode.getItems().add("Tag");
     mode.getSelectionModel().selectFirst();
@@ -73,10 +88,8 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
     tag.selectedProperty().bind(mode.valueProperty().isEqualTo("Tag"));
     final var variants = new FlowPane(6, 6);
     variants.setPrefWrapLength(500);
-    final var suggestions = new ComboBox<String>();
-    suggestions.setPromptText("Tags containing this item");
-    suggestions.setDisable(!allowTag);
     final var amount = new Spinner<Integer>(1, 1000000, 1);
+    amount.setId("ingredient-amount");
     amount.setEditable(true);
     amount.setDisable(!allowAmount);
     final var selection = new IngredientSelectionModel(initialJson);
@@ -121,25 +134,36 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
       spec.getChildren().add(new VBox(4, new Label(amountLabel), amount));
     }
     fields.getChildren().add(spec);
+    final var originalStack = RecipeSlotContent.parse(initialJson);
+    if (!originalStack.nbt().isBlank() || !originalStack.components().isBlank()) {
+      final var variant = new TextArea((originalStack.nbt().isBlank() ? "" : "NBT\n" + originalStack.nbt())
+          + (originalStack.components().isBlank() ? "" : "\nData components\n" + originalStack.components()));
+      variant.setEditable(false);
+      variant.setWrapText(true);
+      variant.setPrefRowCount(3);
+      final var detailsPane = new TitledPane("Original stack data", variant);
+      detailsPane.setExpanded(false);
+      fields.getChildren().add(detailsPane);
+    }
     if (allowTag)
-      fields.getChildren().addAll(knownTags, suggestions, variants, choices, new HBox(8, applyChoice, addChoice, removeChoice));
+      fields.getChildren().addAll(globalTags, membership, tags, variants, choices, new HBox(8, applyChoice, addChoice, removeChoice));
     final var fieldScroll = new ScrollPane(fields);
     fieldScroll.setFitToWidth(true);
-    fieldScroll.setPrefViewportHeight(chanceControls == null ? 120 : 182);
+    fieldScroll.setPrefViewportHeight(chanceControls == null ? 180 : 248);
     final var catalog = new IngredientGrid(entry -> resourceTile(entry, result, textures, resourceNames, language,
-        id, tag, choices, displayMode.getValue().equals("Names")), entry -> {
-      id.setText(entry.id().toString());
-      mode.setValue(exactMode);
+        exactId, tag, choices, displayMode.getValue().equals("Names")), entry -> {
+      picked.set(null);
+      picked.set(entry.id());
     });
     catalog.named(displayMode.getValue().equals("Names"));
     displayMode.valueProperty().addListener((o, a, b) -> {
       preferences.putBoolean("ingredientGridNames", "Names".equals(b));
       catalog.named("Names".equals(b));
     });
-    final var box = new VBox(7, heading, catalog, details, fieldScroll, error);
+    final var box = new VBox(7, heading, catalog, details, fieldScroll, validation, error);
     box.setPadding(new Insets(10));
     VBox.setVgrow(catalog, Priority.ALWAYS);
-    getDialogPane().setPrefSize(650, chanceControls == null ? 590 : 655);
+    getDialogPane().setPrefSize(650, chanceControls == null ? 640 : 715);
     getDialogPane().getStyleClass().add("ingredient-picker");
     error.setWrapText(true);
     error.visibleProperty().bind(error.textProperty().isNotEmpty());
@@ -159,19 +183,19 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
       final var previous = pending.getAndSet(null);
       if (previous != null) previous.cancel(true);
       if (query.isBlank() && mod.isEmpty()) {
-        catalog.entries(all, tag.isSelected() ? "" : id.getText());
+        catalog.entries(all, exactId.get());
         catalog.setDisable(false);
         return;
       }
       final java.util.function.Supplier<List<RegistryEntry>> matches = () -> resourceSearch.search(kind, query, mod)
           .stream().filter(entry -> !isAir(entry.id())).toList();
       if (all.size() < 1000) {
-        catalog.entries(matches.get(), tag.isSelected() ? "" : id.getText());
+        catalog.entries(matches.get(), exactId.get());
       } else pending.set(searchWorker.submit(() -> {
         final var filtered = matches.get();
         javafx.application.Platform.runLater(() -> {
           if (revision == searchRevision.get()) {
-            catalog.entries(filtered, tag.isSelected() ? "" : id.getText());
+            catalog.entries(filtered, exactId.get());
             catalog.setDisable(false);
           }
         });
@@ -183,37 +207,53 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
       searchRevision.incrementAndGet();
       searchWorker.shutdownNow();
     });
-    knownTags.setOnAction(e -> {
-      if (knownTags.getValue() != null) {
-        id.setText(knownTags.getValue());
-        mode.setValue("Tag");
-      }
-    });
     final Runnable refreshChoices = () -> choices.getItems().setAll(selection.choices());
+    final java.util.function.Supplier<String> existing = () -> Objects.toString(choices.getSelectionModel().getSelectedItem(), "");
+    final java.util.function.Supplier<String> identityIssue = () -> {
+      final var original = pickerContent(existing.get());
+      if ((!original.nbt().isEmpty() || !original.components().isEmpty()) &&
+          (!Objects.equals(original.id(), state.location()) ||
+              (original.kind() == RecipeSlotContent.Kind.TAG) != state.tagMode()))
+        return "This ingredient has stack data. Changing its identity requires an explicit Raw JSON edit.";
+      return state.issue();
+    };
     final java.util.function.Supplier<String> current = () -> {
-      final var chosen = ResourceLocation.parse(id.getText());
-      if (!tag.isSelected()) requireSelectable(result, kind, chosen);
-      return new RecipeFormService().ingredient(chosen, tag.isSelected());
+      final String issue = identityIssue.get();
+      if (!issue.isEmpty()) throw new IllegalArgumentException(issue);
+      final var original = pickerContent(existing.get());
+      if (Objects.equals(original.id(), state.location()) &&
+          (original.kind() == RecipeSlotContent.Kind.TAG) == state.tagMode()) return existing.get();
+      if (!state.tagMode() && kind == ResourceKind.FLUID) return "{\"fluid\":\"" + state.location() + "\"}";
+      return new RecipeFormService().ingredient(state.location(), state.tagMode());
     };
     final Runnable preview = () -> {
       variants.getChildren().clear();
-      suggestions.getItems().clear();
       details.getChildren().clear();
       try {
+        final var selectedIngredient = pickerContent(Objects.toString(choices.getSelectionModel().getSelectedItem(), ""));
+        if (id.getText().isBlank() && selectedIngredient.kind() == RecipeSlotContent.Kind.DIFFERENCE) {
+          details.getChildren().add(new Label("Current ingredient · NeoForge difference"));
+          variants.getChildren().add(new RecipeSlotView(selectedIngredient, result, textures, 40, language, kind));
+          return;
+        }
         final var location = ResourceLocation.parse(id.getText());
         if (tag.isSelected()) {
           details.getChildren().add(new Label("#" + location));
-          final var members = result.recipes().tagIndex().members(kind, location).stream().sorted().toList();
-          variants.getChildren().add(new Label("Indexed tag members: " + members.size() + " (static load order may be unresolved)"));
-          members.stream().limit(8).forEach(member -> variants.getChildren().add(new RecipeSlotView(RecipeSlotContent.parse(new RecipeFormService().ingredient(member, false)), result, textures, 40)));
+          final var content = RecipeSlotContent.parse(new RecipeFormService().ingredient(location, true));
+          final var indexed = new RecipeIngredientPreviewResolver().resolve(content, result, kind);
+          variants.getChildren().add(new Label(indexed.resolved()
+              ? "Accepted indexed members: " + indexed.candidates().size() : "Tag missing from this index"));
+          variants.getChildren().add(new RecipeSlotView(content, result, textures, 40, language, kind));
+          final var members = new Label(indexed.candidates().stream().limit(16)
+              .map(candidate -> candidate.entry().id().toString()).collect(java.util.stream.Collectors.joining("\n")));
+          if (indexed.candidates().size() > 16) members.setText(members.getText() + "\n…");
+          variants.getChildren().add(members);
         } else {
-          if (allowTag) result.recipes().tagIndex().containing(kind, location).stream().sorted()
-              .map(Object::toString).forEach(suggestions.getItems()::add);
           final var variant = pickerContent(Objects.toString(choices.getSelectionModel().getSelectedItem(), ""));
           result.registry().find(location).stream().filter(entry -> entry.kind() == kind).findFirst().ifPresent(entry -> {
             final String nbt = entry.id().equals(variant.id()) ? variant.nbt() : "";
             final var picture = new ResourcePreview(entry, result, textures, 36, () -> details.getScene() != null, value -> {
-            }, nbt);
+            }, nbt, entry.id().equals(variant.id()) ? variant.components() : "", true);
             final var name = new Label(resourceNames.displayName(entry, language));
             picture.localize(name, language, "");
             final var description = new Label(entry.id() + " · " + resourceNames.source(entry));
@@ -225,35 +265,100 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
         variants.getChildren().add(new Label("Select a valid item or tag ID"));
       }
     };
-    id.textProperty().addListener((o, a, b) -> {
-      if (!loading[0]) changed[0] = true;
-      preview.run();
-    });
-    mode.valueProperty().addListener((o, a, b) -> {
-      if (!loading[0]) changed[0] = true;
-      preview.run();
-    });
-    suggestions.setOnAction(event -> {
-      if (suggestions.getValue() != null) {
-        final String value = suggestions.getValue();
-        mode.setValue("Tag");
-        id.setText(value);
+    final Runnable validate = () -> {
+      String issue = identityIssue.get();
+      if (issue.isEmpty()) {
+        final int active = choices.getSelectionModel().getSelectedIndex();
+        final var alternatives = selection.choices();
+        for (int index = 0; index < alternatives.size(); index++) {
+          if (index == active) continue;
+          final var choice = pickerContent(alternatives.get(index));
+          if (choice.kind() == RecipeSlotContent.Kind.TAG && (!allowTag || !state.validTag(choice.id()))) {
+            issue = "Alternative " + (index + 1) + " has an unavailable tag: " + choice.id();
+            break;
+          }
+          if ((choice.kind() == RecipeSlotContent.Kind.ITEM || choice.kind() == RecipeSlotContent.Kind.FLUID)
+              && !state.registered(choice.id())) {
+            issue = "Alternative " + (index + 1) + " is absent from the resource index: " + choice.id();
+            break;
+          }
+        }
       }
+      validation.setText(issue.isEmpty() && allowAmount && !validAmount(amount.getEditor().getText())
+          ? "Amount must be 1..1000000" : issue);
+    };
+    final boolean runtimeTags = result.recipes().tagIndex().hasRuntimeEvidence();
+    final var globalChoices = new java.util.ArrayList<ResourceLocation>();
+    final Runnable sync = () -> {
+      loading[0] = true;
+      try {
+        exactId.set(Objects.toString(state.item(), ""));
+        id.setText(Objects.toString(state.location(), ""));
+        final var modes = state.canSelectTag() ? List.of(exactMode, "Tag") : List.of(exactMode);
+        if (!mode.getItems().equals(modes)) mode.getItems().setAll(modes);
+        mode.setValue(state.tagMode() ? "Tag" : exactMode);
+        globalTags.setSelected(state.global());
+        if (state.global() && globalChoices.isEmpty())
+          result.recipes().tagIndex().definitions().stream().filter(value -> value.kind() == kind).map(TagDefinition::id)
+              .distinct().filter(state::validTag).sorted().forEach(globalChoices::add);
+        final var available = state.global() ? globalChoices : state.matching();
+        if (!tags.getItems().equals(available)) tags.getItems().setAll(available);
+        tags.setValue(state.tag());
+        tags.setVisible(state.tagMode());
+        tags.setManaged(state.tagMode());
+        final String note = state.item() == null || state.global() ? "" : state.matching().isEmpty()
+            ? (runtimeTags ? "This resource does not belong to any available tags." : "No compatible tags in the static index. Runtime membership is unknown.")
+            : "Available tags: " + state.matching().size();
+        membership.setText(note);
+        membership.setVisible(!note.isEmpty());
+        membership.setManaged(!note.isEmpty());
+        mode.setTooltip(note.isEmpty() ? null : new Tooltip(note));
+      } finally {
+        loading[0] = false;
+      }
+      preview.run();
+      validate.run();
+    };
+    mode.valueProperty().addListener((o, a, b) -> {
+      if (loading[0] || b == null) return;
+      changed[0] = true;
+      state.tagMode(b.equals("Tag"));
+      logger.debug("Ingredient mode changed: kind={}, item={}, tag={}, mode={}", kind, state.item(), state.tag(), b);
+      sync.run();
     });
+    tags.valueProperty().addListener((o, a, b) -> {
+      if (loading[0] || b == null) return;
+      changed[0] = true;
+      state.selectTag(b);
+      logger.debug("Ingredient tag selected: kind={}, item={}, tag={}, issue={}", kind, state.item(), state.tag(), state.issue());
+      sync.run();
+    });
+    globalTags.selectedProperty().addListener((o, a, b) -> {
+      if (loading[0]) return;
+      changed[0] = true;
+      state.global(b);
+      sync.run();
+    });
+    picked.addListener((o, a, b) -> {
+      if (b == null) return;
+      changed[0] = true;
+      state.selectItem(b);
+      sync.run();
+    });
+    amount.getEditor().textProperty().addListener((o, a, b) -> { if (!loading[0]) validate.run(); });
     choices.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> {
       if (b == null) return;
       loading[0] = true;
       try {
         final var content = pickerContent(b);
-        id.setText(content.id() == null ? "" : content.id().toString());
-        mode.setValue(content.kind() == RecipeSlotContent.Kind.TAG ? "Tag" : exactMode);
-        if (content.kind() == RecipeSlotContent.Kind.TAG) knownTags.setValue(id.getText());
+        state.load(content);
         if (allowAmount && content.amount() > 0 && content.amount() <= 1000000)
           amount.getValueFactory().setValue((int) content.amount());
         changed[0] = false;
       } finally {
         loading[0] = false;
       }
+      sync.run();
     });
     addChoice.setOnAction(event -> {
       try {
@@ -284,11 +389,15 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
         selection.remove(index);
         refreshChoices.run();
         choices.getSelectionModel().selectFirst();
-        if (choices.getItems().isEmpty()) id.clear();
+        if (choices.getItems().isEmpty()) {
+          state.load(RecipeSlotContent.parse(""));
+          sync.run();
+        }
         changed[0] = false;
       }
     });
     if (!choices.getItems().isEmpty()) choices.getSelectionModel().selectFirst();
+    else sync.run();
     if (!tag.isSelected() && !id.getText().isBlank()) search.setText(ResourceLocation.parse(id.getText()).path());
     final Runnable refreshSearch = () -> {
       if (all.size() < 1000) filter.run();
@@ -314,30 +423,24 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
         event.consume();
       } else if (event.getCode() == javafx.scene.input.KeyCode.ENTER
           && (event.getTarget() == search || event.getTarget() == catalog)) {
-        if (catalog.selectedInResults(id.getText()) && !ok.isDisabled()
+        if (catalog.selectedInResults(exactId.get()) && !ok.isDisabled()
             && !catalog.isDisabled()) ((Button) ok).fire();
         event.consume();
       }
     });
-    ok.disableProperty().bind(javafx.beans.binding.Bindings.createBooleanBinding(() -> {
-      try {
-        final var location = ResourceLocation.parse(id.getText());
-        if (!tag.isSelected()) requireSelectable(result, kind, location);
-        return false;
-      } catch (IllegalArgumentException invalid) {
-        return true;
-      }
-    }, id.textProperty(), tag.selectedProperty()));
+    ok.disableProperty().bind(validation.textProperty().isNotEmpty());
     getDialogPane().lookupButton(ButtonType.OK).addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
       try {
+        validate.run();
+        if (!validation.getText().isEmpty()) throw new IllegalArgumentException(validation.getText());
         if (chanceControls != null) chanceControls.edited();
+        final String selected = current.get();
+        if (allowAmount && !validAmount(amount.getEditor().getText()))
+          throw new IllegalArgumentException("Amount must be 1..1000000");
+        if (allowAmount) amount.getValueFactory().setValue(Integer.parseInt(amount.getEditor().getText()));
         if (changed[0] || selection.choices().isEmpty())
-          selection.replace(choices.getSelectionModel().getSelectedIndex(), current.get());
+          selection.replace(choices.getSelectionModel().getSelectedIndex(), selected);
         selection.json();
-        final int value = Integer.parseInt(amount.getEditor().getText());
-        if (value < 1 || value > 1000000) throw new IllegalArgumentException("Amount must be 1..1000000");
-        amount.getValueFactory().setValue(value);
-        if (!allowTag) ResourceLocation.parse(id.getText());
       } catch (RuntimeException invalid) {
         error.setText(invalid.getMessage());
         event.consume();
@@ -351,7 +454,7 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
   }
 
   private Button resourceTile(final RegistryEntry entry, final DiscoveryResult result, final TextureResourceService textures,
-                              final ResourceBrowserViewModel names, final String language, final TextField id, final CheckBox tag,
+                              final ResourceBrowserViewModel names, final String language, final javafx.beans.property.StringProperty id, final CheckBox tag,
                               final ListView<String> choices, final boolean named) {
     final var tile = new Button();
     tile.setFocusTraversable(false);
@@ -366,12 +469,12 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
     tile.setTooltip(new Tooltip(names.tooltip(entry, language)));
     final var selected = javafx.css.PseudoClass.getPseudoClass("selected");
     final javafx.beans.InvalidationListener selection = observable -> tile.pseudoClassStateChanged(selected,
-        !tag.isSelected() && entry.id().toString().equals(id.getText()));
+        entry.id().toString().equals(id.get()));
     final var weak = new javafx.beans.WeakInvalidationListener(selection);
-    id.textProperty().addListener(weak);
+    id.addListener(weak);
     tag.selectedProperty().addListener(weak);
     tile.getProperties().put("picker-selection", selection);
-    selection.invalidated(id.textProperty());
+    selection.invalidated(id);
     final var variant = pickerContent(Objects.toString(choices.getSelectionModel().getSelectedItem(), ""));
     final var preview = new ResourcePreview(entry, result, textures, 36, () -> tile.getScene() != null, value -> {
     },
@@ -458,16 +561,13 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
     return content;
   }
 
-  private void requireSelectable(final DiscoveryResult result, final ResourceKind kind, final ResourceLocation id) {
-    if (isAir(id)) throw new IllegalArgumentException("An empty slot cannot contain air");
-    final var known = result.registry().find(id);
-    if (known.stream().anyMatch(entry -> entry.kind() == kind)) return;
-    if (kind == ResourceKind.ITEM && known.stream().anyMatch(entry -> entry.kind() == ResourceKind.BLOCK
-        && entry.confidence() == DiscoveryConfidence.CONFIRMED_BY_RUNTIME))
-      throw new IllegalArgumentException("The registry ID belongs to a block without a registered item of this ID");
-    if (!result.installedMods().contains(id.namespace()) && result.registry().references().stream()
-        .anyMatch(reference -> reference.kind() == kind && reference.id().equals(id)))
-      throw new IllegalArgumentException("This ID is only referenced by a recipe or tag for an absent mod");
+  private boolean validAmount(final String text) {
+    try {
+      final int value = Integer.parseInt(text);
+      return value >= 1 && value <= 1000000;
+    } catch (NumberFormatException invalid) {
+      return false;
+    }
   }
 
   private boolean isAir(final ResourceLocation id) {

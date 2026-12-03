@@ -51,8 +51,10 @@ public final class MaterialsBrowserView extends BorderPane {
     status.setWrapText(true);
     formSource.setAccessibleText("Material form source mod");
     formSource.getItems().add("All form sources");
-    formSource.getItems().addAll(result.installedMods().filterIds());
-    new ModFilterCells().install(formSource, result.installedMods(), () -> true);
+    final var options = new ModFilterCells();
+    formSource.getItems().addAll(options.resourceIds(result.installedMods(), result.registry().materials().stream()
+        .flatMap(material -> material.forms().stream()).map(model::form).flatMap(java.util.Optional::stream), true));
+    options.install(formSource, result.installedMods(), () -> true);
     formSource.getSelectionModel().selectFirst();
     final var filters = new javafx.scene.layout.FlowPane(search, formSource, language);
     filters.getStyleClass().add("filter-row");

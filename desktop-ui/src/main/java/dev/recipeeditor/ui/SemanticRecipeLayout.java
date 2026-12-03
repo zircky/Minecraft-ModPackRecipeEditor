@@ -1,5 +1,7 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.recipeengine.RecipeSlotContent;
+
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;

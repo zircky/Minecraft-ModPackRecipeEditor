@@ -95,6 +95,22 @@ final class RegistryMergeServiceTest {
   }
 
   @Test
+  void legacyNeoForgeClientNamesRequireMatchingLanguageAndRejectAnUntranslatedKey() {
+    final var environment = new RuntimeData.Environment("local", root.toString(), "1.21.1", "NEOFORGE",
+        "21.1.268", "0.1.0", 1, "2026-12-03T00:00:00Z");
+    final var alloy = new RuntimeData.Registry(RuntimeData.Kind.FLUID, "gtceu:battery_alloy", "Liquid Battery Alloy",
+        "test.Fluid", Map.of("name.en_us", "Liquid Battery Alloy", "runtimeNameLanguage", "en_us",
+        "localizationKey", "gtceu.fluid.liquid_generic"), Map.of());
+    final var invalid = new RuntimeData.Registry(RuntimeData.Kind.FLUID, "gtceu:example", "gtceu.fluid.example",
+        "test.Fluid", Map.of("name.en_us", "gtceu.fluid.example", "runtimeNameLanguage", "en_us"), Map.of());
+    final var snapshot = new RuntimeData.Snapshot(1, "old", true, environment, List.of(alloy, invalid),
+        List.of(), List.of(), List.of(), List.of());
+    final var result = new RegistryMergeService().merge(new RegistryIndex(List.of()), snapshot, root.resolve("snapshot")).preferred();
+    assertEquals(Map.of("en_us", "Liquid Battery Alloy"), result.find(ResourceLocation.parse(alloy.id())).getFirst().localizedNames());
+    assertTrue(result.find(ResourceLocation.parse(invalid.id())).getFirst().localizedNames().isEmpty());
+  }
+
+  @Test
   void explicitBlockLinksAndStatePropertiesSurviveSnapshotRoundTrip() throws Exception {
     final var base = new RuntimeFixtures().snapshot(root, "s", 1);
     final var item = new RuntimeData.Registry(RuntimeData.Kind.ITEM, "test:placing_item", "Item", "test.BlockItem", Map.of("blockItem", "true", "blockId", "other:block"), Map.of());

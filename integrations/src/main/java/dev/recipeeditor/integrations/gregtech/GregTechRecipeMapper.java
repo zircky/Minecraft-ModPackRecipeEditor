@@ -14,7 +14,7 @@ import java.util.*;
 public final class GregTechRecipeMapper implements RecipeMapper<GregTechRecipeDefinition>, RuntimeRecipeMapper<GregTechRecipeDefinition> {
   @Override
   public GregTechRecipeDefinition map(final RecipeDefinition recipe) {
-    return map(recipe.id(), recipe.rawJson(), false);
+    return map(recipe.id(), recipe.rawJson(), new GregTechRecipeParser().verifiedRuntime(recipe.source(), recipe.type()));
   }
 
   @Override
@@ -27,7 +27,7 @@ public final class GregTechRecipeMapper implements RecipeMapper<GregTechRecipeDe
   public GregTechRecipeDefinition map(final ResourceLocation id, final String raw, final boolean runtime) {
     final var root = object(raw);
     final var type = ResourceLocation.parse(root.path("type").asText());
-    if (!type.namespace().equals("gtceu")) throw new IllegalArgumentException("Not a GT machine recipe");
+    if (!type.namespace().equals("gtceu") && !runtime) throw new IllegalArgumentException("Not a GT machine recipe");
     final var contents = new ArrayList<GregTechContent>();
     for (final String role : List.of("inputs", "outputs", "tickInputs", "tickOutputs")) {
       final var caps = root.get(role);
@@ -87,12 +87,19 @@ public final class GregTechRecipeMapper implements RecipeMapper<GregTechRecipeDe
     }
     if (value.isObject() && value.size() == 1 && value.has("item"))
       return new IngredientDefinition.Item(ResourceLocation.parse(value.get("item").asText()));
+    if (value.path("type").asText().equals("forge:nbt") && value.path("item").isTextual()) {
+      final var item = new IngredientDefinition.Item(ResourceLocation.parse(value.get("item").textValue()));
+      final long amount = value.has("count") ? number(value.get("count")).orElseThrow() : 1;
+      return new IngredientDefinition.Sized(item, amount, value.toString());
+    }
     if (value.isObject() && value.size() == 1 && value.has("tag"))
       return new IngredientDefinition.Tag(ResourceLocation.parse(value.get("tag").asText()));
     return new IngredientDefinition.Custom(value.path("type").asText("unknown"), value.toString());
   }
 
   private IngredientDefinition fluid(final JsonNode value) {
+    if (value.has("count_provider") && value.path("inner").isObject())
+      return new IngredientDefinition.Custom("gregtech:ranged_fluid", value.toString());
     final var amount = number(value.get("amount"));
     final var references = value.path("value");
     if (amount.isEmpty() || amount.getAsLong() < 1)

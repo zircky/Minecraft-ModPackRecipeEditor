@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Objects;
 
 final class SourceReconciliation {
+  static final String RUNTIME_ORIGINAL = "mre.runtime.originalSerializerJson";
   private final ResourceJsonReader json = new ResourceJsonReader();
 
   List<OriginalRecipeReference> reconcile(final RecipeChange change, final List<RecipeDefinition> bases) {
@@ -16,6 +17,7 @@ final class SourceReconciliation {
     final var current = bases.stream().map(OriginalRecipeReference::from).toList();
     if (new HashSet<>(current).equals(new HashSet<>(change.originals()))) return current;
     final var consumed = new HashSet<OriginalRecipeReference>();
+    if (runtimeEquivalent(change, bases, current)) return current;
     for (final var saved : change.originals()) {
       if (current.contains(saved)) {
         if (!consumed.add(saved)) return List.of();
@@ -28,6 +30,21 @@ final class SourceReconciliation {
       if (!consumed.contains(current.get(i)) && !installedCopy(change, bases.get(i))) return List.of();
     }
     return current;
+  }
+
+  private boolean runtimeEquivalent(final RecipeChange change, final List<RecipeDefinition> bases,
+                                    final List<OriginalRecipeReference> current) {
+    if (change.originals().size() != 1 || bases.size() != 1) return false;
+    final var before = change.originals().getFirst();
+    final var now = current.getFirst();
+    final String raw = change.metadata().get(RUNTIME_ORIGINAL);
+    if (!new RuntimeRecipeBase().matches(before.source()) || !before.source().equals(now.source())
+        || raw == null || !before.contentHash().equals(OriginalRecipeReference.hash(raw))) return false;
+    try {
+      return json.read(raw).equals(json.read(bases.getFirst().rawJson()));
+    } catch (java.io.IOException invalid) {
+      return false;
+    }
   }
 
   private boolean sameResource(final OriginalRecipeReference saved, final OriginalRecipeReference current) {

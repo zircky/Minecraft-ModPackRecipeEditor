@@ -346,6 +346,19 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     return preview(entry, index, root, size, "components", components, allowClient);
   }
 
+  public CompletableFuture<ItemPreviewCache.Image> previewStack(final RegistryEntry entry, final RegistryIndex index,
+        final Path root, final int size, final String nbt, final String components, final boolean allowClient) {
+    if (components.isEmpty() && nbt.isEmpty()) return preview(entry, index, root, size, "", allowClient);
+    final var exact = components.isEmpty() ? preview(entry, index, root, size, nbt, allowClient)
+        : previewComponents(entry, index, root, size, components, allowClient);
+    return exact.exceptionally(error -> missing(message(error))).thenCompose(image -> {
+      if (image.png().length != 0) return CompletableFuture.completedFuture(image);
+      return preview(entry, index, root, size, "", allowClient).thenApply(base ->
+          base.png().length == 0 ? image : new ItemPreviewCache.Image(base.png(), "BASE_ITEM_FALLBACK",
+              "Exact variant unavailable (" + image.diagnostic() + "); showing the base item"));
+    });
+  }
+
   private CompletableFuture<ItemPreviewCache.Image> preview(final RegistryEntry entry, final RegistryIndex index, final Path root,
                                                             final int requestedSize, final String variant, final String payload, final boolean allowClient) {
     final int size = requestedSize <= 64 ? 64 : 128;
@@ -854,7 +867,9 @@ public final class InventoryPreviewProvider implements AutoCloseable {
       return;
     }
     final var itemId = context.item(pending.key);
-    final var circuit = circuitModels.resolve(context.registry.assetCatalog(), itemId, pending.key.nbt());
+    final var circuit = pending.key.variant().equals("components")
+        ? circuitModels.resolveComponents(context.registry.assetCatalog(), itemId, pending.key.nbt())
+        : circuitModels.resolve(context.registry.assetCatalog(), itemId, pending.key.nbt());
     if (circuit.isPresent()) {
       final var preview = frames.previewAsync(circuit.orElseThrow(), pending.key.root()).get(5, TimeUnit.SECONDS);
       if (preview.png().length == 0) throw new IOException(preview.explanation());
@@ -881,8 +896,10 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     final var loader = new InventoryModelTextures(frames);
     final var generated = context.dynamic.get(itemId);
     final var textures = generated == null ? loader.load(model, entries.size() == 1 ? entries.getFirst() : null, pending.key.root()) : loader.load(generated, entries.size() == 1 ? entries.getFirst() : null, pending.key.root());
-    if (textures.tintUnknown()) throw new IOException("TINT_UNKNOWN: verified geometry needs a Minecraft Client color");
-    final String diagnostic = clientDiagnostic + "; actual item model; static GUI approximation" + (generated == null ? "" : "; GT8 material template: " + generated.identity());
+    final boolean untinted = textures.tintUnknown();
+    if (untinted && (equivalent || generated != null)) throw new IOException("TINT_UNKNOWN: verified geometry needs a Minecraft Client color");
+    final String diagnostic = clientDiagnostic + "; actual item model; static GUI approximation"
+        + (untinted ? "; client tint unavailable" : "") + (generated == null ? "" : "; GT8 material template: " + generated.identity());
     byte[] png;
     try {
       final var pixels = equivalent ? new ObjInventoryRenderer().renderGeometry(model, textures.images(), textures.tinted(), pending.key.size()) :
@@ -899,7 +916,7 @@ public final class InventoryPreviewProvider implements AutoCloseable {
       pending.future.complete(result);
       return;
     }
-    final var result = new ItemPreviewCache.Image(png, equivalent ? "VERIFIED_EQUIVALENT_MODEL" :
+    final var result = new ItemPreviewCache.Image(png, untinted ? "STATIC_UNTINTED_MODEL" : equivalent ? "VERIFIED_EQUIVALENT_MODEL" :
         model.kind() == InventoryItemModel.Kind.GENERATED_2D ? "STATIC_ITEM_MODEL_2D" : "STATIC_ITEM_MODEL_3D", diagnostic);
     if (pending.key.epoch() != epoch.get()) {
       pending.future.complete(missing("CLIENT_CONTEXT_CHANGED"));

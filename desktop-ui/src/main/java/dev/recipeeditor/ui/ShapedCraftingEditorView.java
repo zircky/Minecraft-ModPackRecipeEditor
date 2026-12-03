@@ -1,5 +1,7 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.recipeengine.RecipeSlotContent;
+
 import dev.recipeeditor.recipeengine.DiscoveryResult;
 import dev.recipeeditor.registry.TextureResourceService;
 import javafx.scene.layout.GridPane;

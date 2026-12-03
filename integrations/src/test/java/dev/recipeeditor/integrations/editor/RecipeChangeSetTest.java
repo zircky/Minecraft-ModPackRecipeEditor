@@ -18,6 +18,39 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class RecipeChangeSetTest {
   @Test
+  void restoresVerifiedRuntimeDraftAfterObjectKeyReorderingAndStillBlocksRealChanges() {
+    final var id = ResourceLocation.parse("gtceu:assembler/abs_white_casing");
+    final String original = """
+        {"type":"gtceu:assembler","duration":60,"outputs":{"item":[{"content":{"item":"minecraft:stone"}}]}}
+        """;
+    final var validator = new dev.recipeeditor.recipeengine.editor.RecipeValidator(
+        new dev.recipeeditor.integrations.ProjectRecipeParsers().parsers(), new dev.recipeeditor.registry.RegistryIndex(List.of()));
+    final var source = new dev.recipeeditor.recipeengine.editor.RuntimeRecipeBase()
+        .source(Path.of("run"), "gtceu-runtime-codec", "gtceu:assembler", "gtceu:machine");
+    final var base = validator.validate(id, original, source).recipe();
+    final var tags = new TagIndex(List.of());
+    final var old = new RecipeEditorService(new RecipeIndex(List.of(base), tags), validator);
+    old.update(id, validator.validate(id, original.replace("60", "65"), source).recipe());
+    final var saved = old.persistentSnapshot();
+    final var reopened = new RecipeEditorService(new RecipeIndex(List.of(), tags), validator);
+    reopened.restore(saved);
+    assertTrue(reopened.hasConflict(id));
+    final String reordered = original.replace("\"type\":\"gtceu:assembler\",\"duration\":60",
+        "\"duration\":60,\"type\":\"gtceu:assembler\"");
+    final var indexed = new RecipeIndex(List.of(validator.validate(id, reordered, source).recipe()), tags);
+    final var registries = new dev.recipeeditor.registry.RegistryIndex(List.of());
+    reopened.applyRuntimeCatalog(registries, indexed, indexed, java.util.Set.of(), java.util.Set.of(id), "test");
+    assertFalse(reopened.hasConflict(id));
+    assertFalse(reopened.dirty());
+    assertTrue(reopened.canChange(id));
+    reopened.update(id, validator.validate(id, original.replace("60", "71"), source).recipe());
+    assertTrue(reopened.effective().findById(id).getFirst().rawJson().contains("71"));
+    final var different = new RecipeIndex(List.of(validator.validate(id, reordered.replace("60", "90"), source).recipe()), tags);
+    reopened.applyRuntimeCatalog(registries, different, different, java.util.Set.of(), java.util.Set.of(id), "test");
+    assertTrue(reopened.hasConflict(id));
+  }
+
+  @Test
   void createThenDeleteCollapsesAndUndoRestoresCreate() {
     final var service = EditorFixtures.service();
     final var id = ResourceLocation.parse("test:new");

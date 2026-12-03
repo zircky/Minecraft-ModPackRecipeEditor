@@ -82,6 +82,7 @@ final class RecipeBrowserIntegrationTest {
           view.layout();
           final var table = (TableView<?>) view.lookup("#recipe-table");
           final var search = (TextField) view.lookup("#recipe-search");
+          view.projectFile(java.nio.file.Path.of("grouping-test.json"));
           assertEquals(1, table.getItems().size());
           table.getSelectionModel().selectFirst();
           view.applyCss();
@@ -90,7 +91,7 @@ final class RecipeBrowserIntegrationTest {
           assertNotNull(next);
           assertFalse(next.isDisabled());
           next.fire();
-          assertEquals("Page 2 of 2", ((Label) view.lookup("#recipe-page-status")).getText());
+          assertEquals("2 / 2", ((Label) view.lookup("#recipe-page-status")).getText());
           assertTrue(((Button) view.lookup("#recipe-next-page")).isDisabled());
           final var tabs = (TabPane) view.lookup("#recipe-details");
           assertEquals("", ((TextArea) tabs.getTabs().get(2).getContent()).getText());
@@ -109,9 +110,9 @@ final class RecipeBrowserIntegrationTest {
           @SuppressWarnings("unchecked") final var mode = (ComboBox<String>) view.lookup("#recipe-grouping-mode");
           mode.setValue("Individual Recipes");
           assertEquals(2, table.getItems().size());
-          assertFalse(prefs.getBoolean("groupRecipeResults", true));
         }
       });
+      assertEquals("Individual Recipes", prefs.get(prefs.keys()[0], ""));
     } finally {
       prefs.removeNode();
     }

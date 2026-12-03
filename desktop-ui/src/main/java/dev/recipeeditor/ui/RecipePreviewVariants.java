@@ -1,5 +1,7 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.recipeengine.RecipeSlotContent;
+
 import dev.recipeeditor.companionprotocol.ItemPreviewRequest;
 import dev.recipeeditor.recipeengine.IngredientDefinition;
 import dev.recipeeditor.recipeengine.RecipeDefinition;
@@ -44,6 +46,7 @@ final class RecipePreviewVariants {
         ingredient(sized.ingredient(), result, depth + 1);
       }
       case IngredientDefinition.Custom custom -> add(custom.rawJson(), result);
+      case IngredientDefinition.Unknown unknown -> add(unknown.rawJson(), result);
       default -> {
       }
     }

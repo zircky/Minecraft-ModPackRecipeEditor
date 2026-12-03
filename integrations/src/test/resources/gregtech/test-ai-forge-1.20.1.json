@@ -1,0 +1,334 @@
+[
+  {
+    "id": "gtceu:alloy_blast_smelter/battery_alloy",
+    "type": "gtceu:alloy_blast_smelter",
+    "serializer": "gtceu:machine",
+    "runtimeClass": "com.gregtechceu.gtceu.api.recipe.GTRecipe",
+    "adapter": "gtceu-runtime-codec",
+    "status": "PARTIALLY_SUPPORTED",
+    "properties": {
+      "codecPayload": {
+        "data": {
+          "ebf_temp": 660
+        },
+        "duration": 187,
+        "category": "gtceu:alloy_blast_smelter",
+        "tickInputs": {
+          "eu": [
+            {
+              "content": 16
+            }
+          ]
+        },
+        "type": "gtceu:alloy_blast_smelter",
+        "inputs": {
+          "item": [
+            {
+              "content": {
+                "type": "gtceu:sized",
+                "count": 4,
+                "ingredient": {
+                  "tag": "forge:dusts/lead"
+                }
+              }
+            },
+            {
+              "content": {
+                "type": "gtceu:sized",
+                "count": 1,
+                "ingredient": {
+                  "tag": "forge:dusts/antimony"
+                }
+              }
+            },
+            {
+              "content": {
+                "type": "gtceu:circuit",
+                "configuration": 5
+              },
+              "chance": 0
+            }
+          ]
+        },
+        "outputs": {
+          "fluid": [
+            {
+              "content": {
+                "amount": 720,
+                "value": [
+                  {
+                    "fluid": "gtceu:battery_alloy"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    "sourceInformation": "Observed runtime recipe",
+    "diagnostics": []
+  },
+  {
+    "id": "gtceu:alloy_blast_smelter/aluminium_bronze",
+    "type": "gtceu:alloy_blast_smelter",
+    "serializer": "gtceu:machine",
+    "runtimeClass": "com.gregtechceu.gtceu.api.recipe.GTRecipe",
+    "adapter": "gtceu-runtime-codec",
+    "status": "PARTIALLY_SUPPORTED",
+    "properties": {
+      "codecPayload": {
+        "data": {
+          "ebf_temp": 1200
+        },
+        "duration": 4284,
+        "category": "gtceu:alloy_blast_smelter",
+        "tickInputs": {
+          "eu": [
+            {
+              "content": 120
+            }
+          ]
+        },
+        "type": "gtceu:alloy_blast_smelter",
+        "inputs": {
+          "item": [
+            {
+              "content": {
+                "type": "gtceu:sized",
+                "count": 1,
+                "ingredient": {
+                  "tag": "forge:dusts/aluminium"
+                }
+              }
+            },
+            {
+              "content": {
+                "type": "gtceu:sized",
+                "count": 6,
+                "ingredient": {
+                  "tag": "forge:dusts/bronze"
+                }
+              }
+            },
+            {
+              "content": {
+                "type": "gtceu:circuit",
+                "configuration": 2
+              },
+              "chance": 0
+            }
+          ]
+        },
+        "outputs": {
+          "fluid": [
+            {
+              "content": {
+                "amount": 1008,
+                "value": [
+                  {
+                    "fluid": "gtna:aluminium_bronze"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    "sourceInformation": "Observed runtime recipe",
+    "diagnostics": []
+  },
+  {
+    "id": "gtceu:alloy_blast_smelter/brass",
+    "type": "gtceu:alloy_blast_smelter",
+    "serializer": "gtceu:machine",
+    "runtimeClass": "com.gregtechceu.gtceu.api.recipe.GTRecipe",
+    "adapter": "gtceu-runtime-codec",
+    "status": "PARTIALLY_SUPPORTED",
+    "properties": {
+      "codecPayload": {
+        "data": {
+          "ebf_temp": 1160
+        },
+        "duration": 300,
+        "category": "gtceu:alloy_blast_smelter",
+        "tickInputs": {
+          "eu": [
+            {
+              "content": 16
+            }
+          ]
+        },
+        "type": "gtceu:alloy_blast_smelter",
+        "inputs": {
+          "item": [
+            {
+              "content": {
+                "type": "gtceu:sized",
+                "count": 3,
+                "ingredient": {
+                  "tag": "forge:dusts/copper"
+                }
+              }
+            },
+            {
+              "content": {
+                "type": "gtceu:sized",
+                "count": 1,
+                "ingredient": {
+                  "tag": "forge:dusts/zinc"
+                }
+              }
+            },
+            {
+              "content": {
+                "type": "gtceu:circuit",
+                "configuration": 4
+              },
+              "chance": 0
+            }
+          ]
+        },
+        "outputs": {
+          "fluid": [
+            {
+              "content": {
+                "amount": 576,
+                "value": [
+                  {
+                    "fluid": "gtceu:brass"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    "sourceInformation": "Observed runtime recipe",
+    "diagnostics": []
+  },
+  {
+    "id": "gtceu:assembler/assemble_steel_frame",
+    "type": "gtceu:assembler",
+    "serializer": "gtceu:machine",
+    "runtimeClass": "com.gregtechceu.gtceu.api.recipe.GTRecipe",
+    "adapter": "gtceu-runtime-codec",
+    "status": "PARTIALLY_SUPPORTED",
+    "properties": {
+      "codecPayload": {
+        "duration": 64,
+        "category": "gtceu:assembler",
+        "tickInputs": {
+          "eu": [
+            {
+              "content": 7
+            }
+          ]
+        },
+        "type": "gtceu:assembler",
+        "inputs": {
+          "item": [
+            {
+              "content": {
+                "type": "gtceu:sized",
+                "count": 4,
+                "ingredient": {
+                  "tag": "forge:rods/steel"
+                }
+              }
+            },
+            {
+              "content": {
+                "type": "gtceu:circuit",
+                "configuration": 4
+              },
+              "chance": 0
+            }
+          ]
+        },
+        "outputs": {
+          "item": [
+            {
+              "content": {
+                "type": "gtceu:sized",
+                "count": 1,
+                "ingredient": {
+                  "item": "gtceu:steel_frame"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "sourceInformation": "Observed runtime recipe",
+    "diagnostics": []
+  },
+  {
+    "id": "gtceu:autoclave/raw_crystal_chip_emerald",
+    "type": "gtceu:autoclave",
+    "serializer": "gtceu:machine",
+    "runtimeClass": "com.gregtechceu.gtceu.api.recipe.GTRecipe",
+    "adapter": "gtceu-runtime-codec",
+    "status": "PARTIALLY_SUPPORTED",
+    "properties": {
+      "codecPayload": {
+        "duration": 12000,
+        "category": "gtceu:autoclave",
+        "recipeConditions": [
+          {
+            "cleanroom": "cleanroom",
+            "type": "cleanroom"
+          }
+        ],
+        "tickInputs": {
+          "eu": [
+            {
+              "content": 320
+            }
+          ]
+        },
+        "type": "gtceu:autoclave",
+        "inputs": {
+          "item": [
+            {
+              "content": {
+                "type": "gtceu:sized",
+                "count": 1,
+                "ingredient": {
+                  "tag": "forge:exquisite_gems/emerald"
+                }
+              }
+            }
+          ],
+          "fluid": [
+            {
+              "content": {
+                "amount": 16,
+                "value": [
+                  {
+                    "tag": "forge:europium"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "outputs": {
+          "item": [
+            {
+              "content": {
+                "item": "gtceu:raw_crystal_chip"
+              },
+              "chance": 2500
+            }
+          ]
+        }
+      }
+    },
+    "sourceInformation": "Observed runtime recipe",
+    "diagnostics": []
+  }
+]

@@ -24,8 +24,6 @@ public final class GregTechRecipeValidator implements IntegrationRecipeValidator
         error(issues, "maxChance", "Positive maxChance required");
       if (content.chance().isPresent() && content.maxChance().isPresent() && content.chance().getAsInt() > content.maxChance().getAsInt())
         error(issues, "chance", "Chance exceeds declared maxChance");
-      if (content.tierChanceBoost().isPresent() && content.tierChanceBoost().getAsInt() < 0)
-        error(issues, "tierChanceBoost", "Negative boost");
       if (content.capability().equals("eu")) {
         final var value = new GregTechRecipeMapper().object(content.rawJson()).path("content");
         if (value.isIntegralNumber()) {

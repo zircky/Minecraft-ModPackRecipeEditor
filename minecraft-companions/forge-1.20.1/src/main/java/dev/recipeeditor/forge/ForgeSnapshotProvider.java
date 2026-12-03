@@ -166,6 +166,7 @@ public final class ForgeSnapshotProvider implements SnapshotProvider {
         registries.addAll(registry.machines());
       } else {
         tasks.addAll(new RuntimeRegistryScanner().jobs(registries::add, presentation));
+        tasks.addAll(new RuntimeRegistryScanner().worldJobs(server, registries::add));
         tasks.addAll(new GregTechMaterialCollector().jobs(materials::add, diagnostics));
         tasks.addAll(new RuntimeTagCollector().jobs(server, tags::add));
         if (presentation.isEmpty())

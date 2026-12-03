@@ -45,6 +45,28 @@ public final class VanillaAssetLocator {
     return find(pack.selectedDirectory(), pack.gameDirectory(), pack.minecraftVersion().value());
   }
 
+  List<Archive> loaderTagArchives(final ModpackDefinition pack) {
+    final String version = pack.loader().version();
+    if (pack.loader().type() != dev.recipeeditor.core.importing.ModLoaderType.NEOFORGE
+        || !version.matches("[0-9]+\\.[0-9]+\\.[0-9]+")) return List.of();
+    final var path = Path.of("libraries", "net", "neoforged", "neoforge", version,
+        "neoforge-" + version + "-universal.jar");
+    return prismRoots(pack.selectedDirectory()).stream().map(root -> new Archive(root, root.resolve(path)))
+        .filter(archive -> Files.isRegularFile(archive.file()))
+        .limit(1).toList();
+  }
+
+  private Set<Path> prismRoots(final Path selected) {
+    final var roots = new LinkedHashSet<Path>();
+    if (Files.isRegularFile(selected.resolve("mmc-pack.json"))) {
+      final var parent = selected.toAbsolutePath().normalize().getParent();
+      if (parent != null && parent.getFileName().toString().equalsIgnoreCase("instances") && parent.getParent() != null)
+        roots.add(parent.getParent());
+      roots.addAll(sharedRoots);
+    }
+    return roots;
+  }
+
   public Set<Path> approvedArchives(final Path selected) throws IOException {
     final var game = Files.isDirectory(selected.resolve("minecraft")) ? selected.resolve("minecraft") : Files.isDirectory(selected.resolve(".minecraft")) ? selected.resolve(".minecraft") : selected;
     String version = "1.20.1";
@@ -67,13 +89,7 @@ public final class VanillaAssetLocator {
     final var languages = new ArrayList<ResourceDocument>();
     final var diagnostics = new ArrayList<ImportDiagnostic>();
     if (!SUPPORTED_RELEASES.contains(version)) return new Result(archives, languages, diagnostics);
-    final var roots = new LinkedHashSet<Path>();
-    if (Files.isRegularFile(selected.resolve("mmc-pack.json"))) {
-      final var parent = selected.toAbsolutePath().normalize().getParent();
-      if (parent != null && parent.getFileName().toString().equalsIgnoreCase("instances") && parent.getParent() != null)
-        roots.add(parent.getParent());
-      roots.addAll(sharedRoots);
-    }
+    final var roots = prismRoots(selected);
     final var hashes = new HashSet<String>();
     for (final var launcher : roots) {
       final var metadata = launcher.resolve("meta/net.minecraft/" + version + ".json");

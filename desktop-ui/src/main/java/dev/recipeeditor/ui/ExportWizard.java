@@ -56,6 +56,13 @@ public final class ExportWizard {
   private final CheckBox sourceConsent = new CheckBox("Allow writing into the imported modpack for this export"), reviewed = new CheckBox("I reviewed generated files, replacements and removals");
   private final CheckBox stageKubeJs = new CheckBox("Prepare files for a future KubeJS installation (staging only)");
   private final TableView<RecipeChange> changes = new TableView<>();
+  private final CheckBox showExported = new CheckBox("Include exported revisions");
+  private final CheckBox showDismissed = new CheckBox("Show excluded changes");
+  private Set<ResourceLocation> acknowledged = Set.of();
+  private Runnable filterChanges = () -> {};
+  private ExportProfile pendingProfile;
+  private ExportFormat pendingFormat;
+  private long pendingRevision;
   private final TableView<PlannedRecipe> planned = new TableView<>();
   private final TextArea diagnostics = area();
   private final TextArea provenanceDetails = area();
@@ -351,6 +358,7 @@ public final class ExportWizard {
     this.displayNames = displayNames;
     this.language = language;
     this.textures = textures;
+    changes.refresh();
     return this;
   }
 
@@ -384,7 +392,16 @@ public final class ExportWizard {
     changes.getColumns().add(column("Operation", c -> c.type().name(), 100));
     changes.getColumns().add(column("Recipe Namespace", c -> c.id().namespace(), 170));
     changes.getColumns().add(column("Source Mod IDs (container metadata)", this::sourceMods, 250));
-    changes.getColumns().add(column("Recipe type", this::recipeTypes, 280));
+    final var typeColumn = column("Recipe type", this::recipeTypes, 280);
+    typeColumn.setCellFactory(view -> new TableCell<>() {
+      @Override protected void updateItem(final String value, final boolean empty) {
+        super.updateItem(value, empty);
+        final var row = getTableRow() == null ? null : getTableRow().getItem();
+        setText(empty ? null : value);
+        setTooltip(empty || row == null ? null : new Tooltip(recipeTypeIds(row).collect(Collectors.joining("\n"))));
+      }
+    });
+    changes.getColumns().add(typeColumn);
     changes.getColumns().add(column("Active Source", c -> provenance(c).activeSource(), 300));
     changes.getColumns().add(column("Physical Source", c -> provenance(c).discoveredDefinitions().stream().map(RecipeSource::physicalSource).distinct().collect(Collectors.joining("; ")), 300));
     changes.getColumns().add(column("Original File", c -> provenance(c).discoveredDefinitions().stream().map(RecipeSource::originalFile).distinct().collect(Collectors.joining("; ")), 300));
@@ -406,32 +423,86 @@ public final class ExportWizard {
     };
     options.run();
     final var type = new ComboBox<String>();
+    type.setCellFactory(view -> recipeTypeCell());
+    type.setButtonCell(recipeTypeCell());
     type.getItems().add("All recipe types");
     rows.stream().flatMap(c -> definitions(c).stream()).map(r -> r.type().displayId()).distinct().sorted().forEach(type.getItems()::add);
     type.getSelectionModel().selectFirst();
     final Runnable filter = () -> {
-      visible.setPredicate(c -> (mod.getSelectionModel().getSelectedIndex() <= 0 || (mode.getValue() == RecipeFilterMode.RECIPE_NAMESPACE ? c.id().namespace().equals(mod.getValue()) : mods(c).contains(mod.getValue()) || (mod.getValue().equals("UNKNOWN") && mods(c).isEmpty()))) && (type.getSelectionModel().getSelectedIndex() == 0 || definitions(c).stream().anyMatch(r -> r.type().displayId().equals(type.getValue()))));
+      visible.setPredicate(c -> (showDismissed.isSelected() || !dismissed(c))
+          && (showExported.isSelected() || !acknowledged.contains(c.id()) || showDismissed.isSelected() && dismissed(c))
+          && (mod.getSelectionModel().getSelectedIndex() <= 0 || (mode.getValue() == RecipeFilterMode.RECIPE_NAMESPACE ? c.id().namespace().equals(mod.getValue()) : mods(c).contains(mod.getValue()) || (mod.getValue().equals("UNKNOWN") && mods(c).isEmpty()))) && (type.getSelectionModel().getSelectedIndex() == 0 || definitions(c).stream().anyMatch(r -> r.type().displayId().equals(type.getValue()))));
+    };
+    filterChanges = filter;
+    final Runnable selectFiltered = () -> {
+      filter.run();
       changes.getSelectionModel().selectAll();
       invalidate();
       updateCounts();
     };
-    mod.valueProperty().addListener((o, a, b) -> filter.run());
-    type.valueProperty().addListener((o, a, b) -> filter.run());
+    mod.valueProperty().addListener((o, a, b) -> selectFiltered.run());
+    type.valueProperty().addListener((o, a, b) -> selectFiltered.run());
+    showExported.selectedProperty().addListener((o, a, b) -> selectFiltered.run());
+    showDismissed.selectedProperty().addListener((o, a, b) -> selectFiltered.run());
     mode.valueProperty().addListener((o, a, b) -> {
       options.run();
-      filter.run();
+      selectFiltered.run();
     });
     final var all = new Button("Select all visible");
     all.setOnAction(e -> changes.getSelectionModel().selectAll());
     final var none = new Button("Clear selection");
     none.setOnAction(e -> changes.getSelectionModel().clearSelection());
+    final var dismiss = new Button("Exclude selected");
+    dismiss.setOnAction(e -> setDismissed(true));
+    final var restore = new Button("Restore selected");
+    restore.setOnAction(e -> setDismissed(false));
+    changes.getColumns().add(column("Queue status", c -> blocked.contains(c.id()) ? "Conflict" : dismissed(c) ? "Excluded"
+        : acknowledged.contains(c.id()) ? "Exported" : "Pending", 110));
     changes.getSelectionModel().getSelectedItems().addListener((javafx.collections.ListChangeListener<RecipeChange>) c -> {
       invalidate();
       updateCounts();
     });
     updateCounts();
     VBox.setVgrow(changes, Priority.ALWAYS);
-    return new VBox(8, new Label("Source Mod uses container metadata, not authorship. Namespace is independent. Inspect every source in Sources / provenance; runtime winner remains UNKNOWN."), new HBox(10, mode, mod, type, all, none), counts, changes);
+    return new VBox(8, new Label("Inspect original definitions in Sources / provenance."),
+        new HBox(10, mode, mod, type, all, none, showExported),
+        new HBox(10, showDismissed, dismiss, restore), counts, changes);
+  }
+
+  private boolean dismissed(final RecipeChange change) {
+    return !blocked.contains(change.id()) && workspace.dismissed(change);
+  }
+
+  private void setDismissed(final boolean dismiss) {
+    final var selected = changes.getSelectionModel().getSelectedItems().stream()
+        .filter(change -> workspace.dismissed(change) != dismiss)
+        .filter(change -> !dismiss || !acknowledged.contains(change.id())).toList();
+    if (selected.isEmpty()) return;
+    if (dismiss && selected.stream().anyMatch(change -> blocked.contains(change.id())
+        || change.metadata().containsKey(dev.recipeeditor.recipeengine.editor.RecipeMigrationLink.PEER))) {
+      status.setText("Resolve source conflicts and linked recipe migrations before excluding those rows.");
+      return;
+    }
+    if (dismiss) {
+      final var confirmation = new Alert(Alert.AlertType.CONFIRMATION,
+          "Exclude " + selected.size() + " selected revisions from the export queue? "
+              + "Recipes and their saved changes stay in the project. You can restore the revisions here.");
+      confirmation.initOwner(stage);
+      if (confirmation.showAndWait().filter(ButtonType.OK::equals).isEmpty()) return;
+    }
+    setBusy(true);
+    service.setDismissed(project, selected, dismiss).whenComplete((result, error) -> Platform.runLater(() -> {
+      setBusy(false);
+      if (error != null) {
+        failed(error);
+        return;
+      }
+      workspace = result;
+      filterChanges.run();
+      changes.refresh();
+      invalidate();
+      updateCounts();
+    }));
   }
 
   private List<RecipeDefinition> definitions(final RecipeChange change) {
@@ -451,11 +522,26 @@ public final class ExportWizard {
   }
 
   private String recipeTypes(final RecipeChange c) {
-    return definitions(c).stream().map(r -> r.type().displayId()).distinct().collect(Collectors.joining(", "));
+    return recipeTypeIds(c).map(type -> displayNames.categoryName(type, language)).collect(Collectors.joining(", "));
+  }
+
+  private java.util.stream.Stream<String> recipeTypeIds(final RecipeChange change) {
+    return definitions(change).stream().map(recipe -> recipe.type().displayId()).distinct();
+  }
+
+  private ListCell<String> recipeTypeCell() {
+    return new ListCell<>() {
+      @Override protected void updateItem(final String id, final boolean empty) {
+        super.updateItem(id, empty);
+        final boolean resourceId = !empty && id != null && id.contains(":");
+        setText(empty ? null : resourceId ? displayNames.categoryName(id, language) : id);
+        setTooltip(resourceId ? new Tooltip(id) : null);
+      }
+    };
   }
 
   private void updateCounts() {
-    final var selected = changes.getSelectionModel().getSelectedItems();
+    final var selected = changes.getSelectionModel().getSelectedItems().stream().filter(c -> !dismissed(c)).toList();
     counts.setText("Created: " + selected.stream().filter(c -> c.type() == RecipeChangeType.CREATE).count() + "   Modified: " + selected.stream().filter(c -> c.type() == RecipeChangeType.UPDATE).count() + "   Deleted: " + selected.stream().filter(c -> c.type() == RecipeChangeType.DELETE).count() + "   Explicit unchanged copies: " + copies.size());
   }
 
@@ -997,7 +1083,7 @@ public final class ExportWizard {
         && (selected == ExportFormat.AUTO || selected == ExportFormat.KUBEJS_JAVASCRIPT || selected == ExportFormat.KUBEJS_JSON);
     final var context = new ExportContext(modpack, originals, saved, project, profile(selectedOverrides),
         workspace.manifests(), blocked, sourceConsent.isSelected(), gregTechSchemas, prepareKubeJs);
-    return new ExportRequest(context, changes.getSelectionModel().getSelectedItems().stream().map(RecipeChange::id)
+    return new ExportRequest(context, changes.getSelectionModel().getSelectedItems().stream().filter(c -> !dismissed(c)).map(RecipeChange::id)
         .collect(Collectors.toSet()), Map.of(), copies, selected, scriptMode.getValue(), adoptScript.isSelected());
   }
 
@@ -1031,7 +1117,7 @@ public final class ExportWizard {
   private void buildPreview(final boolean manual, final boolean showFiles) {
     if (busy) return;
     cancelPlan();
-    if (changes.getSelectionModel().isEmpty() && copies.isEmpty()) {
+    if (noExportSelection()) {
       showEmpty();
       return;
     }
@@ -1080,9 +1166,9 @@ public final class ExportWizard {
   }
 
   private void showEmpty() {
-    final boolean noChanges = saved.changes().isEmpty();
-    final String title = noChanges ? "No changes to export" : "No recipes selected";
-    final String detail = noChanges ? "Create, modify or delete a recipe, then save the project."
+    final boolean noChanges = saved.changes().values().stream().allMatch(c -> acknowledged.contains(c.id()) || dismissed(c));
+    final String title = noChanges ? "No pending recipe changes." : "No recipes selected";
+    final String detail = noChanges ? "0 recipes · 0 updates · 0 created · 0 deleted · 0 blocked"
         : "Select one or more saved changes in Changes.";
     planned.getItems().clear();
     diagnostics.clear();
@@ -1240,6 +1326,12 @@ public final class ExportWizard {
         planReady.set(false);
         setBusy(false);
         updateButtons();
+        if (failure == null && result.status() == ExportResult.Status.SUCCESS) {
+          pendingProfile = null;
+          showExported.setSelected(false);
+          refreshAcknowledged();
+          tabs.getSelectionModel().selectFirst();
+        }
       }));
     }));
   }
@@ -1262,6 +1354,7 @@ public final class ExportWizard {
 
   private void invalidate() {
     if (loading) return;
+    refreshAcknowledged();
     if (plan != null || pendingPlan != null)
       logger.debug("Previous export plan invalidated; global format {}", format.getValue());
     cancelPlan();
@@ -1284,6 +1377,39 @@ public final class ExportWizard {
     updateButtons();
   }
 
+  private void refreshAcknowledged() {
+    if (!stage.isShowing()) return;
+    final ExportRequest query;
+    try {
+      query = request(overrides);
+    } catch (IllegalArgumentException invalid) {
+      pendingProfile = null;
+      pendingRevision++;
+      updateAcknowledged(Set.of());
+      return;
+    }
+    if (query.context().profile().equals(pendingProfile) && query.globalFormat() == pendingFormat) return;
+    pendingProfile = query.context().profile();
+    pendingFormat = query.globalFormat();
+    final long revision = ++pendingRevision;
+    service.acknowledged(query).whenComplete((result, error) -> Platform.runLater(() -> {
+      if (stage.isShowing() && revision == pendingRevision)
+        updateAcknowledged(error == null ? result : Set.of());
+    }));
+  }
+
+  private void updateAcknowledged(final Set<ResourceLocation> result) {
+    if (acknowledged.equals(result)) return;
+    final var selected = changes.getSelectionModel().getSelectedItems().stream().map(RecipeChange::id).collect(Collectors.toSet());
+    final boolean allSelected = selected.size() == changes.getItems().size();
+    acknowledged = result;
+    filterChanges.run();
+    if (allSelected) changes.getSelectionModel().selectAll();
+    else changes.getItems().stream().filter(c -> selected.contains(c.id())).forEach(changes.getSelectionModel()::select);
+    updateCounts();
+    invalidate();
+  }
+
   private void setBusy(final boolean value) {
     busy = value;
     settings.setDisable(value);
@@ -1293,7 +1419,7 @@ public final class ExportWizard {
   }
 
   private void updateButtons() {
-    final boolean noInput = changes.getSelectionModel().isEmpty() && copies.isEmpty();
+    final boolean noInput = noExportSelection();
     dryRun.setDisable(busy || noInput);
     preview.setDisable(busy || noInput);
     saveProfile.setDisable(busy);
@@ -1302,6 +1428,10 @@ public final class ExportWizard {
     export.setDisable(busy || plan == null || !plan.valid() || !reviewed.isSelected());
     reviewed.setDisable(busy || plan == null || !plan.valid());
     cancel.setDisable(busy && operation == null);
+  }
+
+  private boolean noExportSelection() {
+    return copies.isEmpty() && changes.getSelectionModel().getSelectedItems().stream().allMatch(this::dismissed);
   }
 
   private void failed(final Throwable error) {

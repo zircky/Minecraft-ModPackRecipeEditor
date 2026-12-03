@@ -56,11 +56,30 @@ final class RegistryCollector {
       }
       row(output, names, Kind.FLUID, fluids, fluid, description.getString(), data, Map.of());
     }));
-    metadata(BuiltInRegistries.RECIPE_TYPE, Kind.RECIPE_TYPE, jobs, output);
+    final var recipeTypes = BuiltInRegistries.RECIPE_TYPE;
+    final var gregTech = new GregTechRecipeTypeMetadata();
+    recipeTypes.forEach(type -> jobs.add(() -> {
+      final String id = recipeTypes.getKey(type).toString();
+      final var extras = gregTech.recognizes(type) ? gregTech.describe(type) : Map.<String, String>of();
+      row(output, Map.of(), Kind.RECIPE_TYPE, recipeTypes, type, gregTech.displayName(id, extras), extras, Map.of());
+    }));
     metadata(BuiltInRegistries.RECIPE_SERIALIZER, Kind.RECIPE_SERIALIZER, jobs, output);
     tags(items, Kind.ITEM, jobs, tags);
     tags(blocks, Kind.BLOCK, jobs, tags);
     tags(fluids, Kind.FLUID, jobs, tags);
+    final String world = server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).toAbsolutePath().normalize().toString();
+    final var biomes = registry.registryOrThrow(Registries.BIOME);
+    biomes.forEach(biome -> jobs.add(() -> {
+      final var id = Objects.requireNonNull(biomes.getKey(biome));
+      final var key = "biome." + id.getNamespace() + "." + id.getPath().replace('/', '.');
+      row(output, names, Kind.BIOME, biomes, biome, id.toString(), Map.of("world", world, "localizationKey", key), Map.of());
+    }));
+    tags(biomes, Kind.BIOME, jobs, tags);
+    server.getAllLevels().forEach(level -> jobs.add(() -> {
+      final var id = level.dimension().location().toString();
+      output.accept(new dev.recipeeditor.companionprotocol.RuntimeData.Registry(Kind.DIMENSION, id, id,
+          level.getClass().getName(), Map.of("world", world), Map.of()));
+    }));
   }
 
   private <T> void row(final Consumer<dev.recipeeditor.companionprotocol.RuntimeData.Registry> output,

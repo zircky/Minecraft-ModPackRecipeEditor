@@ -8,6 +8,7 @@ import java.util.*;
 
 public final class TagIndex {
   private final List<TagDefinition> definitions;
+  private final boolean runtimeEvidence;
   private final Map<Key, Set<ResourceLocation>> members = new HashMap<>();
   private final Map<Key, Set<ResourceLocation>> reverse = new HashMap<>();
   private final List<ImportDiagnostic> diagnostics = new ArrayList<>();
@@ -51,6 +52,7 @@ public final class TagIndex {
       }
     }
     definitions = List.copyOf(parsed);
+    runtimeEvidence = definitions.stream().anyMatch(tag -> tag.source().type() == SourceType.RUNTIME);
     final var grouped = new HashMap<Key, List<TagDefinition>>();
     parsed.forEach(tag -> grouped.computeIfAbsent(new Key(tag.kind(), tag.id()), k -> new ArrayList<>()).add(tag));
     final var parents = new HashMap<Key, Set<Key>>();
@@ -89,14 +91,24 @@ public final class TagIndex {
     if (limited)
       diagnostics.add(new ImportDiagnostic(ScanStatus.WARNING, "Tags", "Tag expansion work limit reached; membership index is incomplete"));
     members.forEach((key, values) -> values.forEach(id -> reverse.computeIfAbsent(new Key(key.kind(), id), k -> new HashSet<>()).add(key.id())));
+    members.replaceAll((key, values) -> Set.copyOf(values));
+    reverse.replaceAll((key, values) -> Set.copyOf(values));
   }
 
   public Set<ResourceLocation> containing(final ResourceKind kind, final ResourceLocation id) {
-    return Set.copyOf(reverse.getOrDefault(new Key(kind, id), Set.of()));
+    return reverse.getOrDefault(new Key(kind, id), Set.of());
   }
 
   public Set<ResourceLocation> members(final ResourceKind kind, final ResourceLocation tag) {
-    return Set.copyOf(members.getOrDefault(new Key(kind, tag), Set.of()));
+    return members.getOrDefault(new Key(kind, tag), Set.of());
+  }
+
+  public boolean hasTag(final ResourceKind kind, final ResourceLocation tag) {
+    return members.containsKey(new Key(kind, tag));
+  }
+
+  public boolean hasRuntimeEvidence() {
+    return runtimeEvidence;
   }
 
   public List<TagDefinition> definitions() {

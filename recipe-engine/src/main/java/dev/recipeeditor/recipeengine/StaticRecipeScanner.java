@@ -37,14 +37,15 @@ public final class StaticRecipeScanner {
           if (!json.isObject() || !json.path("type").isTextual())
             throw new IllegalArgumentException("Recipe must contain a string type");
           type = new RecipeTypeDefinition(json.path("type").asText());
-          final var location = type.location().orElseThrow(() -> new IllegalArgumentException("Invalid recipe type ID"));
-          final var matches = parsers.stream().filter(p -> p.supports(location)).toList();
+          if (type.location().isEmpty()) throw new IllegalArgumentException("Invalid recipe type ID");
+          final var context = new RecipeParseContext(id, type, source, document.text());
+          final var matches = parsers.stream().filter(p -> p.supports(context)).toList();
           if (matches.isEmpty())
             result.add(unparsed(id, type, source, document.text(), RecipeParseStatus.UNSUPPORTED, "No parser for this type"));
           else {
             if (matches.size() > 1)
               diagnostics.add(new ImportDiagnostic(ScanStatus.WARNING, path, "Ambiguous recipe parsers; first registered parser selected"));
-            final var parsed = matches.getFirst().parse(new RecipeParseContext(id, type, source, document.text()));
+            final var parsed = matches.getFirst().parse(context);
             result.add(parsed.recipe());
           }
         } catch (Exception error) {

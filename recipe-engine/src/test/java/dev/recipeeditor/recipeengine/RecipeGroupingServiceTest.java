@@ -26,7 +26,7 @@ final class RecipeGroupingServiceTest {
   }
 
   @Test
-  void distinguishesSecondaryOutputsComponentsAndDynamicResults() {
+  void groupsByPrimaryOutputAndDistinguishesComponentsAndDynamicResults() {
     final var cobre = item("copper", 1, "");
     final var gold = item("gold", 1, "");
     final var iron = item("iron", 1, "");
@@ -39,6 +39,8 @@ final class RecipeGroupingServiceTest {
     final var dynamic = recipe("test:g", "test:mixer", new RecipeOutput.Dynamic("changes with input"));
     final var moreDynamic = recipe("test:h", "test:mixer", new RecipeOutput.Dynamic("changes with input"));
     assertEquals(grouping.key(a), grouping.key(chance));
+    assertEquals(grouping.key(a), grouping.key(b));
+    assertNotEquals(grouping.key(a), grouping.key(reordered));
     assertEquals(6, grouping.group(List.of(a, reordered, b, nbt, component, chance, dynamic, moreDynamic), true).size());
   }
 
@@ -63,7 +65,7 @@ final class RecipeGroupingServiceTest {
   @Test
   void groupsMultipleOutputsAndFluidAmountsWhileKeepingNestedVariantFields() {
     final var a = recipe("test:a", "test:mixer", fluid(144), item("dust", 1, "{\"chance\":1000}"));
-    final var b = recipe("test:b", "test:mixer", fluid(576), item("dust", 2, "{\"chance\":5000}"));
+    final var b = recipe("test:b", "test:mixer", fluid(576), item("dust", 2, "{\"chance\":5000}"), item("byproduct", 3, ""));
     final var nbt = recipe("test:c", "test:mixer", fluid(288), item("dust", 1, "{\"nbt\":{\"chance\":1000}}"));
     final var otherNbt = recipe("test:d", "test:mixer", fluid(288), item("dust", 1, "{\"nbt\":{\"chance\":5000}}"));
     assertEquals(grouping.key(a), grouping.key(b));

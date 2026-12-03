@@ -69,6 +69,18 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   private final CompanionArtifacts artifacts = new CompanionArtifacts();
   private CompanionArtifacts.Artifact selectedArtifact;
   private volatile ModpackDefinition pack;
+  private volatile java.util.function.Supplier<dev.recipeeditor.exporters.ExportWorkspace> exportEvidence =
+      dev.recipeeditor.exporters.ExportWorkspace::new;
+
+  void exportEvidence(final java.util.function.Supplier<dev.recipeeditor.exporters.ExportWorkspace> evidence) {
+    exportEvidence = evidence;
+  }
+
+  private ModpackFingerprint verifiedPreviousFingerprint(final ModpackDefinition selected, final ModpackFingerprint current)
+      throws IOException {
+    final var prior = exportEvidence.get().verifiedSnapshotBase(selected.gameDirectory());
+    return prior.isEmpty() ? current : ModpackFingerprint.calculate(selected, prior);
+  }
   private long inspectionRevision;
   private CompletableFuture<?> previewRequest;
   private java.util.function.Consumer<CompanionConnectionStatus> previewListener;
@@ -585,7 +597,14 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
       final var key = fingerprint(selected);
       try {
         final var data = lifecycle.open(key, key, false);
-        return data.map(value -> new CachedSnapshot(value, store.database(key))).orElse(null);
+        if (data.isPresent()) return new CachedSnapshot(data.orElseThrow(), store.database(key));
+        final var previous = verifiedPreviousFingerprint(selected, key);
+        if (previous.equals(key)) return null;
+        final var fallback = lifecycle.open(previous, previous, false);
+        if (fallback.isEmpty()) return null;
+        lifecycle.verifyEnvironment(selected, fallback.orElseThrow());
+        logger.info("Opening cached snapshot from before verified project script exports");
+        return new CachedSnapshot(fallback.orElseThrow(), store.database(previous));
       } catch (IOException failure) {
         throw new CompletionException(failure);
       }
@@ -619,7 +638,13 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     snapshotStatus.setText("Checking local snapshot…");
     CompletableFuture.supplyAsync(() -> {
       try {
-        return lifecycle.inspect(selected, fingerprint(selected));
+        final var key = fingerprint(selected);
+        final var current = lifecycle.inspect(selected, key);
+        if (current.status() == SnapshotStatus.AVAILABLE) return current;
+        final var previous = verifiedPreviousFingerprint(selected, key);
+        if (previous.equals(key)) return current;
+        final var fallback = lifecycle.inspect(previous, previous);
+        return fallback.status() == SnapshotStatus.AVAILABLE ? fallback : current;
       } catch (IOException failure) {
         throw new CompletionException(failure);
       }
@@ -728,7 +753,13 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     if (current.isEmpty() || file == null || !file.getFileName().toString().equals("snapshot.db"))
       return CompletableFuture.completedFuture(Map.of());
     return CompletableFuture.<Map<String, String>>supplyAsync(() -> {
-      if (!store.database(fingerprint(selected)).equals(file)) return Map.of();
+      final var key = fingerprint(selected);
+      try {
+        if (!store.database(key).equals(file) && !store.database(verifiedPreviousFingerprint(selected, key)).equals(file))
+          return Map.of();
+      } catch (IOException unavailable) {
+        return Map.of();
+      }
       final var schemas = new TreeMap<String, String>();
       for (final var row : current.orElseThrow().registries()) {
         if ("GTCEU".equals(row.metadata().get("gt.registry")))

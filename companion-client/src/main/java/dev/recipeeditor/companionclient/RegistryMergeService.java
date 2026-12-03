@@ -45,7 +45,9 @@ public final class RegistryMergeService {
       names.putAll(resolver.localization().componentTranslations(runtime.metadata().get("nameComponent")));
       for (final String language : List.of("en_us", "ru_ru")) {
         final String name = runtime.metadata().get("name." + language);
-        if (!id.toString().equals(name) && resolver.localization().resolvedRuntimeName(name, runtime.metadata().get("nameComponent")))
+        final String component = runtime.metadata().get("nameComponent");
+        if (!id.toString().equals(name) && (resolver.localization().resolvedRuntimeName(name, component)
+            || component == null && legacyClientName(snapshot.environment(), runtime, language, translationKey, name)))
           names.put(language, name);
       }
       final var visual = resolver.visual(kind, id, runtime.metadata(), old);
@@ -74,6 +76,7 @@ public final class RegistryMergeService {
     final var documents = new ArrayList<ResourceDocument>();
     for (final var tag : snapshot.tags()) {
       final var kind = kind(tag.kind());
+      if (kind == null) continue;
       final String folder = switch (kind) {
         case ITEM -> "items";
         case BLOCK -> "blocks";
@@ -107,6 +110,14 @@ public final class RegistryMergeService {
           value.forms().stream().map(form -> new MaterialDefinition.Form(form.prefix(), Objects.requireNonNull(kind(form.kind())), ResourceLocation.parse(form.resourceId()))).toList(), metadata);
     }).toList();
     return new Result(new RegistryIndex(List.copyOf(entries.values()), original.assets(), materials, original.references()), original, runtimeTags, diagnostics);
+  }
+
+  private boolean legacyClientName(final RuntimeData.Environment environment, final RuntimeData.Registry row,
+                                   final String language, final String translationKey, final String name) {
+    return environment.loader().equalsIgnoreCase("NEOFORGE") && language.equals(row.metadata().get("runtimeNameLanguage"))
+        && name != null && !name.isBlank() && name.equals(row.displayName())
+        && (translationKey.isBlank() || !name.contains(translationKey))
+        && !name.matches("[a-z0-9_:/-]+(?:\\.[a-z0-9_:/-]+)+");
   }
 
   private ResourceKind kind(final RuntimeData.Kind kind) {

@@ -19,6 +19,22 @@ final class SnapshotFingerprintTest {
   Path root;
 
   @Test
+  void onlySubstitutesTheManagedScriptWhenLookingForAnOfflineSnapshot() throws Exception {
+    final var script = "kubejs/server_scripts/managed.js";
+    final var config = "config/test.toml";
+    write(root, config, "original");
+    final var beforeCreation = ModpackFingerprint.calculate(pack(root));
+    write(root, script, "original script");
+    final var beforeUpdate = ModpackFingerprint.calculate(pack(root));
+    final var hash = ModpackFingerprint.hashFile(root.resolve(script));
+    write(root, script, "new revision");
+    assertEquals(beforeCreation, ModpackFingerprint.calculate(pack(root), java.util.Map.of(script, "")));
+    assertEquals(beforeUpdate, ModpackFingerprint.calculate(pack(root), java.util.Map.of(script, hash)));
+    write(root, config, "external change");
+    assertNotEquals(beforeUpdate, ModpackFingerprint.calculate(pack(root), java.util.Map.of(script, hash)));
+  }
+
+  @Test
   void relocationPreservesIdentityAndEachRelevantContentChangeInvalidatesIt() throws Exception {
     final Path first = Files.createDirectory(root.resolve("first"));
     final Path second = Files.createDirectory(root.resolve("second"));

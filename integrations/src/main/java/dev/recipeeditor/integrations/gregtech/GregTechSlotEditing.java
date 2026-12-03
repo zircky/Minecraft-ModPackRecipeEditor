@@ -47,7 +47,11 @@ public final class GregTechSlotEditing {
     ref.set(key, reference.elements().next());
     final String original = flat(slot.path("content"), capability);
     final var declared = original.isEmpty() ? MissingNode.getInstance() : mapper.object(original);
-    if (!ref.get(key).equals(declared.path(key)) || amount != declared.path("amount").asInt()) {
+    if (declared.has("nbt")) {
+      if (!key.equals("item") || !ref.get(key).equals(declared.path(key)))
+        throw new IllegalArgumentException("Use Raw JSON to replace the identity of a strict NBT ingredient.");
+      if (amount != declared.path("amount").asInt()) ((ObjectNode) slot.get("content")).put("count", amount);
+    } else if (!ref.get(key).equals(declared.path(key)) || amount != declared.path("amount").asInt()) {
       if (capability.equals("fluid")) {
         final var fluid = root.objectNode();
         fluid.put("amount", amount);
@@ -93,12 +97,21 @@ public final class GregTechSlotEditing {
       amount = content.get("count").asLong();
       reference = content.get("ingredient");
     }
-    if (!reference.isObject() || reference.size() != 1 || amount < 1) return "";
+    if (!reference.isObject() || amount < 1) return "";
+    final boolean strict = capability.equals("item") && reference.path("type").asText().equals("forge:nbt")
+        && reference.path("item").isTextual() && reference.has("nbt");
+    if (!strict && reference.size() != 1) return "";
+    if (strict && reference == content && reference.has("count")) {
+      if (!reference.path("count").isIntegralNumber() || !reference.path("count").canConvertToInt()
+          || reference.path("count").asInt() < 1) return "";
+      amount = reference.path("count").asInt();
+    }
     final String field = reference.has("tag") ? "tag" : capability;
     if (!reference.path(field).isTextual()) return "";
     final var data = new JsonNodeFactory(false).objectNode();
     data.put(field, reference.get(field).asText());
     data.put("amount", amount);
+    if (strict) data.set("nbt", reference.get("nbt"));
     return data.toString();
   }
 

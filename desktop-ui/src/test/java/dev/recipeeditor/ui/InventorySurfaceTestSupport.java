@@ -29,6 +29,8 @@ final class InventorySurfaceTestSupport {
     final List<ItemPreviewRequest> requests = new CopyOnWriteArrayList<>();
     volatile String context = UUID.randomUUID().toString();
     volatile boolean available = true;
+    volatile boolean rejectVariants;
+    volatile Set<String> rejectedItems = Set.of();
 
     public boolean itemPreviewsAvailable() {
       return available;
@@ -44,6 +46,10 @@ final class InventorySurfaceTestSupport {
       try {
         final var result = new ArrayList<ItemPreviewResponse>();
         for (final var request : items) {
+          if (rejectedItems.contains(request.resourceId()) || rejectVariants && !request.variant().equals("default")) {
+            result.add(ItemPreviewResponse.error(request, context, "Variant unavailable"));
+            continue;
+          }
           final var image = new BufferedImage(request.size(), request.size(), BufferedImage.TYPE_INT_ARGB);
           for (int y = 8; y < request.size() - 8; y++)
             for (int x = 8; x < request.size() - 8; x++)

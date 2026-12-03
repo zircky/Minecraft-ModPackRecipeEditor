@@ -15,8 +15,14 @@ public final class GregTechIntegration implements ModIntegration {
   @Override
   public IntegrationCapabilities capabilities(final IntegrationContext context) {
     if (!context.mods().containsKey(modId())) return unavailable(SupportLevel.UNSUPPORTED, "GTCEu is not installed");
+    if (context.minecraftVersion().equals("1.21.1") && context.loader() == ModLoaderType.NEOFORGE)
+      return new IntegrationCapabilities(SupportLevel.PARTIALLY_SUPPORTED, "gtceu/observed-neoforge-codec",
+          Map.of("Runtime Extraction", SupportLevel.PARTIALLY_SUPPORTED, "Recipe Mapping", SupportLevel.PARTIALLY_SUPPORTED,
+              "Visual Editing", SupportLevel.UNSUPPORTED, "KubeJS Export", SupportLevel.UNSUPPORTED),
+          List.of("Captured machine codecs can be inspected and grouped offline.",
+              "Editing and export require a verified authoring profile for the installed GTCEu and KubeJS builds."));
     if (!context.minecraftVersion().equals("1.20.1") || context.loader() != ModLoaderType.FORGE)
-      return unavailable(SupportLevel.UNSUPPORTED, "Requires Minecraft 1.20.1 Forge");
+      return unavailable(SupportLevel.UNSUPPORTED, "No verified GregTech authoring profile for this Minecraft and loader combination");
     try {
       final var version = ModVersion.parse(context.mods().get(modId()));
       if (version.release(7, 5, 3))

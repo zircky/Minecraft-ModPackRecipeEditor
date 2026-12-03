@@ -1,5 +1,7 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.recipeengine.RecipeSlotContent;
+
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 

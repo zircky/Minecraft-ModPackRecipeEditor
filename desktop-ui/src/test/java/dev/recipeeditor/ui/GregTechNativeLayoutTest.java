@@ -1,5 +1,9 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.recipeengine.RecipeSlotContent;
+import dev.recipeeditor.integrations.gregtech.GregTechRecipeVisualization;
+import dev.recipeeditor.integrations.gregtech.GregTechPresentation;
+
 import com.google.gson.JsonParser;
 import dev.recipeeditor.companionclient.RuntimeSnapshotService;
 import dev.recipeeditor.companionprotocol.RuntimeData;
@@ -71,9 +75,8 @@ final class GregTechNativeLayoutTest {
     assertEquals(2736, RecipeSlotContent.parse(layout.groups().get(1).slots().getFirst().rawJson()).amount());
     assertEquals("641.25 s", layout.properties().get("Duration"));
     assertEquals("24,624,000 EU", layout.properties().get("Total energy"));
-    assertEquals("1,920 EU/t", layout.properties().get("Energy usage"));
-    assertEquals("EV", layout.properties().get("Voltage tier"));
-    assertEquals(5592575, layout.colors().get("Voltage tier"));
+    assertEquals("1,920 EU/t · EV", layout.properties().get("Energy usage"));
+    assertEquals(5592575, layout.colors().get("Energy usage"));
     assertEquals("4,200 K", layout.properties().get("Temperature"));
     assertEquals("RTM Alloy", layout.properties().get("Minimum coil"));
     assertEquals("test:rtm", layout.icons().get("Minimum coil"));

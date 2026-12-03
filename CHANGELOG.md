@@ -1,5 +1,114 @@
 # Changelog
 
+## 1.16.0-alpha — Unreleased
+
+### Changed
+
+- Normalize Forge and NeoForge GregTech recipes into the shared recipe and slot models before rendering. Keep each original codec payload for diagnostics.
+- Capture GregTech slot limits, machine icons, tier thresholds and chance scales from registered NeoForge recipe types. Capture client fluid sprite references, tint and localized name components.
+
+### Fixed
+
+- Read GregTech 8 item, circuit and fluid wrappers, component-based stacks and NeoForge tag intersections. Display and group recipes by their decoded fluid outputs.
+- Restore localized names already captured by older NeoForge Companion builds when the snapshot identifies the language and rendered name.
+
+## 1.15.1-alpha — Unreleased
+
+### Added
+
+- Discover biomes, resolved biome tags and dimensions from the active world on Forge and NeoForge. Search the applied snapshot or the current project's static declarations offline.
+- Build the Create Recipe catalog from project recipes and captured registries. Explain unavailable templates and verify native GregTech templates against the KubeJS exporter.
+- Edit Ad Astra Compressing, Cryo Freezing and AE2 Charger using the shared modded recipe schema.
+
+### Fixed
+
+- Center the shared recipe header and align all machine properties together.
+- Resolve recipe type labels independently of the retained serializer IDs.
+- Use Grouped for ambiguous legacy view preferences and preserve explicit choices made in the new setting.
+- Reconcile supported Ad Astra and AE2 changes against the actual loaded serializer payload after synchronization.
+
+## 1.15.0-alpha — Unreleased
+
+### Added
+
+- Edit Ad Astra 1.15.21 Alloying inputs, results, time and energy using a confirmed Forge 1.20.1 serializer schema. Export via datapack JSON or compatible KubeJS.
+- Explain supported GregTech 7.5.3 conditions with examples and a live preview from the KubeJS emitter. Select cleanroom types from the captured registry when available.
+- Switch between ticks and decimal seconds in the GregTech editor. Exclude and restore saved recipe revisions from the export queue.
+
+### Changed
+
+- Group recipes by type and primary result, and display the GregTech machine icon, title and paging controls together.
+- Limit resource and recipe filters to project content. Display the observed voltage tier beside energy usage.
+
+### Fixed
+
+- Keep nested Forge NBT ingredients visible and preserve strict stack data during quantity edits and native GregTech 7.5.3 export.
+- Reconcile formatted legacy GregTech scripts against their verified manifest and saved recipe revisions.
+
+## 1.14.1-alpha — Unreleased
+
+### Fixed
+
+- Restore editable GregTech 7.5.3 baselines when an installed legacy KubeJS export matches the historical byte checksum after formatting and the runtime snapshot shows the verified legacy codec result.
+- Preserve verified Runtime revision evidence when updating managed scripts so a cached snapshot can still be reconciled offline.
+
+## 1.14.0-alpha — Unreleased
+
+### Added
+
+- Edit supported GregTech 7.5.3 recipe conditions in Advanced properties and export them through native KubeJS methods.
+
+### Fixed
+
+- Hide acknowledged revisions for the selected export profile and verified target file while retaining all project changes.
+- Recover runtime recipe edits when the same verified original JSON is serialized with a different object key order.
+- Remove duplicate GregTech input, output, circuit and energy fields from Advanced properties.
+
+## 1.13.0-alpha — Unreleased
+
+### Added
+
+- Native KubeJS JavaScript export for GTCEu 7.5.3 on Forge 1.20.1 with KubeJS 2001.6.5-build.26.
+- Export machine builders from saved Runtime recipes, including evidenced add-on schemas, chance settings, uniform ingredient ranges, energy and supported conditions.
+
+### Changed
+
+- Preserve exact GregTech recipe IDs when replacing managed script blocks. Report unsupported properties in the Export Wizard.
+
+## 1.12.3-alpha — Unreleased
+
+### Fixed
+
+- Ingredient Picker tracks exact resource IDs separately from tag IDs and uses the current project's reverse tag index.
+- Unknown, empty and incompatible tags cannot be confirmed. Switching mode preserves quantity and consumption settings.
+
+## 1.12.2-alpha — Unreleased
+
+### Fixed
+
+- Enable all captured GregTech item and fluid slots, independent of the number of ingredients already present.
+- Validate draft capacity separately for item inputs, fluid inputs, item outputs and fluid outputs.
+
+## 1.12.1-alpha — Unreleased
+
+### Fixed
+
+- Resolve NeoForge difference ingredients against the indexed members of both operands and preserve their recipe JSON.
+- Cycle through available ingredient previews and distinguish unresolved tags from missing item images.
+
+## 1.12.0-alpha — Unreleased
+
+### Added
+
+- Recipe previews for Twilight Forest Drying Rack and Sophisticated Core next-tier upgrades.
+
+### Fixed
+
+- Recipe slots report the rendered image status and can show a labeled base-item icon when the exact stack preview is unavailable.
+- Recipe slots recognize single-item NeoForge component predicates, including the water bottle in Tannin.
+- The recipe type filter uses localized serializer names and keeps technical IDs in tooltips.
+- Offline previews use NeoForge's installed common tags and identify models shown without their runtime tint.
+
 ## 1.11.0-alpha — Unreleased
 
 ### Added

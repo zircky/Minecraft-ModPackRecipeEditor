@@ -43,6 +43,7 @@ public final class RuntimeRecipeScanner {
     } else diagnostics.add("GTCEu absent; GT runtime collection not performed");
     if (!gregTechOnly && managerIds.isEmpty()) addManagerRecipes(server, recipes, managerIds, recipe -> true);
     adapters.add(new VanillaRecipeAdapter());
+    adapters.add(new ModdedRecipeObservation());
     adapters.add(new GenericRecipeAdapter());
     variants.forEach((id, values) -> diagnostics.add("Runtime ID " + id + " has " + values.size() + " additional category/proxy definitions; variants retained, machine winner not inferred"));
     final var jobs = new ArrayList<Runnable>();

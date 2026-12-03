@@ -1,5 +1,7 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.recipeengine.RecipeSlotContent;
+
 import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.recipeengine.IngredientDefinition;
 import dev.recipeeditor.recipeengine.RecipeDefinition;
@@ -16,9 +18,9 @@ import java.util.Optional;
  * Presentation comes from declared domain outputs, never from spelling the Recipe ID.
  */
 public final class RecipeDisplayNameResolver {
-  public record Output(ResourceKind kind, ResourceLocation id, long amount, String nbt) {
+  public record Output(ResourceKind kind, ResourceLocation id, long amount, String nbt, String components) {
     public Output(final ResourceKind kind, final ResourceLocation id, final long amount) {
-      this(kind, id, amount, "");
+      this(kind, id, amount, "", "");
     }
   }
 
@@ -31,6 +33,7 @@ public final class RecipeDisplayNameResolver {
   private final ResourceBrowserViewModel resources;
   private final Map<String, String> machines;
   private final LocalizationService localization;
+  private final dev.recipeeditor.recipeengine.RecipeGroupingService grouping = new dev.recipeeditor.recipeengine.RecipeGroupingService();
 
   public RecipeDisplayNameResolver(final RegistryIndex registry, final RecipeTypeDisplayNameResolver types) {
     this(registry, types, Map.of());
@@ -47,26 +50,48 @@ public final class RecipeDisplayNameResolver {
   public Display resolve(final RecipeDefinition recipe, final String language) {
     if (recipe.outputs().size() == 1 && recipe.outputs().getFirst() instanceof RecipeOutput.Brew value)
       return new Display((language.equals("ru_ru") ? "Напиток: " : "Brew: ") + value.definition().displayName(language), types.name(recipe.type().displayId(), language), types.machine(recipe.type().displayId(), language), Optional.empty(), 0);
-    final var previews = recipe.outputs().stream().map(this::reference).flatMap(Optional::stream).toList();
-    final var output = previews.stream().filter(value -> value.kind() == ResourceKind.ITEM).findFirst()
-        .or(() -> previews.stream().findFirst());
+    final var output = grouping.primaryOutput(recipe).flatMap(this::reference);
     final String name = output.map(value -> registry.find(value.id()).stream().filter(entry -> entry.kind() == value.kind()).findFirst()
             .map(entry -> resources.displayName(entry, language)).orElse(value.id().toString()))
         .orElseGet(() -> fallback(recipe, language));
     final String type = recipe.type().displayId();
     final String machine = typeName(type, language);
-    final String category = types.name(type, language);
-    return new Display(name.equals(type) ? machine : name, category.equals(type) ? machine : category, machine, output, Math.max(0, recipe.outputs().size() - 1));
+    return new Display(name, categoryName(type, language), machine, output, Math.max(0, recipe.outputs().size() - 1));
   }
 
   String typeName(final String type, final String language) {
+    final String value = knownMachineName(type, language);
+    return value.equals(type) ? RecipeTypeDisplayNameResolver.readablePath(type) : value;
+  }
+
+  String categoryName(final String type, final String language) {
+    final String category = types.name(type, language);
+    if (type.startsWith("minecraft:") && !category.equals(type)) return category;
+    final String machine = knownMachineName(type, language);
+    if (!machine.equals(type)) return machine;
+    return category.equals(type) ? RecipeTypeDisplayNameResolver.readablePath(type) : category;
+  }
+
+  boolean derivedName(final String type, final String language) {
+    return types.name(type, language).equals(type) && knownMachineName(type, language).equals(type);
+  }
+
+  private String knownMachineName(final String type, final String language) {
     if (type.startsWith("gtceu:") || machines.containsKey(type)) {
       final var id = ResourceLocation.parse(type);
       final var names = localization.translations(id.namespace() + "." + id.path().replace('/', '.'));
       final String observed = machines.getOrDefault(type, type);
       return names.getOrDefault(language, observed.equals(type) ? names.getOrDefault("en_us", type) : observed);
     }
-    return types.machine(type, language, registry);
+    final String machine = types.machine(type, language, registry);
+    if (!machine.equals(type)) return machine;
+    try {
+      final var id = ResourceLocation.parse(type);
+      final var translations = localization.translations(id.namespace() + "." + id.path().replace('/', '.'));
+      return translations.getOrDefault(language, translations.getOrDefault("en_us", type));
+    } catch (IllegalArgumentException invalid) {
+      return type;
+    }
   }
 
   private String fallback(final RecipeDefinition recipe, final String language) {
@@ -83,9 +108,10 @@ public final class RecipeDisplayNameResolver {
   }
 
   private Optional<Output> reference(final RecipeOutput value) {
-    if (value instanceof RecipeOutput.Fixed fixed)
-      return Optional.of(new Output(ResourceKind.ITEM, fixed.id(), fixed.count(),
-          fixed.rawDetails().contains("\"nbt") ? RecipeSlotContent.parse(fixed.rawDetails()).nbt() : ""));
+    if (value instanceof RecipeOutput.Fixed fixed) {
+      final var stack = RecipeSlotContent.parseResult(fixed.rawDetails());
+      return Optional.of(new Output(ResourceKind.ITEM, fixed.id(), fixed.count(), stack.nbt(), stack.components()));
+    }
     if (value instanceof RecipeOutput.Capability capability) {
       final var kind = capability.capability().equals("item") ? ResourceKind.ITEM : capability.capability().equals("fluid") ? ResourceKind.FLUID : null;
       if (kind == null && capability.capability().equals("block")) {

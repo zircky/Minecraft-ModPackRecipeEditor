@@ -145,8 +145,12 @@ public final class ResourceBrowserView extends BorderPane {
     updating = true;
     source.getItems().setAll("All");
     final boolean byMod = mode.getValue() == ResourceBrowserViewModel.FilterMode.SOURCE_MOD;
-    source.getItems().addAll(result.installedMods().filterIds());
-    new ModFilterCells().install(source, result.installedMods(), () -> byMod);
+    final var filters = new ModFilterCells();
+    final var entries = kind == ResourceKind.ITEM
+        ? model.unifiedSearch(resourceType.getValue(), "", mode.getValue(), "", ResourceBrowserViewModel.Evidence.ALL)
+        : result.registry().entries(kind);
+    source.getItems().addAll(filters.resourceIds(result.installedMods(), entries.stream(), byMod));
+    filters.install(source, result.installedMods(), () -> byMod);
     source.getSelectionModel().selectFirst();
     updating = false;
   }

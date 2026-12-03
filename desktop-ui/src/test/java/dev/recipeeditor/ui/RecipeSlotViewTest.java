@@ -1,5 +1,8 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.recipeengine.RecipeSlotContent;
+import dev.recipeeditor.recipeengine.RecipeSlotState;
+
 import dev.recipeeditor.core.ResourceLocation;
 import org.junit.jupiter.api.Test;
 
@@ -17,7 +20,8 @@ final class RecipeSlotViewTest {
       try (final var textures = new dev.recipeeditor.registry.TextureResourceService()) {
         final var slot = new RecipeSlotView(RecipeSlotContent.parse("{\"tag\":\"test:tag\"}"), discovery, textures, 64);
         assertTrue(slot.getTooltip().getText().startsWith("Tag #test:tag"));
-        assertTrue(slot.getTooltip().getText().contains("Preview variant (indexed member): test:member"));
+        assertTrue(slot.getTooltip().getText().contains("Displayed item ID: test:member"));
+        assertTrue(slot.getTooltip().getText().contains("Accepted indexed members: 1"));
         assertTrue(slot.getTooltip().getText().contains("Ingredient type: TAG"));
       }
     });
@@ -60,6 +64,17 @@ final class RecipeSlotViewTest {
     assertEquals(64, item.amount());
     assertEquals(RecipeSlotContent.Kind.FLUID, RecipeSlotContent.parse("{\"fluid\":\"minecraft:water\",\"amount\":1000}").kind());
     assertEquals(RecipeSlotContent.Kind.CHEMICAL, RecipeSlotContent.parse("{\"chemical\":\"mekanism:oxygen\",\"amount\":5}").kind());
+  }
+
+  @Test
+  void retainsNeoForgeWaterBottleIdentityAndIgnoresAnEmptyComponentPatch() {
+    final var water = RecipeSlotContent.parse("""
+        {"type":"neoforge:components","items":"minecraft:potion",
+         "components":{"minecraft:potion_contents":{"potion":"minecraft:water"}}}
+        """);
+    assertEquals(ResourceLocation.parse("minecraft:potion"), water.id());
+    assertEquals("{\"minecraft:potion_contents\":{\"potion\":\"minecraft:water\"}}", water.components());
+    assertEquals("", RecipeSlotContent.parseResult("{\"id\":\"minecraft:chest\",\"components\":{}}").components());
   }
 
   @Test
