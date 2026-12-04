@@ -9,7 +9,7 @@
 - Keep empty stacks out of preview retries and ingredient selection. Report them separately from rendering failures.
 - Enable preview recovery by default, retain explicit choices, and bound retries for temporary queue pressure.
 - Show registry namespace and physical ownership as independent coverage views.
-- Focus the visible region of tiny GTCEu cable previews without altering the cached capture. Retry GTCEu surface rocks through their active client block model when item capture yields a transparent frame.
+- Use the client batched GUI model path for GTCEu cables and surface rocks. Recapture those families instead of enlarging incomplete images or using previous renderer fallbacks.
 
 ## 1.17.1-alpha — Unreleased
 

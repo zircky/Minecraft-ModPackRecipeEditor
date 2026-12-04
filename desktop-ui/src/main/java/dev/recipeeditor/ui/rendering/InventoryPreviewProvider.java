@@ -146,10 +146,11 @@ public final class InventoryPreviewProvider implements AutoCloseable {
   private static final String FIRST_NATIVE_REVISION = "native-renderer-1";
   private static final String FOIL_BUFFER_REVISION = "native-renderer-2";
   private static final String SURFACE_ROCK_REVISION = "native-renderer-3";
+  private static final String BATCHED_GUI_REVISION = "native-renderer-4";
   private static final String SURFACE_ROCK_CLASS = "com.gregtechceu.gtceu.api.item.SurfaceRockBlockItem";
   private static final Set<String> EMPTY_MINECRAFT_ITEMS = Set.of("air", "cave_air", "void_air");
 
-  private record SnapshotScope(RegistryIndex registry, String key, String previousKey, String foilKey, String legacyKey,
+  private record SnapshotScope(RegistryIndex registry, String key, String previousKey, String foilKey, String rockKey, String legacyKey,
                                String revision, String loader, String sessionId, Path instance,
                                Set<ResourceLocation> emptyItems) {
   }
@@ -198,7 +199,7 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     final String prefix = environment.minecraftVersion() + "|" + fingerprint + "|";
     final String revision = rendererRevision(environment.loader(), environment.companionVersion());
     snapshot = new SnapshotScope(registry, prefix + revision, prefix + FIRST_NATIVE_REVISION, prefix + FOIL_BUFFER_REVISION,
-        prefix + data.previewScopeId() + "|" + FIRST_NATIVE_REVISION, revision, environment.loader(),
+        prefix + SURFACE_ROCK_REVISION, prefix + data.previewScopeId() + "|" + FIRST_NATIVE_REVISION, revision, environment.loader(),
         environment.sessionId(), Path.of(environment.sourceInstance()).toAbsolutePath().normalize(),
         java.util.concurrent.ConcurrentHashMap.newKeySet());
     notifyViews();
@@ -210,7 +211,8 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     if (components.length != 3 || !version.matches("[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}"))
       return FIRST_NATIVE_REVISION;
     final int major = Integer.parseInt(components[0]), minor = Integer.parseInt(components[1]), patch = Integer.parseInt(components[2]);
-    if (major > 0 || minor > 2 || minor == 2 && patch >= 2) return SURFACE_ROCK_REVISION;
+    if (major > 0 || minor > 2 || minor == 2 && patch >= 3) return BATCHED_GUI_REVISION;
+    if (minor == 2 && patch == 2) return SURFACE_ROCK_REVISION;
     return minor == 2 && patch == 1 ? FOIL_BUFFER_REVISION : FIRST_NATIVE_REVISION;
   }
 
@@ -286,7 +288,15 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     if (stable.status() == PersistentItemPreviews.Status.READY
         || stable.status() == PersistentItemPreviews.Status.NOT_RENDERABLE) return stable;
     final boolean revised = !scope.key().equals(scope.previousKey());
-    final boolean surfaceRevision = scope.revision().equals(SURFACE_ROCK_REVISION);
+    final boolean batched = scope.revision().equals(BATCHED_GUI_REVISION);
+    if (batched && requiresBatchedGui(scope, request)) return stable;
+    if (batched) {
+      final var rock = disk.read(scope.rockKey(), key, request.size(), null);
+      if (rock.status() == PersistentItemPreviews.Status.READY
+          || stable.status() == PersistentItemPreviews.Status.NOT_COLLECTED
+              && rock.status() != PersistentItemPreviews.Status.NOT_COLLECTED) return rock;
+    }
+    final boolean surfaceRevision = batched || scope.revision().equals(SURFACE_ROCK_REVISION);
     if (surfaceRevision) {
       final var foil = disk.read(scope.foilKey(), key, request.size(), null);
       if (foil.status() == PersistentItemPreviews.Status.READY) return foil;
@@ -312,6 +322,16 @@ public final class InventoryPreviewProvider implements AutoCloseable {
       }
     }
     return legacy;
+  }
+
+  private boolean requiresBatchedGui(final SnapshotScope scope, final ItemPreviewRequest request) {
+    return scope.registry().find(ResourceLocation.parse(request.resourceId())).stream().anyMatch(entry -> {
+      if (entry.kind() != ResourceKind.ITEM || entry.confidence() != DiscoveryConfidence.CONFIRMED_BY_RUNTIME) return false;
+      final String type = entry.metadata().get("runtimeClass");
+      return request.variant().equals("default") && SURFACE_ROCK_CLASS.equals(type)
+          || "com.gregtechceu.gtceu.api.item.MaterialPipeBlockItem".equals(type)
+              && entry.localizationKey().startsWith("tag_prefix.gtceu.cable_gt_");
+    });
   }
 
   private boolean retrySurfaceRock(final SnapshotScope scope, final ItemPreviewRequest request,
@@ -469,16 +489,10 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     }
   }
 
-  public CompletableFuture<javafx.scene.image.Image> decodePreview(final byte[] png, final int size, final RegistryEntry entry) {
+  public CompletableFuture<javafx.scene.image.Image> decodePreview(final byte[] png, final int size) {
     if (png.length == 0) return CompletableFuture.completedFuture(null);
     try {
-      return CompletableFuture.supplyAsync(() -> {
-        if (InventoryPreviewFraming.isGregTechCable(entry)) {
-          final var image = new javafx.scene.image.Image(new ByteArrayInputStream(png));
-          return InventoryPreviewFraming.focusCable(image);
-        }
-        return new javafx.scene.image.Image(new ByteArrayInputStream(png), size, size, true, false);
-      }, decoder);
+      return CompletableFuture.supplyAsync(() -> new javafx.scene.image.Image(new ByteArrayInputStream(png), size, size, true, false), decoder);
     } catch (RejectedExecutionException overloaded) {
       return CompletableFuture.completedFuture(null);
     }

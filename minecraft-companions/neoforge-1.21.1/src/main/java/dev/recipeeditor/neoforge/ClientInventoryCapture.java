@@ -4,6 +4,8 @@ import com.mojang.blaze3d.pipeline.*;
 import com.mojang.blaze3d.platform.*;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import dev.recipeeditor.companionprotocol.*;
 import dev.recipeeditor.companionserver.ItemPreviewProvider;
@@ -14,6 +16,8 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ItemDisplayContext;
+import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -255,7 +259,12 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
     final var surfaceRock = stack.getItem() instanceof BlockItem blockItem
         && stack.getItem().getClass().getName().equals("com.gregtechceu.gtceu.api.item.SurfaceRockBlockItem")
         && request.variant().equals("default") ? blockItem : null;
-    final boolean hasItemModel = mc.getItemRenderer().getModel(stack, mc.level, mc.player, 0) != mc.getModelManager().getMissingModel();
+    final boolean cable = stack.getItem() instanceof BlockItem blockItem
+        && blockItem.getBlock().getClass().getName().equals("com.gregtechceu.gtceu.common.block.CableBlock");
+    final boolean inventoryBatch = cable || surfaceRock != null;
+    final var model = inventoryBatch ? mc.getItemRenderer().getModel(stack, null, null, 0)
+        : mc.getItemRenderer().getModel(stack, mc.level, mc.player, 0);
+    final boolean hasItemModel = model != mc.getModelManager().getMissingModel();
     if (!hasItemModel && surfaceRock == null) throw new CaptureFailure("MISSING_BAKED_ITEM_MODEL", null);
     final var colorMask = org.lwjgl.BufferUtils.createByteBuffer(4);
     GL11.glGetBooleanv(GL11.GL_COLOR_WRITEMASK, colorMask);
@@ -302,11 +311,21 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
       RenderSystem.setProjectionMatrix(new Matrix4f().setOrtho(0, 16, 16, 0, -1000, 1000), VertexSorting.ORTHOGRAPHIC_Z);
       Lighting.setupFor3DItems();
       stage = "GUI_ITEM_RENDER_FAILED";
-      if (hasItemModel) renderGuiItem(mc, stack);
+      boolean itemRendered = hasItemModel;
+      if (hasItemModel) {
+        try {
+          if (inventoryBatch) renderBatchedItem(mc, stack, model);
+          else renderGuiItem(mc, stack);
+        } catch (RuntimeException failure) {
+          if (surfaceRock == null) throw failure;
+          LOGGER.debug("Batched item render failed for {}; trying its placed block model", id, failure);
+          itemRendered = false;
+        }
+      }
       stage = "PIXEL_READBACK_FAILED";
-      pixels = readPixels(target, request.size());
-      if (surfaceRock != null && !visible(pixels)) {
-        pixels.close();
+      if (itemRendered) pixels = readPixels(target, request.size());
+      if (surfaceRock != null && (pixels == null || !visible(pixels))) {
+        if (pixels != null) pixels.close();
         pixels = null;
         stage = "SURFACE_ROCK_MODEL_RENDER_FAILED";
         target.clear(Minecraft.ON_OSX);
@@ -316,7 +335,8 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
         pixels = readPixels(target, request.size());
         return new Capture(pixels, name, "GTCEU_SURFACE_ROCK_BLOCK_MODEL -> PIXELS_READ -> PNG_ENCODED");
       }
-      return new Capture(pixels, name, "GUI_ITEM_RENDERED -> PIXELS_READ -> PNG_ENCODED");
+      return new Capture(pixels, name, inventoryBatch ? "BATCHED_GUI_ITEM_MODEL -> PIXELS_READ -> PNG_ENCODED"
+          : "GUI_ITEM_RENDERED -> PIXELS_READ -> PNG_ENCODED");
     } catch (Exception | LinkageError failure) {
       if (pixels != null) pixels.close();
 
@@ -430,6 +450,32 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
         }
       }
       buffers.endBatch();
+    }
+  }
+
+  private void renderBatchedItem(final Minecraft client, final ItemStack stack, final BakedModel model) {
+    final var pose = new PoseStack();
+    pose.translate(8, 8, model.isGui3d() ? 150 : 100);
+    pose.scale(16, -16, 16);
+    final var layers = new java.util.LinkedHashMap<RenderType, ByteBufferBuilder>();
+    final var builders = new java.util.LinkedHashMap<RenderType, BufferBuilder>();
+    try {
+      final MultiBufferSource buffers = layer -> builders.computeIfAbsent(layer, type -> {
+        final var backing = new ByteBufferBuilder(type.bufferSize());
+        layers.put(type, backing);
+        return new BufferBuilder(backing, type.mode(), type.format());
+      });
+      client.getItemRenderer().render(stack, ItemDisplayContext.GUI, false, pose, buffers,
+          LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, model);
+      for (final var entry : builders.entrySet()) {
+        final var layer = entry.getKey();
+        final var mesh = entry.getValue().build();
+        if (mesh == null) continue;
+        if (layer.mode() == VertexFormat.Mode.QUADS) mesh.sortQuads(layers.get(layer), VertexSorting.ORTHOGRAPHIC_Z);
+        layer.draw(mesh);
+      }
+    } finally {
+      layers.values().forEach(ByteBufferBuilder::close);
     }
   }
 

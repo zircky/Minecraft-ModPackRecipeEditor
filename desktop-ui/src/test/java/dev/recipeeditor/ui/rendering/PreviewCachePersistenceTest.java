@@ -436,26 +436,37 @@ final class PreviewCachePersistenceTest {
   }
 
   @Test
-  void framesTheMeasuredCableWithoutEnlargingNormalIcons() throws Exception {
-    final var cable = new RegistryEntry(ResourceLocation.parse("gtceu:aluminium_single_cable"), ResourceKind.ITEM,
-        "Cable", "tag_prefix.gtceu.cable_gt_single", Map.of(), List.of(), List.of(),
+  void batchRendererIgnoresOldCableFragmentsAndOldSurfaceRockFallbacksOnly() throws Exception {
+    final var cable = new RegistryEntry(ResourceLocation.parse("gtceu:aluminium_hex_cable"), ResourceKind.ITEM,
+        "Cable", "tag_prefix.gtceu.cable_gt_hex", Map.of(), List.of(), List.of(),
         DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture",
         ResourceVisual.unavailable(ResourceVisual.Status.RUNTIME_TEXTURE_REQUIRED, "fixture"),
         Map.of("runtimeClass", "com.gregtechceu.gtceu.api.item.MaterialPipeBlockItem"));
+    final var rock = new RegistryEntry(ResourceLocation.parse("gtceu:aluminium_indicator"), ResourceKind.ITEM,
+        "Rock", "block.gtceu.surface_rock", Map.of(), List.of(), List.of(),
+        DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture",
+        ResourceVisual.unavailable(ResourceVisual.Status.RUNTIME_TEXTURE_REQUIRED, "fixture"),
+        Map.of("runtimeClass", "com.gregtechceu.gtceu.api.item.SurfaceRockBlockItem"));
+    final var unaffected = entry();
+    final var index = new RegistryIndex(List.of(cable, rock, unaffected));
+    final byte[] oldCable = phase46Fixture("gtceu_aluminium_single_cable_64.png");
+    final byte[] ordinary = phase46Fixture("gtceu_aluminium_block_64.png");
+    final var store = new PersistentItemPreviews(directory);
+    store.write("1.21.1|pack|native-renderer-1", defaultKey(cable, 64), "original", 64, oldCable, "");
+    store.write("1.21.1|pack|native-renderer-3", defaultKey(rock, 64), "fallback", 64, png(64), "");
+    store.write("1.21.1|pack|native-renderer-2", defaultKey(unaffected, 64), "original", 64, ordinary, "");
+    final var environment = new RuntimeData.Environment("fixture", directory.toString(), "1.21.1", "NEOFORGE",
+        "21.1.268", "0.2.3", 0, "2026-12-04");
+    final var snapshot = new RuntimeData.Snapshot(2, "fixture", true, environment, List.of(), List.of(), List.of(), List.of(), List.of());
     try (var provider = new InventoryPreviewProvider(directory)) {
-      final var focused = provider.decodePreview(phase46Fixture("gtceu_aluminium_single_cable_64.png"), 48, cable)
-          .get(5, TimeUnit.SECONDS);
-      assertEquals(11, focused.getWidth());
-      assertEquals(11, focused.getHeight());
-      int visible = 0;
-      for (int y = 0; y < focused.getHeight(); y++)
-        for (int x = 0; x < focused.getWidth(); x++)
-          if ((focused.getPixelReader().getArgb(x, y) >>> 24) != 0) visible++;
-      assertEquals(18, visible);
-      final var ordinary = provider.decodePreview(phase46Fixture("gtceu_aluminium_block_64.png"), 48, entry())
-          .get(5, TimeUnit.SECONDS);
-      assertEquals(48, ordinary.getWidth());
+      provider.bindSnapshot(index, snapshot, "pack");
+      final var coverage = provider.collect(InventoryPreviewProvider.CollectionMode.VALIDATE, () -> false, () -> false, ignored -> {});
+      assertEquals(2, coverage.missing());
+      assertEquals(1, coverage.cached());
+      assertArrayEquals(ordinary, provider.previewOffline(unaffected, index, directory, 64, "").get(5, TimeUnit.SECONDS).png());
+      assertEquals(0, provider.previewOffline(cable, index, directory, 64, "").get(5, TimeUnit.SECONDS).png().length);
     }
+    assertArrayEquals(oldCable, store.read("1.21.1|pack|native-renderer-1", defaultKey(cable, 64), 64, null).png());
   }
 
   @Test
