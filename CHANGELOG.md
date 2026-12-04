@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.18.0-alpha — Unreleased
+
+### Added
+
+- Enable recipe creation and slot editing for captured GregTech 8 machines on Minecraft 1.21.1 NeoForge with GTCEu build `d49b430`.
+- Support exact resources, tags, circuits, slot chances, uniform quantity ranges and simple data-component predicates in the machine editor.
+- Export GT8 codec JSON to datapacks and KubeJS data packs, and generate native KubeJS scripts for mapped fields.
+
+### Fixed
+
+- Preserve unedited GT8 recipe fields, original recipe IDs and managed script revisions across project saves and repeated exports.
+
 ## 1.17.2-alpha — Unreleased
 
 ### Fixed
