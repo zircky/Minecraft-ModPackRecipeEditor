@@ -19,7 +19,8 @@ import java.util.HexFormat;
  * A bounded record per render identity, independent of the snapshot database.
  */
 final class PersistentItemPreviews {
-  enum Status {READY, NOT_COLLECTED, STALE, CORRUPTED, FAILED, UNSUPPORTED, TEMPORARILY_UNAVAILABLE}
+  private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(PersistentItemPreviews.class);
+  enum Status {READY, NOT_COLLECTED, STALE, CORRUPTED, INCOMPATIBLE, FAILED, UNSUPPORTED, NOT_RENDERABLE, TEMPORARILY_UNAVAILABLE}
 
   record Entry(Status status, byte[] png, String diagnostic, ItemPreviewResponse.LocalizedName localizedName) {
     Entry(final Status status, final byte[] png, final String diagnostic) {
@@ -34,7 +35,10 @@ final class PersistentItemPreviews {
   }
 
   Entry read(final String scope, final String key, final int size, final String currentContext) {
-    final var path = file(scope, key);
+    return read(file(scope, key), size, currentContext);
+  }
+
+  private Entry read(final Path path, final int size, final String currentContext) {
     try (final var input = new DataInputStream(Files.newInputStream(path))) {
       final var context = input.readUTF();
       final var failure = input.readUTF();
@@ -84,11 +88,12 @@ final class PersistentItemPreviews {
           }
         }
       }
-      try {
-        Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-      } catch (AtomicMoveNotSupportedException unavailable) {
-        Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING);
+      if (png.length > 0) {
+        final var staged = read(temp, size, context);
+        if (staged.status() != Status.READY || !Arrays.equals(png, staged.png()))
+          throw new IOException("CACHE_READ_BACK_FAILED: " + staged.diagnostic());
       }
+      Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     } finally {
       Files.deleteIfExists(temp);
     }
@@ -103,9 +108,6 @@ final class PersistentItemPreviews {
     final int size = response.request().size();
     final byte[] png = response.png();
     write(scope, key, response.context(), size, png, response.diagnostic(), response.localizedName());
-    final var persisted = read(scope, key, size, null);
-    if (persisted.status() != Status.READY || !Arrays.equals(png, persisted.png()))
-      throw new IOException("CACHE_READ_BACK_FAILED: " + persisted.diagnostic());
   }
 
   synchronized Entry recordFailure(final String scope, final String key, final String context, final int size,
@@ -122,7 +124,9 @@ final class PersistentItemPreviews {
       case "CLIENT_PREVIEW_QUEUE_FULL", "PNG_ENCODER_BUSY", "RESOURCE_PACK_CHANGED", "RESOURCE_RELOAD_IN_PROGRESS",
            "CLIENT_MODULE_PENDING", "RESOURCE_INITIALIZATION_PENDING", "CLIENT_DISCONNECTED",
            "NATIVE_MEMORY_EXHAUSTED", "VERTEX_BUFFER_UNAVAILABLE" -> Status.TEMPORARILY_UNAVAILABLE;
-      case "EMPTY_DEFAULT_STACK", "MISSING_BAKED_ITEM_MODEL" -> Status.UNSUPPORTED;
+      case "EMPTY_DEFAULT_STACK" -> Status.NOT_RENDERABLE;
+      case "MISSING_BAKED_ITEM_MODEL", "ITEMSTACK_VARIANT_UNAVAILABLE" -> Status.UNSUPPORTED;
+      case "ITEM_NOT_REGISTERED" -> Status.INCOMPATIBLE;
       default -> Status.FAILED;
     };
   }
@@ -136,11 +140,32 @@ final class PersistentItemPreviews {
       if (decoded == null || decoded.getWidth() != size || decoded.getHeight() != size)
         throw new IOException("Preview PNG cannot be decoded");
       final int[] pixels = decoded.getRGB(0, 0, size, size, null, 0, size);
-      for (final int pixel : pixels) if ((pixel >>> 24) != 0) return;
+      for (final int pixel : pixels) {
+        if ((pixel >>> 24) == 0) continue;
+        if (LOGGER.isTraceEnabled()) traceAlphaBounds(pixels, size);
+        return;
+      }
       throw new IOException("Preview PNG contains no visible pixels");
     } finally {
       reader.dispose();
     }
+  }
+
+  private void traceAlphaBounds(final int[] pixels, final int size) {
+    int left = size, top = size, right = -1, bottom = -1, visible = 0;
+    for (int i = 0; i < pixels.length; i++) {
+      if ((pixels[i] >>> 24) == 0) continue;
+      final int x = i % size, y = i / size;
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+      visible++;
+    }
+    // Edge contact is evidence for inspection, not proof of clipping.
+    LOGGER.trace("Preview alpha size={} bounds=[{},{},{},{}] coverage={} touchesEdge={}",
+        size, left, top, right + 1, bottom + 1, (double) visible / pixels.length,
+        left == 0 || top == 0 || right == size - 1 || bottom == size - 1);
   }
 
   private Path file(final String scope, final String key) {

@@ -124,16 +124,13 @@ final class PreviewCachePersistenceTest {
       provider.bindSnapshot(index, snapshot, "fixture");
       provider.recipeVariants(List.of(new ItemPreviewRequest(item.id().toString(), 64, "nbt", "{Damage:2}")));
       assertEquals("MINECRAFT_CLIENT_INVENTORY", provider.requestClientPreview(item.id().toString(), 128).get(5, TimeUnit.SECONDS).source());
-      final var partial = provider.collect(InventoryPreviewProvider.CollectionMode.MISSING, () -> false, () -> false, ignored -> {
-      });
-      assertEquals(1, partial.cached());
-      assertEquals(1, partial.temporary());
-      assertEquals(1, partial.defaults());
-      assertEquals(1, partial.variants());
       final var recovered = provider.collect(InventoryPreviewProvider.CollectionMode.MISSING, () -> false, () -> false, ignored -> {
       });
       assertEquals(2, recovered.cached());
-      assertEquals(2, recovered.breakdown().get("Namespace / test").ready());
+      assertEquals(0, recovered.temporary());
+      assertEquals(1, recovered.defaults());
+      assertEquals(1, recovered.variants());
+      assertEquals(2, recovered.breakdown().get("Registry Namespace / test").ready());
       assertEquals(2, provider.collect(InventoryPreviewProvider.CollectionMode.NAMES, () -> false, () -> false, ignored -> {
       }).cached());
       assertEquals(2, provider.collect(InventoryPreviewProvider.CollectionMode.MISSING, () -> false, () -> false, ignored -> {
@@ -356,6 +353,104 @@ final class PreviewCachePersistenceTest {
       assertEquals("PERSISTENT_FLUID_SPRITE", reopened.preview(fluid, index, directory, 128).get(5, TimeUnit.SECONDS).source());
       assertEquals("PLACEHOLDER", reopened.preview(item, index, directory, 64).get(5, TimeUnit.SECONDS).source());
     }
+  }
+
+  @Test
+  void selectsVerifiedPreferredSizeAndFallsBackFromCorruption() throws Exception {
+    final byte[] small = phase46Fixture("gtceu_aluminium_block_64.png");
+    final byte[] large = phase46Fixture("gtceu_aluminium_block_128.png");
+    final var item = entry();
+    final var index = new RegistryIndex(List.of(item));
+    final String scope = "1.21.1|pack|native-renderer-2";
+    final var store = new PersistentItemPreviews(directory);
+    store.write(scope, defaultKey(item, 64), "context", 64, small, "");
+    store.write(scope, defaultKey(item, 128), "context", 128, large, "");
+    assertThrows(IllegalArgumentException.class, () -> store.write(scope, defaultKey(item, 64), "context", 64, large, ""));
+    try (var provider = new InventoryPreviewProvider(directory)) {
+      provider.bindSnapshot(index, neoSnapshot(), "pack");
+      assertArrayEquals(small, provider.previewOffline(item, index, directory, 48, "").get(5, TimeUnit.SECONDS).png());
+      assertArrayEquals(large, provider.previewOffline(item, index, directory, 96, "").get(5, TimeUnit.SECONDS).png());
+    }
+    final var smallPath = Path.of(store.read(scope, defaultKey(item, 64), 64, null).diagnostic());
+    Files.write(smallPath, new byte[] {0, 0, 0});
+    try (var provider = new InventoryPreviewProvider(directory)) {
+      provider.bindSnapshot(index, neoSnapshot(), "pack");
+      assertArrayEquals(large, provider.previewOffline(item, index, directory, 48, "").get(5, TimeUnit.SECONDS).png());
+      provider.bindSnapshot(index, neoSnapshot(), "different-pack");
+      assertEquals(0, provider.previewOffline(item, index, directory, 96, "").get(5, TimeUnit.SECONDS).png().length);
+    }
+  }
+
+  @Test
+  void revisedRendererReusesTinyValidImagesAndOnlyReopensOldGuiFailures() throws Exception {
+    final var cable = previewEntry("gtceu:aluminium_single_cable", "NONE", ResourceVisual.unavailable(
+        ResourceVisual.Status.RUNTIME_TEXTURE_REQUIRED, "fixture"));
+    final var guiFailure = entry();
+    final var emptyFrame = previewEntry("gtceu:aluminium_indicator", "NONE", ResourceVisual.unavailable(
+        ResourceVisual.Status.RUNTIME_TEXTURE_REQUIRED, "fixture"));
+    final var index = new RegistryIndex(List.of(cable, guiFailure, emptyFrame));
+    final byte[] original = phase46Fixture("gtceu_aluminium_single_cable_64.png");
+    final var store = new PersistentItemPreviews(directory);
+    final String oldScope = "1.21.1|pack|native-renderer-1";
+    store.write(oldScope, defaultKey(cable, 64), "previous", 64, original, "");
+    store.recordFailure(oldScope, defaultKey(guiFailure, 64), "previous", 64, "GUI_ITEM_RENDER_FAILED");
+    store.recordFailure(oldScope, defaultKey(emptyFrame, 64), "previous", 64, "EMPTY_ITEM_RENDER");
+    try (var provider = new InventoryPreviewProvider(directory)) {
+      provider.bindSnapshot(index, neoSnapshot(), "pack");
+      final var restored = provider.previewOffline(cable, index, directory, 64, "").get(5, TimeUnit.SECONDS);
+      assertArrayEquals(original, restored.png());
+      final var coverage = provider.collect(InventoryPreviewProvider.CollectionMode.VALIDATE, () -> false, () -> false, ignored -> {});
+      assertEquals(1, coverage.cached());
+      assertEquals(1, coverage.missing());
+      assertEquals(1, coverage.failed());
+      assertEquals(PersistentItemPreviews.Status.FAILED, store.read(oldScope, defaultKey(guiFailure, 64), 64, null).status());
+    }
+  }
+
+  @Test
+  void tracksEmptyStacksSeparatelyAndShowsIndependentOwnershipAndNamespace() throws Exception {
+    final var air = previewEntry("minecraft:air", "NONE", ResourceVisual.unavailable(ResourceVisual.Status.RUNTIME_TEXTURE_REQUIRED, ""));
+    final var empty = entry();
+    final var owner = new ResourceSource(SourceType.MOD_JAR, List.of("physical"), directory, "model.json", "fixture");
+    final var runtime = new ResourceSource(SourceType.RUNTIME, List.of(), directory, "snapshot/fixture/test:owned", "fixture");
+    final var owned = new RegistryEntry(ResourceLocation.parse("test:owned"), ResourceKind.ITEM, "Owned", "",
+        Map.of(), List.of(runtime, owner), List.of(), DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture");
+    final var index = new RegistryIndex(List.of(air, empty, owned));
+    final var store = new PersistentItemPreviews(directory);
+    final String scope = "1.21.1|pack|native-renderer-2";
+    store.recordFailure(scope, defaultKey(empty, 64), "client", 64, "EMPTY_DEFAULT_STACK");
+    store.write(scope, defaultKey(owned, 64), "client", 64, png(64), "");
+    try (var provider = new InventoryPreviewProvider(directory)) {
+      provider.bindSnapshot(index, neoSnapshot(), "pack");
+      final var coverage = provider.collect(InventoryPreviewProvider.CollectionMode.VALIDATE, () -> false, () -> false, ignored -> {});
+      assertEquals(2, coverage.notRenderable());
+      assertEquals(1, coverage.cached());
+      assertEquals(0, coverage.failed());
+      assertEquals(0, coverage.unsupported());
+      assertEquals(1, coverage.breakdown().get("Registry Namespace / test").total());
+      assertEquals(1, coverage.breakdown().get("Physical Mod Owner / physical").total());
+      assertTrue(provider.nonRenderableItem(index, empty.id()));
+      assertTrue(provider.nonRenderableItem(index, air.id()));
+      assertFalse(provider.nonRenderableItem(index, owned.id()));
+    }
+  }
+
+  private byte[] phase46Fixture(final String file) throws IOException {
+    try (var stream = getClass().getResourceAsStream("/preview-phase46/" + file)) {
+      assertNotNull(stream, file);
+      return stream.readAllBytes();
+    }
+  }
+
+  private String defaultKey(final RegistryEntry entry, final int size) {
+    final String emptyHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    return entry.id() + "|default|" + emptyHash + "|" + size;
+  }
+
+  private RuntimeData.Snapshot neoSnapshot() {
+    final var environment = new RuntimeData.Environment("fixture", directory.toString(), "1.21.1", "NEOFORGE",
+        "21.1.268", "0.2.1", 0, "2026-12-04");
+    return new RuntimeData.Snapshot(2, "fixture", true, environment, List.of(), List.of(), List.of(), List.of(), List.of());
   }
 
   private RegistryEntry previewEntry(final String id, final String mode, final ResourceVisual visual) {

@@ -10,8 +10,10 @@ import dev.recipeeditor.companionserver.ItemPreviewProvider;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
@@ -287,11 +289,7 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
       RenderSystem.setProjectionMatrix(new Matrix4f().setOrtho(0, 16, 16, 0, -1000, 1000), VertexSorting.ORTHOGRAPHIC_Z);
       Lighting.setupFor3DItems();
       stage = "GUI_ITEM_RENDER_FAILED";
-      try (var vertices = new ByteBufferBuilder(2048)) {
-        final var graphics = new GuiGraphics(mc, MultiBufferSource.immediate(vertices));
-        graphics.renderItem(stack, 0, 0);
-        graphics.flush();
-      }
+      renderGuiItem(mc, stack);
       stage = "PIXEL_READBACK_FAILED";
       RenderSystem.activeTexture(GL13.GL_TEXTURE0);
       RenderSystem.bindTexture(target.getColorTextureId());
@@ -367,6 +365,23 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
       return new ItemPreviewResponse.LocalizedName(client.getLanguageManager().getSelected(), key, name);
     } catch (RuntimeException | LinkageError unavailable) {
       return null;
+    }
+  }
+
+  private void renderGuiItem(final Minecraft client, final ItemStack stack) {
+    final var foilBuffers = new java.util.LinkedHashMap<RenderType, ByteBufferBuilder>();
+    try (var vertices = new ByteBufferBuilder(2048)) {
+      // ItemRenderer writes to the base and foil consumers together. Switching
+      // shared render types would finish one consumer before it is written to.
+      for (final var layer : List.of(RenderType.armorEntityGlint(), RenderType.glint(),
+          RenderType.glintTranslucent(), RenderType.entityGlint(), RenderType.entityGlintDirect())) {
+        foilBuffers.put(layer, new ByteBufferBuilder(layer.bufferSize()));
+      }
+      final var graphics = new GuiGraphics(client, MultiBufferSource.immediateWithBuffers(foilBuffers, vertices));
+      graphics.renderItem(stack, 0, 0);
+      graphics.flush();
+    } finally {
+      foilBuffers.values().forEach(ByteBufferBuilder::close);
     }
   }
 

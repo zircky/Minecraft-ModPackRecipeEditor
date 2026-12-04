@@ -171,7 +171,7 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
     getDialogPane().setContent(box);
     getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
     final var resourceSearch = new RegistrySearchService(result.registry());
-    final var all = result.registry().entries(kind).stream().filter(entry -> !isAir(entry.id())).toList();
+    final var all = result.registry().entries(kind).stream().filter(entry -> renderableIngredient(result, entry)).toList();
     final var searchDelay = new javafx.animation.PauseTransition(javafx.util.Duration.millis(100));
     final var searchWorker = java.util.concurrent.Executors.newSingleThreadExecutor(Thread.ofVirtual().factory());
     final var pending = new java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Future<?>>();
@@ -188,7 +188,7 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
         return;
       }
       final java.util.function.Supplier<List<RegistryEntry>> matches = () -> resourceSearch.search(kind, query, mod)
-          .stream().filter(entry -> !isAir(entry.id())).toList();
+          .stream().filter(entry -> renderableIngredient(result, entry)).toList();
       if (all.size() < 1000) {
         catalog.entries(matches.get(), exactId.get());
       } else pending.set(searchWorker.submit(() -> {
@@ -570,7 +570,7 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
     }
   }
 
-  private boolean isAir(final ResourceLocation id) {
-    return id.namespace().equals("minecraft") && Set.of("air", "cave_air", "void_air").contains(id.path());
+  private boolean renderableIngredient(final DiscoveryResult result, final RegistryEntry entry) {
+    return !dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared().nonRenderableItem(result.registry(), entry.id());
   }
 }

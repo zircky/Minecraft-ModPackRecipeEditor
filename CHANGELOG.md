@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.17.2-alpha — Unreleased
+
+### Fixed
+
+- Isolate NeoForge inventory foil buffers from the shared GUI vertex buffer and selectively retry failed GUI renders with Companion 0.2.1.
+- Preserve compatible offline previews when updating the NeoForge renderer and validate staged PNGs before replacing cache entries.
+- Keep empty stacks out of preview retries and ingredient selection. Report them separately from rendering failures.
+- Enable preview recovery by default, retain explicit choices, and bound retries for temporary queue pressure.
+- Show registry namespace and physical ownership as independent coverage views.
+
 ## 1.17.1-alpha — Unreleased
 
 ### Fixed

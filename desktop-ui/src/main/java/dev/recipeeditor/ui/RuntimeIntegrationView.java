@@ -32,9 +32,11 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   private boolean reconnecting, automaticRecoveryUsed;
   private volatile boolean collectionPaused, collectionCancelled;
   private boolean collecting;
-  private boolean previewCatalogBound, validateNewCatalog, repairRequested;
+  private boolean previewCatalogBound, validateNewCatalog;
   private long previewCatalogRevision;
   private String lastRepairContext = "";
+  private static final String AUTO_REPAIR_PREFERENCE = "repairMissingPreviewsAfterConnecting";
+  private final java.util.prefs.Preferences previewPreferences = java.util.prefs.Preferences.userNodeForPackage(RuntimeIntegrationView.class);
   private final CheckBox autoRepair = new CheckBox("Repair missing previews after connecting");
   private final Label coverageStatus = new Label("Open a compatible Runtime Snapshot to measure preview coverage.");
   private final ProgressBar coverageProgress = new ProgressBar(0);
@@ -203,7 +205,9 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     coverageStatus.setWrapText(true);
     coverageProgress.setMaxWidth(Double.MAX_VALUE);
     coverageBreakdown.setEditable(false);
+    autoRepair.setSelected(previewPreferences.getBoolean(AUTO_REPAIR_PREFERENCE, true));
     autoRepair.selectedProperty().addListener((observable, previous, selected) -> {
+      previewPreferences.putBoolean(AUTO_REPAIR_PREFERENCE, selected);
       if (selected) {
         lastRepairContext = "";
         startPreviewWork();
@@ -230,9 +234,8 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     stop.setOnAction(event -> {
       collectionCancelled = true;
       collectionPaused = false;
-      repairRequested = false;
       interruptedMode = null;
-      autoRepair.setSelected(false);
+      lastRepairContext = previews.collectionContext().orElse("");
       setCollectionState(CollectionState.CANCELLED, "Saved previews retained");
       buttons();
     });
@@ -259,12 +262,13 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     if (closed || !previewCatalogBound) return;
     final var live = previews.collectionContext();
     if (live.isEmpty()) lastRepairContext = "";
-    if (busy || collecting || reconnecting || interruptedMode != null) return;
-    if ((repairRequested || autoRepair.isSelected()) && live.isPresent() && !live.get().equals(lastRepairContext)) {
+    if (busy || collecting || reconnecting) return;
+    if (autoRepair.isSelected() && (interruptedMode == null || interruptedMode == InventoryPreviewProvider.CollectionMode.MISSING)
+        && live.isPresent() && !live.get().equals(lastRepairContext)) {
       validateNewCatalog = false;
       automaticRecoveryUsed = false;
       startCollection(InventoryPreviewProvider.CollectionMode.MISSING);
-    } else if (validateNewCatalog) {
+    } else if (validateNewCatalog && interruptedMode == null) {
       validateNewCatalog = false;
       startCollection(InventoryPreviewProvider.CollectionMode.VALIDATE);
     }
@@ -311,15 +315,15 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         else if (failure == null) {
           showCoverage(report, true);
           setCollectionState(interruptedMode != null ? CollectionState.PAUSED :
-                  report.failed() + report.temporary() + report.corrupted() + report.unsupported() > 0 ? CollectionState.COMPLETED_WITH_ERRORS : CollectionState.COMPLETED,
+                  report.failed() + report.temporary() + report.corrupted() + report.unsupported() + report.incompatible() > 0 ? CollectionState.COMPLETED_WITH_ERRORS : CollectionState.COMPLETED,
               interruptedMode == null ? "" : "Connect a compatible client and use Resume");
         } else {
           final var cause = failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure;
           if (cause instanceof PreviewBatchException previewFailure && previewFailure.canResume()) {
             interruptedMode = mode;
-            repairRequested = false;
             setCollectionState(CollectionState.PAUSED, previewFailure.getMessage() + " · Saved previews retained");
-            if (!automaticRecoveryUsed && connection.status() == CompanionConnectionStatus.ERROR
+            if (autoRepair.isSelected() && mode == InventoryPreviewProvider.CollectionMode.MISSING
+                && !automaticRecoveryUsed && connection.status() == CompanionConnectionStatus.ERROR
                 && (previewFailure.kind() == PreviewBatchException.Kind.CONNECTION_LOST || previewFailure.kind() == PreviewBatchException.Kind.TIMEOUT))
               recoverConnection(mode, request, sessionAtStart, previewFailure.getMessage());
           } else setCollectionState(CollectionState.FAILED, cause.getMessage());
@@ -346,8 +350,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
           Thread.currentThread().interrupt();
           return false;
         } catch (ExecutionException | TimeoutException unavailable) {
-          logger.debug("Preview reconnect stopped: {}", unavailable.getClass().getSimpleName());
-          return false;
+          logger.debug("Preview reconnect attempt failed: {}", unavailable.getClass().getSimpleName());
         }
       }
       return false;
@@ -383,21 +386,24 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   }
 
   private void showCoverage(final InventoryPreviewProvider.CollectionProgress report, final boolean finished) {
-    final double fraction = report.registered() == 0 ? 1 : (double) report.cached() / report.registered();
+    final int renderable = report.registered() - report.notRenderable();
+    final double fraction = renderable == 0 ? 1 : (double) report.cached() / renderable;
     coverageProgress.setProgress(report.registered() == 0 ? 1 : (double) report.processed() / report.registered());
     final int pending = report.registered() - report.processed();
     coverageStatus.setText("Registries and recipes: available · Offline item previews: " + (fraction == 1 ? "COMPLETE" : "PARTIAL")
         + " (" + String.format(Locale.ROOT, "%.1f%%", 100 * fraction) + ")\n"
-        + report.defaults() + " registered items · " + report.variants() + " observed stack variants · " + report.registered() + " required previews · " + report.cached()
+        + report.defaults() + " registered items · " + report.variants() + " observed stack variants · " + renderable + " renderable targets · " + report.cached()
         + " ready · " + report.missing() + " missing · " + report.stale() + " stale · " + report.corrupted() + " corrupted · "
         + report.failed() + " failed · " + report.unsupported() + " unsupported · " + report.temporary() + " temporarily unavailable · "
-        + pending + " pending · " + report.localized() + " cached stack names\nFluid sprites: "
+        + report.incompatible() + " incompatible \u00b7 " + report.notRenderable() + " not renderable · " + pending + " pending · " + report.localized() + " cached stack names\nFluid sprites: "
         + report.fluidReady() + "/" + report.fluidTargets() + " ready");
     if (finished) {
       final var lines = new ArrayList<String>();
       new TreeMap<>(report.breakdown()).forEach((group, entry) -> lines.add(group + ": " + entry.ready() + "/" + entry.total()
           + " ready · " + entry.missing() + " missing · " + entry.failed() + " failed · " + entry.unsupported() + " unsupported"));
-      coverageBreakdown.setText(String.join("\n", lines));
+      coverageBreakdown.setText("Namespace and ownership are separate views of the same preview targets.\n"
+          + "Physical ownership uses archive metadata. Missing or ambiguous evidence is shown separately.\n\n"
+          + String.join("\n", lines));
     }
   }
 
@@ -481,7 +487,6 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     collectionCancelled = true;
     previewCatalogBound = false;
     validateNewCatalog = false;
-    repairRequested = false;
     interruptedMode = null;
     previewCatalogRevision++;
     setCollectionState(CollectionState.IDLE, "");
@@ -801,7 +806,6 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
             inspectSnapshot();
             return;
           }
-          repairRequested = true;
           if (selected != null) snapshotStatus.setText("Snapshot: AVAILABLE · " + result.getValue());
           else
             snapshotStatus.setText("Snapshot saved as portable evidence. Import a modpack for fingerprinted storage.");
