@@ -105,6 +105,10 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
     return companionVersion;
   }
 
+  public int protocolVersion() {
+    return connectionProtocol;
+  }
+
   public void addListener(final Consumer<CompanionConnectionStatus> listener) {
     listeners.add(listener);
   }

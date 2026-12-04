@@ -67,7 +67,12 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   private final Button installCompanion = new Button("Install Companion");
   private final Label bundledCompanion = new Label("Import a project to select a Companion.");
   private final CompanionArtifacts artifacts = new CompanionArtifacts();
+  private final CompanionInstallation installation = new CompanionInstallation();
+  private final javafx.animation.Timeline companionRefresh = new javafx.animation.Timeline();
   private CompanionArtifacts.Artifact selectedArtifact;
+  private CompanionInstallation.Status installationStatus;
+  private boolean checkingInstallation, restartRequired, installingCompanion;
+  private String installationFailure = "";
   private volatile ModpackDefinition pack;
   private volatile java.util.function.Supplier<dev.recipeeditor.exporters.ExportWorkspace> exportEvidence =
       dev.recipeeditor.exporters.ExportWorkspace::new;
@@ -133,6 +138,11 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     diagnostics.setEditable(false);
     offline.setOnAction(event -> openCached());
     refreshGregTech.setOnAction(event -> refreshGregTech());
+    companionRefresh.setCycleCount(javafx.animation.Animation.INDEFINITE);
+    companionRefresh.getKeyFrames().add(new javafx.animation.KeyFrame(javafx.util.Duration.seconds(3),
+        event -> refreshInstallation(false)));
+    visibleProperty().addListener((obs, before, visible) -> monitorInstallation());
+    sceneProperty().addListener((obs, before, scene) -> monitorInstallation());
     installCompanion.setOnAction(event -> installBundledCompanion());
     final var actions = new FlowPane(installCompanion, connect, disconnect, sync, refreshGregTech, cancel, load, offline, view);
     actions.getStyleClass().add("filter-row");
@@ -484,6 +494,9 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     busy = false;
     pack = selected;
     selectedArtifact = null;
+    installationStatus = null;
+    installationFailure = "";
+    checkingInstallation = restartRequired = installingCompanion = false;
     if (selected != null)
       session.setText(selected.gameDirectory().resolve("config/mre_companion/session.json").toString());
     resolveBundledCompanion(selected);
@@ -493,50 +506,120 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     else inspectSnapshot();
   }
 
+  private void monitorInstallation() {
+    if (getScene() == null || !isVisible()) companionRefresh.stop();
+    else {
+      refreshInstallation(false);
+      companionRefresh.playFromStart();
+    }
+  }
+
   private void resolveBundledCompanion(final ModpackDefinition selected) {
-    bundledCompanion.setText(selected == null ? "Import a project to select a Companion."
-        : selected.minecraftVersion().value() + " / " + selected.loader().type() + " · Looking for bundled Companion…");
-    if (selected == null) return;
+    bundledCompanion.setText(selected == null ? "Import a project to select a Companion." : "Inspecting Companion installation…");
+    refreshInstallation(true);
+  }
+
+  private record CompanionCheck(CompanionArtifacts.Artifact artifact, CompanionInstallation.Status status) {}
+
+  private void refreshInstallation(final boolean resolveArtifact) {
+    final var selected = pack;
+    if (closed || selected == null || checkingInstallation || installingCompanion) return;
+    final var cached = selectedArtifact;
+    checkingInstallation = true;
     CompletableFuture.supplyAsync(() -> {
       try {
-        return artifacts.discover(selected);
+        final var artifact = resolveArtifact || cached == null ? artifacts.discover(selected).orElse(null) : cached;
+        return new CompanionCheck(artifact, installation.inspect(selected, artifact));
       } catch (IOException invalid) {
         throw new CompletionException(invalid);
       }
     }, storage).whenComplete((found, failure) -> Platform.runLater(() -> {
       if (closed || pack != selected) return;
-      if (failure == null) selectedArtifact = found.orElse(null);
-      bundledCompanion.setText(failure != null ? "Bundled Companion verification failed: " + failure.getCause().getMessage()
-          : selectedArtifact == null ? "No bundled Companion for Minecraft " + selected.minecraftVersion().value() + " / " + selected.loader().type()
-          : "Compatible Companion: " + selectedArtifact.jar().getFileName());
+      checkingInstallation = false;
+      if (failure != null) {
+        installationStatus = null;
+        installationFailure = failure.getCause().getMessage();
+      } else {
+        if (installationStatus != null && !installationStatus.equals(found.status())) installationFailure = "";
+        selectedArtifact = found.artifact();
+        installationStatus = found.status();
+      }
       buttons();
     }));
+  }
+
+  private void companionButton() {
+    final var detected = installationStatus;
+    final var state = detected == null ? null : detected.state();
+    final String connected = switch (connection.status()) {
+      case CONNECTED, SYNCHRONIZING -> connection.companionVersion();
+      default -> "";
+    };
+    final String active = detected == null ? "" : detected.entries().stream().filter(row -> !row.disabled())
+        .map(CompanionInstallation.Installed::version).distinct().collect(java.util.stream.Collectors.joining(", "));
+    final boolean needRestart = restartRequired && state == CompanionInstallation.State.UP_TO_DATE
+        || !active.isBlank() && !connected.isBlank() && !active.equals(connected);
+    if (!active.isBlank() && active.equals(connected)) restartRequired = false;
+    final String label = installingCompanion
+        ? state == CompanionInstallation.State.UPDATE_AVAILABLE ? "Updating Companion…" : "Installing Companion…"
+        : needRestart && !active.equals(connected) ? "Restart Minecraft"
+        : state == null ? "Install Companion" : switch (state) {
+          case NOT_INSTALLED -> "Install Companion";
+          case UPDATE_AVAILABLE -> "Update Companion";
+          case UP_TO_DATE -> "Companion Up to Date";
+          case NEWER_VERSION_INSTALLED -> "Newer Companion Installed";
+          case DUPLICATE_INSTALLATION -> "Duplicate Companion";
+          case INCOMPATIBLE -> detected.canReplace() ? "Replace Companion" : "Incompatible Companion";
+          case UNSUPPORTED_PLATFORM -> "Companion Unavailable";
+        };
+    installCompanion.setText(label);
+    installCompanion.setDisable(busy || installingCompanion || detected == null || !(detected.writable() || detected.canReplace())
+        || connection.status() != CompanionConnectionStatus.DISCONNECTED);
+    final String detail = detected == null ? "" : detected.entries().stream().filter(row -> !row.disabled() && !row.compatible())
+        .map(CompanionInstallation.Installed::incompatibility).distinct().collect(java.util.stream.Collectors.joining(", "));
+    if (pack != null) bundledCompanion.setText(pack.minecraftVersion().value() + " / " + pack.loader().type()
+        + " " + pack.loader().version() + " · Bundled: " + (selectedArtifact == null ? "—" : selectedArtifact.companionVersion())
+        + " · Installed: " + (active.isBlank() ? "—" : active) + " · Connected: " + (connected.isBlank() ? "—" : connected)
+        + " · Protocol: " + (connected.isBlank() ? "—" : connection.protocolVersion())
+        + (needRestart && !active.equals(connected) ? " · Start or restart Minecraft" : "")
+        + (detected != null && detected.entries().stream().anyMatch(CompanionInstallation.Installed::disabled) ? " · Disabled JAR present" : "")
+        + (detail.isBlank() ? "" : " · " + detail)
+        + (installationFailure.isBlank() ? "" : " · Companion operation failed: " + installationFailure));
   }
 
   private void installBundledCompanion() {
     final var selected = pack;
     final var artifact = selectedArtifact;
-    if (selected == null || artifact == null) return;
+    final var current = installationStatus;
+    if (selected == null || artifact == null || current == null || !(current.writable() || current.canReplace())) return;
+    final String replacementReason = current.canReplace() ? current.entries().stream()
+        .filter(row -> !row.disabled()).findFirst().orElseThrow().incompatibility() + ". " : "";
     final var confirmation = new Alert(Alert.AlertType.CONFIRMATION,
-        "Install " + artifact.jar().getFileName() + " into " + selected.gameDirectory().resolve("mods")
-            + "? Close Minecraft before installing. An old Companion will be retained as a disabled backup.",
+        replacementReason + "Install " + artifact.jar().getFileName() + " into " + selected.gameDirectory().resolve("mods")
+            + "? Close Minecraft before installing. The previous Companion will be backed up outside mods.",
         ButtonType.OK, ButtonType.CANCEL);
     confirmation.setHeaderText("Confirm Minecraft is closed");
     confirmation.initOwner(getScene().getWindow());
     if (new UiTheme().apply(confirmation).showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
+    installingCompanion = true;
+    installationFailure = "";
     busy(true);
     CompletableFuture.supplyAsync(() -> {
       try {
         if (minecraftRunning()) throw new IOException("Close Minecraft before installing a Companion.");
-        return artifacts.install(selected, artifact);
+        return artifacts.install(selected, artifact, current.canReplace());
       } catch (IOException failure) {
         throw new CompletionException(failure);
       }
     }, storage).whenComplete((path, failure) -> Platform.runLater(() -> {
       if (closed || pack != selected) return;
+      installingCompanion = false;
+      if (failure != null) {
+        installationFailure = failure.getCause().getMessage();
+        logger.warn("Companion installation failed for {}", selected.gameDirectory(), failure);
+      } else restartRequired = true;
       busy(false);
-      if (failure != null) error(failure);
-      else bundledCompanion.setText("Installed " + path.getFileName() + " · Start Minecraft to connect");
+      refreshInstallation(true);
     }));
   }
 
@@ -852,7 +935,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
 
   private void buttons() {
     refreshGregTech.setDisable(busy || collecting || pack == null || !connection.gregTechRefreshAvailable());
-    installCompanion.setDisable(busy || selectedArtifact == null || connection.status() != CompanionConnectionStatus.DISCONNECTED);
+    companionButton();
     pause.setDisable(!collecting || collectionState == CollectionState.PAUSED || collectionCancelled);
     resume.setDisable(busy || reconnecting || !(collecting && collectionPaused || !collecting && interruptedMode != null && previews.canCollect()));
     stop.setDisable(collectionCancelled || !collecting && !reconnecting && interruptedMode == null);
@@ -893,6 +976,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     if (previewRequest != null) previewRequest.cancel(false);
     connection.disconnect();
     previewCollection.shutdownNow();
+    companionRefresh.stop();
     storage.shutdown();
   }
 }

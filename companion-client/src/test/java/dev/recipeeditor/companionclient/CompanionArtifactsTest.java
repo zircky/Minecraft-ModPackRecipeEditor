@@ -24,8 +24,8 @@ final class CompanionArtifactsTest {
   void selectsOnlyCompatibleArtifactAndRechecksBytesBeforeWriting() throws Exception {
     final var bundle = Files.createDirectory(root.resolve("bundle"));
     final var jar = Files.createDirectories(bundle.resolve("neoforge/1.21.1")).resolve("companion.jar");
-    final byte[] bytes = {80, 75, 3, 4};
-    Files.write(jar, bytes);
+    writeJar(jar, "0.1.0");
+    final byte[] bytes = Files.readAllBytes(jar);
     final var hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
     Files.writeString(bundle.resolve("companion-manifest.json"), """
         {"schemaVersion":1,"companions":[{"minecraftVersion":"1.21.1","loader":"NEOFORGE",
@@ -33,7 +33,7 @@ final class CompanionArtifactsTest {
           "javaVersion":21,"artifact":"neoforge/1.21.1/companion.jar","sha256":"%s"}]}
         """.formatted(hash));
     final var instance = Files.createDirectory(root.resolve("instance"));
-    final var mods = Files.createDirectory(instance.resolve("mods"));
+    final var mods = instance.resolve("mods");
     final var service = new CompanionArtifacts();
     assertTrue(service.select(bundle, project(instance, ModLoaderType.FORGE, "47.4.10")).isEmpty());
     assertTrue(service.select(bundle, project(instance, ModLoaderType.NEOFORGE, "21.1.267")).isEmpty());
@@ -45,6 +45,65 @@ final class CompanionArtifactsTest {
     assertFalse(Files.exists(mods.resolve("companion.jar")));
     Files.write(jar, bytes);
     assertArrayEquals(bytes, Files.readAllBytes(service.install(pack, artifact)));
+  }
+
+  @Test
+  void findsRenamedCompanionsAndUpdatesWithoutRemovingOtherMods() throws Exception {
+    final var mods = Files.createDirectory(root.resolve("mods"));
+    final var old = mods.resolve("renamed.jar");
+    final var disabled = mods.resolve("archive.jar.disabled");
+    writeJar(old, "0.1.0");
+    writeJar(disabled, "0.1.0");
+    final var replacement = root.resolve("new.jar");
+    writeJar(replacement, "0.2.0");
+    final var hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(replacement)));
+    final var artifact = new CompanionArtifacts.Artifact("0.2.0", replacement, hash);
+    final var pack = project(root, ModLoaderType.NEOFORGE, "21.1.268");
+    final var scanner = new CompanionInstallation();
+    assertEquals(CompanionInstallation.State.UPDATE_AVAILABLE, scanner.inspect(pack, artifact).state());
+    final var duplicate = mods.resolve("duplicate.jar");
+    Files.copy(old, duplicate);
+    assertEquals(CompanionInstallation.State.DUPLICATE_INSTALLATION, scanner.inspect(pack, artifact).state());
+    assertThrows(IOException.class, () -> new CompanionArtifacts().install(pack, artifact));
+    Files.delete(duplicate);
+    new CompanionArtifacts().install(pack, artifact);
+    assertEquals(CompanionInstallation.State.UP_TO_DATE, scanner.inspect(pack, artifact).state());
+    assertTrue(Files.exists(disabled));
+    assertFalse(Files.exists(old));
+    try (var backups = Files.list(root.resolve(".mre-companion-backups"))) {
+      assertEquals(1, backups.count());
+    }
+    assertEquals(CompanionInstallation.State.INCOMPATIBLE,
+        scanner.inspect(project(root, ModLoaderType.FORGE, "47.4.10"), artifact).state());
+    final var legacyArtifact = new CompanionArtifacts.Artifact("0.1.0", disabled, "");
+    assertEquals(CompanionInstallation.State.NEWER_VERSION_INSTALLED, scanner.inspect(pack, legacyArtifact).state());
+    assertThrows(IOException.class, () -> new CompanionArtifacts().install(pack, legacyArtifact));
+  }
+
+  private void writeJar(final Path path, final String version) throws IOException {
+    final var entries = java.util.Map.of("META-INF/neoforge.mods.toml", """
+        modLoader = "javafml"
+        loaderVersion = "[4,)"
+        license = "MIT"
+        [[mods]]
+        modId = "mre_companion"
+        version = "%s"
+        [[dependencies.mre_companion]]
+        modId = "minecraft"
+        type = "required"
+        versionRange = "[1.21.1]"
+        [[dependencies.mre_companion]]
+        modId = "neoforge"
+        type = "required"
+        versionRange = "[21.1.268,21.2)"
+        """.formatted(version), "dev/recipeeditor/companionprotocol/companion.properties", "protocolVersion=1");
+    try (var out = new java.util.zip.ZipOutputStream(Files.newOutputStream(path))) {
+      for (final var entry : entries.entrySet()) {
+        out.putNextEntry(new java.util.zip.ZipEntry(entry.getKey()));
+        out.write(entry.getValue().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        out.closeEntry();
+      }
+    }
   }
 
   private ModpackDefinition project(final Path instance, final ModLoaderType loader, final String version) {
