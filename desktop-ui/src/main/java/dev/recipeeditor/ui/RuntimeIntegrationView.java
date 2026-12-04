@@ -32,9 +32,11 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   private boolean reconnecting, automaticRecoveryUsed;
   private volatile boolean collectionPaused, collectionCancelled;
   private boolean collecting;
-  private boolean previewCatalogBound, validateNewCatalog, repairRequested;
+  private boolean previewCatalogBound, validateNewCatalog;
   private long previewCatalogRevision;
   private String lastRepairContext = "";
+  private static final String AUTO_REPAIR_PREFERENCE = "repairMissingPreviewsAfterConnecting";
+  private final java.util.prefs.Preferences previewPreferences = java.util.prefs.Preferences.userNodeForPackage(RuntimeIntegrationView.class);
   private final CheckBox autoRepair = new CheckBox("Repair missing previews after connecting");
   private final Label coverageStatus = new Label("Open a compatible Runtime Snapshot to measure preview coverage.");
   private final ProgressBar coverageProgress = new ProgressBar(0);
@@ -67,8 +69,18 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   private final Button installCompanion = new Button("Install Companion");
   private final Label bundledCompanion = new Label("Import a project to select a Companion.");
   private final CompanionArtifacts artifacts = new CompanionArtifacts();
+  private final CompanionInstallation installation = new CompanionInstallation();
+  private final javafx.animation.Timeline companionRefresh = new javafx.animation.Timeline();
   private CompanionArtifacts.Artifact selectedArtifact;
+  private CompanionInstallation.Status installationStatus;
+  private boolean checkingInstallation, restartRequired, installingCompanion;
+  private String installationFailure = "";
   private volatile ModpackDefinition pack;
+  private java.util.function.Consumer<ModpackDefinition> companionMetadataChanged = ignored -> {};
+
+  void onCompanionMetadataChanged(final java.util.function.Consumer<ModpackDefinition> listener) {
+    companionMetadataChanged = listener;
+  }
   private volatile java.util.function.Supplier<dev.recipeeditor.exporters.ExportWorkspace> exportEvidence =
       dev.recipeeditor.exporters.ExportWorkspace::new;
 
@@ -78,8 +90,13 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
 
   private ModpackFingerprint verifiedPreviousFingerprint(final ModpackDefinition selected, final ModpackFingerprint current)
       throws IOException {
+    final var legacy = ModpackFingerprint.legacy(selected, Map.of());
+    if (!legacy.equals(current) && java.nio.file.Files.isRegularFile(store.database(legacy))) return legacy;
     final var prior = exportEvidence.get().verifiedSnapshotBase(selected.gameDirectory());
-    return prior.isEmpty() ? current : ModpackFingerprint.calculate(selected, prior);
+    if (prior.isEmpty()) return current;
+    final var previous = ModpackFingerprint.calculate(selected, prior);
+    if (java.nio.file.Files.isRegularFile(store.database(previous))) return previous;
+    return ModpackFingerprint.legacy(selected, prior);
   }
   private long inspectionRevision;
   private CompletableFuture<?> previewRequest;
@@ -133,6 +150,11 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     diagnostics.setEditable(false);
     offline.setOnAction(event -> openCached());
     refreshGregTech.setOnAction(event -> refreshGregTech());
+    companionRefresh.setCycleCount(javafx.animation.Animation.INDEFINITE);
+    companionRefresh.getKeyFrames().add(new javafx.animation.KeyFrame(javafx.util.Duration.seconds(3),
+        event -> refreshInstallation(false)));
+    visibleProperty().addListener((obs, before, visible) -> monitorInstallation());
+    sceneProperty().addListener((obs, before, scene) -> monitorInstallation());
     installCompanion.setOnAction(event -> installBundledCompanion());
     final var actions = new FlowPane(installCompanion, connect, disconnect, sync, refreshGregTech, cancel, load, offline, view);
     actions.getStyleClass().add("filter-row");
@@ -183,7 +205,9 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     coverageStatus.setWrapText(true);
     coverageProgress.setMaxWidth(Double.MAX_VALUE);
     coverageBreakdown.setEditable(false);
+    autoRepair.setSelected(previewPreferences.getBoolean(AUTO_REPAIR_PREFERENCE, true));
     autoRepair.selectedProperty().addListener((observable, previous, selected) -> {
+      previewPreferences.putBoolean(AUTO_REPAIR_PREFERENCE, selected);
       if (selected) {
         lastRepairContext = "";
         startPreviewWork();
@@ -210,9 +234,8 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     stop.setOnAction(event -> {
       collectionCancelled = true;
       collectionPaused = false;
-      repairRequested = false;
       interruptedMode = null;
-      autoRepair.setSelected(false);
+      lastRepairContext = previews.collectionContext().orElse("");
       setCollectionState(CollectionState.CANCELLED, "Saved previews retained");
       buttons();
     });
@@ -239,12 +262,13 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     if (closed || !previewCatalogBound) return;
     final var live = previews.collectionContext();
     if (live.isEmpty()) lastRepairContext = "";
-    if (busy || collecting || reconnecting || interruptedMode != null) return;
-    if ((repairRequested || autoRepair.isSelected()) && live.isPresent() && !live.get().equals(lastRepairContext)) {
+    if (busy || collecting || reconnecting) return;
+    if (autoRepair.isSelected() && (interruptedMode == null || interruptedMode == InventoryPreviewProvider.CollectionMode.MISSING)
+        && live.isPresent() && !live.get().equals(lastRepairContext)) {
       validateNewCatalog = false;
       automaticRecoveryUsed = false;
       startCollection(InventoryPreviewProvider.CollectionMode.MISSING);
-    } else if (validateNewCatalog) {
+    } else if (validateNewCatalog && interruptedMode == null) {
       validateNewCatalog = false;
       startCollection(InventoryPreviewProvider.CollectionMode.VALIDATE);
     }
@@ -291,15 +315,15 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         else if (failure == null) {
           showCoverage(report, true);
           setCollectionState(interruptedMode != null ? CollectionState.PAUSED :
-                  report.failed() + report.temporary() + report.corrupted() + report.unsupported() > 0 ? CollectionState.COMPLETED_WITH_ERRORS : CollectionState.COMPLETED,
+                  report.failed() + report.temporary() + report.corrupted() + report.unsupported() + report.incompatible() > 0 ? CollectionState.COMPLETED_WITH_ERRORS : CollectionState.COMPLETED,
               interruptedMode == null ? "" : "Connect a compatible client and use Resume");
         } else {
           final var cause = failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure;
           if (cause instanceof PreviewBatchException previewFailure && previewFailure.canResume()) {
             interruptedMode = mode;
-            repairRequested = false;
             setCollectionState(CollectionState.PAUSED, previewFailure.getMessage() + " · Saved previews retained");
-            if (!automaticRecoveryUsed && connection.status() == CompanionConnectionStatus.ERROR
+            if (autoRepair.isSelected() && mode == InventoryPreviewProvider.CollectionMode.MISSING
+                && !automaticRecoveryUsed && connection.status() == CompanionConnectionStatus.ERROR
                 && (previewFailure.kind() == PreviewBatchException.Kind.CONNECTION_LOST || previewFailure.kind() == PreviewBatchException.Kind.TIMEOUT))
               recoverConnection(mode, request, sessionAtStart, previewFailure.getMessage());
           } else setCollectionState(CollectionState.FAILED, cause.getMessage());
@@ -326,8 +350,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
           Thread.currentThread().interrupt();
           return false;
         } catch (ExecutionException | TimeoutException unavailable) {
-          logger.debug("Preview reconnect stopped: {}", unavailable.getClass().getSimpleName());
-          return false;
+          logger.debug("Preview reconnect attempt failed: {}", unavailable.getClass().getSimpleName());
         }
       }
       return false;
@@ -363,21 +386,24 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   }
 
   private void showCoverage(final InventoryPreviewProvider.CollectionProgress report, final boolean finished) {
-    final double fraction = report.registered() == 0 ? 1 : (double) report.cached() / report.registered();
+    final int renderable = report.registered() - report.notRenderable();
+    final double fraction = renderable == 0 ? 1 : (double) report.cached() / renderable;
     coverageProgress.setProgress(report.registered() == 0 ? 1 : (double) report.processed() / report.registered());
     final int pending = report.registered() - report.processed();
     coverageStatus.setText("Registries and recipes: available · Offline item previews: " + (fraction == 1 ? "COMPLETE" : "PARTIAL")
         + " (" + String.format(Locale.ROOT, "%.1f%%", 100 * fraction) + ")\n"
-        + report.defaults() + " registered items · " + report.variants() + " observed stack variants · " + report.registered() + " required previews · " + report.cached()
+        + report.defaults() + " registered items · " + report.variants() + " observed stack variants · " + renderable + " renderable targets · " + report.cached()
         + " ready · " + report.missing() + " missing · " + report.stale() + " stale · " + report.corrupted() + " corrupted · "
         + report.failed() + " failed · " + report.unsupported() + " unsupported · " + report.temporary() + " temporarily unavailable · "
-        + pending + " pending · " + report.localized() + " cached stack names\nFluid sprites: "
+        + report.incompatible() + " incompatible \u00b7 " + report.notRenderable() + " not renderable · " + pending + " pending · " + report.localized() + " cached stack names\nFluid sprites: "
         + report.fluidReady() + "/" + report.fluidTargets() + " ready");
     if (finished) {
       final var lines = new ArrayList<String>();
       new TreeMap<>(report.breakdown()).forEach((group, entry) -> lines.add(group + ": " + entry.ready() + "/" + entry.total()
           + " ready · " + entry.missing() + " missing · " + entry.failed() + " failed · " + entry.unsupported() + " unsupported"));
-      coverageBreakdown.setText(String.join("\n", lines));
+      coverageBreakdown.setText("Namespace and ownership are separate views of the same preview targets.\n"
+          + "Physical ownership uses archive metadata. Missing or ambiguous evidence is shown separately.\n\n"
+          + String.join("\n", lines));
     }
   }
 
@@ -461,7 +487,6 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     collectionCancelled = true;
     previewCatalogBound = false;
     validateNewCatalog = false;
-    repairRequested = false;
     interruptedMode = null;
     previewCatalogRevision++;
     setCollectionState(CollectionState.IDLE, "");
@@ -484,6 +509,9 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     busy = false;
     pack = selected;
     selectedArtifact = null;
+    installationStatus = null;
+    installationFailure = "";
+    checkingInstallation = restartRequired = installingCompanion = false;
     if (selected != null)
       session.setText(selected.gameDirectory().resolve("config/mre_companion/session.json").toString());
     resolveBundledCompanion(selected);
@@ -493,50 +521,131 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     else inspectSnapshot();
   }
 
+  private void monitorInstallation() {
+    if (getScene() == null || !isVisible()) companionRefresh.stop();
+    else {
+      refreshInstallation(false);
+      companionRefresh.playFromStart();
+    }
+  }
+
   private void resolveBundledCompanion(final ModpackDefinition selected) {
-    bundledCompanion.setText(selected == null ? "Import a project to select a Companion."
-        : selected.minecraftVersion().value() + " / " + selected.loader().type() + " · Looking for bundled Companion…");
-    if (selected == null) return;
+    bundledCompanion.setText(selected == null ? "Import a project to select a Companion." : "Inspecting Companion installation…");
+    refreshInstallation(true);
+  }
+
+  private record CompanionCheck(CompanionArtifacts.Artifact artifact, CompanionInstallation.Status status, ModpackDefinition project) {}
+
+  private void refreshInstallation(final boolean resolveArtifact) {
+    final var selected = pack;
+    if (closed || selected == null || checkingInstallation || installingCompanion) return;
+    final var cached = selectedArtifact;
+    checkingInstallation = true;
     CompletableFuture.supplyAsync(() -> {
       try {
-        return artifacts.discover(selected);
+        final var artifact = resolveArtifact || cached == null ? artifacts.discover(selected).orElse(null) : cached;
+        final var installed = installation.inspect(selected, artifact);
+        return new CompanionCheck(artifact, installed, installation.synchronizeMetadata(selected, installed));
       } catch (IOException invalid) {
         throw new CompletionException(invalid);
       }
     }, storage).whenComplete((found, failure) -> Platform.runLater(() -> {
       if (closed || pack != selected) return;
-      if (failure == null) selectedArtifact = found.orElse(null);
-      bundledCompanion.setText(failure != null ? "Bundled Companion verification failed: " + failure.getCause().getMessage()
-          : selectedArtifact == null ? "No bundled Companion for Minecraft " + selected.minecraftVersion().value() + " / " + selected.loader().type()
-          : "Compatible Companion: " + selectedArtifact.jar().getFileName());
+      checkingInstallation = false;
+      if (failure != null) {
+        installationStatus = null;
+        installationFailure = failure.getCause().getMessage();
+      } else {
+        if (installationStatus != null && !installationStatus.equals(found.status())) installationFailure = "";
+        selectedArtifact = found.artifact();
+        installationStatus = found.status();
+        if (found.project() != selected && !busy) {
+          logger.info("Companion metadata synchronized for {}", selected.gameDirectory());
+          pack = found.project();
+          companionMetadataChanged.accept(found.project());
+        }
+      }
       buttons();
     }));
+  }
+
+  private void companionButton() {
+    final var detected = installationStatus;
+    final var state = detected == null ? null : detected.state();
+    final String connected = switch (connection.status()) {
+      case CONNECTED, SYNCHRONIZING -> connection.companionVersion();
+      default -> "";
+    };
+    final String active = detected == null ? "" : detected.entries().stream().filter(row -> !row.disabled())
+        .map(CompanionInstallation.Installed::version).distinct().collect(java.util.stream.Collectors.joining(", "));
+    final boolean needRestart = restartRequired && state == CompanionInstallation.State.UP_TO_DATE
+        || !active.isBlank() && !connected.isBlank() && !active.equals(connected);
+    if (!active.isBlank() && active.equals(connected)) restartRequired = false;
+    final String label = installingCompanion
+        ? state == CompanionInstallation.State.UPDATE_AVAILABLE ? "Updating Companion…" : "Installing Companion…"
+        : needRestart && !active.equals(connected) ? "Restart Minecraft"
+        : state == null ? "Install Companion" : switch (state) {
+          case NOT_INSTALLED -> "Install Companion";
+          case UPDATE_AVAILABLE -> "Update Companion";
+          case UP_TO_DATE -> "Companion Up to Date";
+          case NEWER_VERSION_INSTALLED -> "Newer Companion Installed";
+          case DUPLICATE_INSTALLATION -> "Duplicate Companion";
+          case INCOMPATIBLE -> detected.canReplace() ? "Replace Companion" : "Incompatible Companion";
+          case UNSUPPORTED_PLATFORM -> "Companion Unavailable";
+        };
+    installCompanion.setText(label);
+    installCompanion.setDisable(busy || installingCompanion || detected == null || !(detected.writable() || detected.canReplace())
+        || connection.status() != CompanionConnectionStatus.DISCONNECTED);
+    final String detail = detected == null ? "" : detected.entries().stream().filter(row -> !row.disabled() && !row.compatible())
+        .map(CompanionInstallation.Installed::incompatibility).distinct().collect(java.util.stream.Collectors.joining(", "));
+    if (pack != null) bundledCompanion.setText(pack.minecraftVersion().value() + " / " + pack.loader().type()
+        + " " + pack.loader().version() + " · Bundled: " + (selectedArtifact == null ? "—" : selectedArtifact.companionVersion())
+        + " · Installed: " + (active.isBlank() ? "—" : active) + " · Connected: " + (connected.isBlank() ? "—" : connected)
+        + " · Protocol: " + (connected.isBlank() ? "—" : connection.protocolVersion())
+        + (needRestart && !active.equals(connected) ? " · Start or restart Minecraft" : "")
+        + (detected != null && detected.entries().stream().anyMatch(CompanionInstallation.Installed::disabled) ? " · Disabled JAR present" : "")
+        + (detail.isBlank() ? "" : " · " + detail)
+        + (installationFailure.isBlank() ? "" : " · Companion operation failed: " + installationFailure));
   }
 
   private void installBundledCompanion() {
     final var selected = pack;
     final var artifact = selectedArtifact;
-    if (selected == null || artifact == null) return;
+    final var current = installationStatus;
+    if (selected == null || artifact == null || current == null || !(current.writable() || current.canReplace())) return;
+    final String replacementReason = current.canReplace() ? current.entries().stream()
+        .filter(row -> !row.disabled()).findFirst().orElseThrow().incompatibility() + ". " : "";
     final var confirmation = new Alert(Alert.AlertType.CONFIRMATION,
-        "Install " + artifact.jar().getFileName() + " into " + selected.gameDirectory().resolve("mods")
-            + "? Close Minecraft before installing. An old Companion will be retained as a disabled backup.",
+        replacementReason + "Install " + artifact.jar().getFileName() + " into " + selected.gameDirectory().resolve("mods")
+            + "? Close Minecraft before installing. The previous Companion will be backed up outside mods.",
         ButtonType.OK, ButtonType.CANCEL);
     confirmation.setHeaderText("Confirm Minecraft is closed");
     confirmation.initOwner(getScene().getWindow());
     if (new UiTheme().apply(confirmation).showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
+    installingCompanion = true;
+    installationFailure = "";
     busy(true);
     CompletableFuture.supplyAsync(() -> {
       try {
         if (minecraftRunning()) throw new IOException("Close Minecraft before installing a Companion.");
-        return artifacts.install(selected, artifact);
+        try {
+          lifecycle.retainLegacyBeforeCompanionUpdate(selected);
+        } catch (IOException unavailable) {
+          logger.warn("Legacy snapshot migration skipped; original cache retained", unavailable);
+        }
+        return artifacts.install(selected, artifact, current.canReplace());
       } catch (IOException failure) {
         throw new CompletionException(failure);
       }
     }, storage).whenComplete((path, failure) -> Platform.runLater(() -> {
       if (closed || pack != selected) return;
+      installingCompanion = false;
+      if (failure != null) {
+        installationFailure = failure.getCause().getMessage();
+        logger.warn("Companion installation failed for {}", selected.gameDirectory(), failure);
+      } else restartRequired = true;
       busy(false);
-      if (failure != null) error(failure);
-      else bundledCompanion.setText("Installed " + path.getFileName() + " · Start Minecraft to connect");
+      refreshInstallation(true);
     }));
   }
 
@@ -673,12 +782,20 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     final var selected = pack;
     final var previous = snapshot;
     final var previousFile = snapshotFile;
+    final var handshake = companionHandshake();
     final var fingerprint = selected == null ? CompletableFuture.<ModpackFingerprint>completedFuture(null)
-        : CompletableFuture.supplyAsync(() -> fingerprint(selected), storage);
+        : CompletableFuture.supplyAsync(() -> {
+          try {
+            lifecycle.verifyCompanion(selected, handshake.version(), handshake.protocol(), handshake.build());
+            return fingerprint(selected);
+          } catch (IOException invalid) {
+            throw new CompletionException(invalid);
+          }
+        }, storage);
     fingerprint.thenCompose(before -> {
           if (pack != selected) return CompletableFuture.failedFuture(new CancellationException("Project changed"));
           return connection.synchronize(stage -> showProgress(selected, stage))
-              .thenApplyAsync(data -> saveCollected(selected, before, retainPreviewScope(before, previousFile, previous, data)), storage);
+              .thenApplyAsync(data -> saveCollected(selected, before, retainPreviewScope(before, previousFile, previous, data), handshake), storage);
         })
         .whenComplete((result, error) -> Platform.runLater(() -> {
           if (closed || pack != selected) return;
@@ -689,7 +806,6 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
             inspectSnapshot();
             return;
           }
-          repairRequested = true;
           if (selected != null) snapshotStatus.setText("Snapshot: AVAILABLE · " + result.getValue());
           else
             snapshotStatus.setText("Snapshot saved as portable evidence. Import a modpack for fingerprinted storage.");
@@ -699,11 +815,14 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
 
   private RuntimeData.Snapshot retainPreviewScope(final ModpackFingerprint fingerprint, final Path previousFile,
                                                   final RuntimeData.Snapshot previous, final RuntimeData.Snapshot next) {
-    if (fingerprint == null || previous == null || !Objects.equals(previousFile, store.database(fingerprint)))
-      return next;
     final var notes = new ArrayList<String>(next.diagnostics());
-    notes.removeIf(note -> note.startsWith(RuntimeData.PREVIEW_SCOPE));
-    notes.add(RuntimeData.PREVIEW_SCOPE + previous.previewScopeId());
+    notes.removeIf(note -> note.startsWith(RuntimeData.PREVIEW_SCOPE) || note.startsWith(SnapshotLifecycle.PREVIOUS_PREVIEW_FINGERPRINT));
+    if (fingerprint != null && previous != null && Objects.equals(previousFile, store.database(fingerprint))) {
+      notes.add(RuntimeData.PREVIEW_SCOPE + previous.previewScopeId());
+      previous.diagnostics().stream().filter(note -> note.startsWith(SnapshotLifecycle.PREVIOUS_PREVIEW_FINGERPRINT))
+          .findFirst().ifPresent(notes::add);
+    }
+    if (notes.equals(next.diagnostics())) return next;
     return new RuntimeData.Snapshot(next.schemaVersion(), next.snapshotId(), next.complete(), next.environment(),
         next.registries(), next.tags(), next.recipes(), next.mods(), notes, next.materials());
   }
@@ -712,6 +831,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     final var selected = pack;
     final var previous = snapshot;
     final var path = snapshotFile;
+    final var handshake = companionHandshake();
     if (selected == null || !connection.gregTechRefreshAvailable()) return;
     busy(true);
     progress.setProgress(-1);
@@ -722,7 +842,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         }, storage).thenCompose(key -> {
           if (pack != selected) return CompletableFuture.failedFuture(new CancellationException("Project changed"));
           return connection.refreshGregTech(store.database(key).equals(path) ? previous : null, stage -> showProgress(selected, stage))
-              .thenApplyAsync(data -> saveCollected(selected, key, data), storage);
+              .thenApplyAsync(data -> saveCollected(selected, key, retainPreviewScope(key, path, previous, data), handshake), storage);
         })
         .whenComplete((result, failure) -> Platform.runLater(() -> {
           if (closed || pack != selected) return;
@@ -769,10 +889,16 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     }, storage).exceptionally(failure -> Map.of());
   }
 
+  private record CompanionHandshake(String version, int protocol, String build) {}
+
+  private CompanionHandshake companionHandshake() {
+    return new CompanionHandshake(connection.companionVersion(), connection.protocolVersion(), connection.companionBuild());
+  }
+
   private Map.Entry<RuntimeData.Snapshot, Path> saveCollected(final ModpackDefinition selected,
-                                                              final ModpackFingerprint before, final RuntimeData.Snapshot data) {
+      final ModpackFingerprint before, final RuntimeData.Snapshot data, final CompanionHandshake handshake) {
     try {
-      if (selected != null) return Map.entry(data, lifecycle.publish(selected, before, data));
+      if (selected != null) return Map.entry(data, lifecycle.publish(selected, before, data, handshake.protocol(), handshake.build()));
       final var path = ApplicationDirectories.current().snapshots().resolve(data.snapshotId() + ".mresnapshot");
       snapshots.save(path, data);
       return Map.entry(data, path);
@@ -852,7 +978,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
 
   private void buttons() {
     refreshGregTech.setDisable(busy || collecting || pack == null || !connection.gregTechRefreshAvailable());
-    installCompanion.setDisable(busy || selectedArtifact == null || connection.status() != CompanionConnectionStatus.DISCONNECTED);
+    companionButton();
     pause.setDisable(!collecting || collectionState == CollectionState.PAUSED || collectionCancelled);
     resume.setDisable(busy || reconnecting || !(collecting && collectionPaused || !collecting && interruptedMode != null && previews.canCollect()));
     stop.setDisable(collectionCancelled || !collecting && !reconnecting && interruptedMode == null);
@@ -873,9 +999,15 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   private void error(final Throwable failure) {
     logger.warn("Runtime operation failed; previous complete snapshot retained", failure);
     Throwable cause = failure;
-    while (cause.getCause() != null) cause = cause.getCause();
-    diagnostics.appendText("\n" + cause.getClass().getSimpleName() + ": " + cause.getMessage());
-    status.setText(connection.status() + " — synchronization failed/cancelled; previous complete snapshot retained");
+    while (cause.getCause() != null && !(cause instanceof SnapshotLifecycle.VerificationFailure)
+        && !(cause instanceof SqliteSnapshotStore.IncompatibleSchema)) cause = cause.getCause();
+    final String detail = cause.getMessage() == null ? "Runtime operation failed." : cause.getMessage();
+    final String code = cause instanceof SnapshotLifecycle.VerificationFailure invalid ? invalid.code()
+        : cause instanceof SqliteSnapshotStore.IncompatibleSchema ? "SNAPSHOT_SCHEMA_INCOMPATIBLE"
+        : detail.toLowerCase(Locale.ROOT).contains("protocol version") ? "COMPANION_PROTOCOL_INCOMPATIBLE"
+        : "";
+    diagnostics.appendText("\n" + (code.isEmpty() ? "" : code + " · ") + detail);
+    status.setText(detail + " Previous complete snapshot retained.");
   }
 
   private TableColumn<RuntimeData.Registry, String> column(final String name, final java.util.function.Function<RuntimeData.Registry, String> text, final int width) {
@@ -893,6 +1025,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     if (previewRequest != null) previewRequest.cancel(false);
     connection.disconnect();
     previewCollection.shutdownNow();
+    companionRefresh.stop();
     storage.shutdown();
   }
 }

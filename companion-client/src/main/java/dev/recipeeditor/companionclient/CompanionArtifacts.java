@@ -63,6 +63,7 @@ public final class CompanionArtifacts {
         if (!hash.equals(sha256(jar))) throw new IOException("Companion checksum mismatch");
         if (selected != null) throw new IOException("Multiple Companion artifacts match this project");
         selected = new Artifact(ProtocolCodec.required(row, "companionVersion"), jar, hash);
+        new CompanionInstallation().verifyArtifact(pack, selected);
       }
       return Optional.ofNullable(selected);
     } catch (RuntimeException invalid) {
@@ -77,14 +78,40 @@ public final class CompanionArtifacts {
   /**
    * An existing installation remains available under a non-loadable name if replacement succeeds.
    */
-  public Path install(final ModpackDefinition pack, final Artifact artifact) throws IOException {
+  public synchronized Path install(final ModpackDefinition pack, final Artifact artifact) throws IOException {
+    return install(pack, artifact, false);
+  }
+
+  public synchronized Path install(final ModpackDefinition pack, final Artifact artifact, final boolean replaceIncompatible)
+      throws IOException {
     final var target = pack.gameDirectory().resolve("mods").toAbsolutePath().normalize();
+    final var game = target.getParent();
+    if (!Files.isDirectory(game) || !game.equals(game.toRealPath())) throw new IOException("Unsafe project directory");
+    final var lockPath = game.resolve(".mre-companion-install.lock");
+    try (var channel = java.nio.channels.FileChannel.open(lockPath, java.nio.file.StandardOpenOption.CREATE,
+        java.nio.file.StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+         var lock = channel.tryLock()) {
+      if (lock == null) throw new IOException("Another Companion installation is in progress");
+      return installLocked(pack, artifact, target, game, replaceIncompatible);
+    } catch (java.nio.channels.OverlappingFileLockException busy) {
+      throw new IOException("Another Companion installation is in progress", busy);
+    }
+  }
+
+  private Path installLocked(final ModpackDefinition pack, final Artifact artifact, final Path target, final Path game,
+                             final boolean replaceIncompatible)
+      throws IOException {
+    if (!artifact.sha256().equals(sha256(artifact.jar()))) throw new IOException("Companion checksum mismatch");
+    final var detector = new CompanionInstallation();
+    detector.verifyArtifact(pack, artifact);
+    final var detected = detector.inspect(pack, artifact);
+    if (!detected.writable() && !(replaceIncompatible && detected.canReplace()))
+      throw new IOException("Companion installation not allowed: " + detected.state());
+    Files.createDirectories(target);
     if (!Files.isDirectory(target) || !target.toRealPath().equals(target))
       throw new IOException("Project mods folder is unavailable");
-    final var detected = pack.mods().stream().filter(mod -> mod.metadata().id().equals("mre_companion"))
-        .map(mod -> mod.sourceJar().toAbsolutePath().normalize()).distinct().toList();
-    if (detected.size() > 1) throw new IOException("Remove duplicate Companion mods manually before updating");
-    final var installed = detected.isEmpty() ? null : detected.getFirst();
+    final var installed = detected.entries().stream().filter(row -> !row.disabled()).map(CompanionInstallation.Installed::path)
+        .findFirst().orElse(null);
     if (installed != null && (!target.equals(installed.getParent()) || !installed.toRealPath().equals(installed)))
       throw new IOException("Unsafe installed Companion path");
     final var output = target.resolve(artifact.jar().getFileName());
@@ -92,17 +119,29 @@ public final class CompanionArtifacts {
       throw new IOException("Companion target already exists. Re-import the project before installing again.");
     final var temp = Files.createTempFile(target, ".mre-companion-", ".tmp");
     Path backup = null;
+    boolean published = false;
     try {
       Files.copy(artifact.jar(), temp, StandardCopyOption.REPLACE_EXISTING);
       if (!artifact.sha256().equals(sha256(temp))) throw new IOException("Companion checksum mismatch");
       if (installed != null) {
         if (artifact.sha256().equals(sha256(installed))) return installed;
-        backup = installed.resolveSibling(installed.getFileName() + "." + UUID.randomUUID() + ".disabled");
+        final var backups = game.resolve(".mre-companion-backups");
+        Files.createDirectories(backups);
+        if (!backups.equals(backups.toRealPath())) throw new IOException("Unsafe Companion backup directory");
+        backup = backups.resolve(installed.getFileName() + "." + UUID.randomUUID() + ".disabled");
         Files.move(installed, backup);
       }
       Files.move(temp, output);
+      published = true;
+      if (detector.inspect(pack, artifact).state() != CompanionInstallation.State.UP_TO_DATE)
+        throw new IOException("Installed Companion could not be verified");
       return output;
     } catch (IOException failure) {
+      if (published) try {
+        Files.delete(output);
+      } catch (IOException rollback) {
+        failure.addSuppressed(rollback);
+      }
       if (backup != null && Files.exists(backup)) {
         try {
           Files.move(backup, installed);

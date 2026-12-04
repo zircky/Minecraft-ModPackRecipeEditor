@@ -6,6 +6,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
 import net.neoforged.fml.ModList;
 
 import java.util.ArrayList;
@@ -24,6 +25,7 @@ final class GregTechRecipeTypeMetadata {
       fields.put("gt.machineVersion", mod.getModInfo().getVersion().toString());
       captureTiers(fields);
       captureChanceScale(fields);
+      captureCoils(fields);
     });
     shared = Map.copyOf(fields);
   }
@@ -112,6 +114,28 @@ final class GregTechRecipeTypeMetadata {
     }
     return null;
   }
+
+  private void captureCoils(final Map<String, String> fields) {
+    try {
+      final var api = Class.forName(API + "GTCEuAPI");
+      final var type = Class.forName(API + "block.ICoilType");
+      final var temperature = type.getMethod("getCoilTemperature");
+      final var coils = new ArrayList<Coil>();
+      final var registry = (Map<?, ?>) api.getField("HEATING_COILS").get(null);
+      for (final var entry : registry.entrySet()) {
+        if (entry.getValue() instanceof Supplier<?> supplier && supplier.get() instanceof Block block) {
+          final var id = BuiltInRegistries.BLOCK.getKey(block);
+          coils.add(new Coil(block.getName().getString(), (int) temperature.invoke(entry.getKey()), id.toString()));
+        }
+      }
+      coils.sort(java.util.Comparator.comparingInt(Coil::temperature).thenComparing(Coil::item));
+      if (!coils.isEmpty()) fields.put("gt.presentation.coils", ProtocolCodec.GSON.toJson(coils));
+    } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+      // Coil requirements remain unknown if the installed mod does not expose its registry.
+    }
+  }
+
+  private record Coil(String name, int temperature, String item) {}
 
   private record Tier(String name, long voltage, Integer rgb) {
   }

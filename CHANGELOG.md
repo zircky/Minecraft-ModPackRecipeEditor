@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.17.2-alpha — Unreleased
+
+### Fixed
+
+- Isolate NeoForge inventory foil buffers from the shared GUI vertex buffer and selectively retry failed GUI renders with Companion 0.2.1.
+- Preserve compatible offline previews when updating the NeoForge renderer and validate staged PNGs before replacing cache entries.
+- Keep empty stacks out of preview retries and ingredient selection. Report them separately from rendering failures.
+- Enable preview recovery by default, retain explicit choices, and bound retries for temporary queue pressure.
+- Show registry namespace and physical ownership as independent coverage views.
+- Use the client batched GUI model path for GTCEu cables and surface rocks. Recapture those families instead of enlarging incomplete images or using previous renderer fallbacks.
+- Recover opaque GTCEu cable and container faces that render RGB with zero alpha. Preserve transparent background and reuse unrelated previews.
+
+## 1.17.1-alpha — Unreleased
+
+### Fixed
+
+- Refresh Companion metadata from the current project's mods folder after installation or update. Validate the running build separately from content mods before publishing a runtime snapshot.
+- Keep the content fingerprint stable across Companion-only changes and reopen exact legacy fingerprints when available.
+
+## 1.17.0-alpha — Unreleased
+
+### Added
+
+- Detect installed Companion versions from mod metadata and show bundled, installed and connected versions in Runtime.
+- Verify project compatibility before an explicit install or update. Keep the previous JAR outside the active mods folder and restore it if the replacement fails.
+- Capture GregTech heating coils and active fluid texture hashes with NeoForge Companion 0.2.0.
+
+### Fixed
+
+- Persist fluid sprite samples for offline use and key previews by the captured visual metadata.
+
 ## 1.16.0-alpha — Unreleased
 
 ### Changed

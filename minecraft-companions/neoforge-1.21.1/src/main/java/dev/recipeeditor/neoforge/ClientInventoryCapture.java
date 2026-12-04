@@ -4,14 +4,31 @@ import com.mojang.blaze3d.pipeline.*;
 import com.mojang.blaze3d.platform.*;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import dev.recipeeditor.companionprotocol.*;
 import dev.recipeeditor.companionserver.ItemPreviewProvider;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ItemDisplayContext;
+import net.minecraft.client.resources.model.BakedModel;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.util.RandomSource;
+import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.neoforged.neoforge.client.RenderTypeHelper;
+import net.neoforged.neoforge.client.model.data.ModelData;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.math.Axis;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
@@ -41,7 +58,7 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
                      CompletableFuture<ItemPreviewResponse> result) {
   }
 
-  private record Capture(NativeImage pixels, ItemPreviewResponse.LocalizedName name) {
+  private record Capture(NativeImage pixels, ItemPreviewResponse.LocalizedName name, String diagnostic) {
   }
 
   private final ArrayBlockingQueue<Job> queue = new ArrayBlockingQueue<>(16);
@@ -204,7 +221,7 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
       }
       final var request = job.request();
       job.result().complete(new ItemPreviewResponse(request, "MINECRAFT_CLIENT_INVENTORY", "READY", capturedContext,
-          Base64.getEncoder().encodeToString(png), "GUI_ITEM_RENDERED -> PIXELS_READ -> PNG_ENCODED", capture.name()));
+          Base64.getEncoder().encodeToString(png), capture.diagnostic(), capture.name()));
       LOGGER.debug("Native item PNG encoded: {} variant {} at {} px, {} bytes", request.resourceId(), request.variant(), request.size(), png.length);
     } catch (Exception failure) {
       fail(job, capturedContext, "PNG_CAPTURE_FAILED", failure);
@@ -240,8 +257,17 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
 
     stack.setCount(1);
     final var name = localizedName(mc, stack);
-    if (mc.getItemRenderer().getModel(stack, mc.level, mc.player, 0) == mc.getModelManager().getMissingModel())
-      throw new CaptureFailure("MISSING_BAKED_ITEM_MODEL", null);
+    final var surfaceRock = stack.getItem() instanceof BlockItem blockItem
+        && stack.getItem().getClass().getName().equals("com.gregtechceu.gtceu.api.item.SurfaceRockBlockItem")
+        && request.variant().equals("default") ? blockItem : null;
+    final boolean cable = stack.getItem() instanceof BlockItem blockItem
+        && blockItem.getBlock().getClass().getName().equals("com.gregtechceu.gtceu.common.block.CableBlock");
+    final boolean opaqueItem = usesRgbOnlyTint(id, stack, cable);
+    final boolean inventoryBatch = cable || surfaceRock != null || opaqueItem;
+    final var model = inventoryBatch ? mc.getItemRenderer().getModel(stack, null, null, 0)
+        : mc.getItemRenderer().getModel(stack, mc.level, mc.player, 0);
+    final boolean hasItemModel = model != mc.getModelManager().getMissingModel();
+    if (!hasItemModel && surfaceRock == null) throw new CaptureFailure("MISSING_BAKED_ITEM_MODEL", null);
     final var colorMask = org.lwjgl.BufferUtils.createByteBuffer(4);
     GL11.glGetBooleanv(GL11.GL_COLOR_WRITEMASK, colorMask);
     final int[] viewport = new int[4];
@@ -287,18 +313,33 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
       RenderSystem.setProjectionMatrix(new Matrix4f().setOrtho(0, 16, 16, 0, -1000, 1000), VertexSorting.ORTHOGRAPHIC_Z);
       Lighting.setupFor3DItems();
       stage = "GUI_ITEM_RENDER_FAILED";
-      try (var vertices = new ByteBufferBuilder(2048)) {
-        final var graphics = new GuiGraphics(mc, MultiBufferSource.immediate(vertices));
-        graphics.renderItem(stack, 0, 0);
-        graphics.flush();
+      boolean itemRendered = hasItemModel;
+      if (hasItemModel) {
+        try {
+          if (inventoryBatch) renderBatchedItem(mc, stack, model, opaqueItem);
+          else renderGuiItem(mc, stack);
+        } catch (RuntimeException failure) {
+          if (surfaceRock == null) throw failure;
+          LOGGER.debug("Batched item render failed for {}; trying its placed block model", id, failure);
+          itemRendered = false;
+        }
       }
       stage = "PIXEL_READBACK_FAILED";
-      RenderSystem.activeTexture(GL13.GL_TEXTURE0);
-      RenderSystem.bindTexture(target.getColorTextureId());
-      pixels = new NativeImage(request.size(), request.size(), false);
-      pixels.downloadTexture(0, false);
-      pixels.flipY();
-      return new Capture(pixels, name);
+      if (itemRendered) pixels = readPixels(target, request.size());
+      if (surfaceRock != null && (pixels == null || !visible(pixels))) {
+        if (pixels != null) pixels.close();
+        pixels = null;
+        stage = "SURFACE_ROCK_MODEL_RENDER_FAILED";
+        target.clear(Minecraft.ON_OSX);
+        target.bindWrite(true);
+        renderSurfaceRock(mc, stack, surfaceRock);
+        stage = "PIXEL_READBACK_FAILED";
+        pixels = readPixels(target, request.size());
+        return new Capture(pixels, name, "GTCEU_SURFACE_ROCK_BLOCK_MODEL -> PIXELS_READ -> PNG_ENCODED");
+      }
+      return new Capture(pixels, name, opaqueItem ? "GTCEU_OPAQUE_RGB_TINT -> PIXELS_READ -> PNG_ENCODED"
+          : inventoryBatch ? "BATCHED_GUI_ITEM_MODEL -> PIXELS_READ -> PNG_ENCODED"
+          : "GUI_ITEM_RENDERED -> PIXELS_READ -> PNG_ENCODED");
     } catch (Exception | LinkageError failure) {
       if (pixels != null) pixels.close();
 
@@ -367,6 +408,107 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
       return new ItemPreviewResponse.LocalizedName(client.getLanguageManager().getSelected(), key, name);
     } catch (RuntimeException | LinkageError unavailable) {
       return null;
+    }
+  }
+
+  private boolean usesRgbOnlyTint(final ResourceLocation id, final ItemStack stack, final boolean cable) {
+    if (cable && stack.getHoverName().getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents translation
+        && translation.getKey().startsWith("tag_prefix.gtceu.cable_gt_")) return true;
+    if (!id.getNamespace().equals("gtceu")) return false;
+    final String itemClass = stack.getItem().getClass().getName();
+    return id.getPath().endsWith("_crate") && itemClass.equals("com.gregtechceu.gtceu.api.item.MetaMachineItem")
+        || id.getPath().endsWith("_drum") && itemClass.equals("com.gregtechceu.gtceu.common.item.DrumMachineItem");
+  }
+
+  private NativeImage readPixels(final TextureTarget target, final int size) {
+    RenderSystem.activeTexture(GL13.GL_TEXTURE0);
+    RenderSystem.bindTexture(target.getColorTextureId());
+    final var pixels = new NativeImage(size, size, false);
+    try {
+      pixels.downloadTexture(0, false);
+      pixels.flipY();
+      return pixels;
+    } catch (RuntimeException | Error failure) {
+      pixels.close();
+      throw failure;
+    }
+  }
+
+  private void renderSurfaceRock(final Minecraft client, final ItemStack stack, final BlockItem item) {
+    var state = item.getBlock().defaultBlockState();
+    if (state.hasProperty(BlockStateProperties.FACING)) state = state.setValue(BlockStateProperties.FACING, Direction.UP);
+    final var model = client.getBlockRenderer().getBlockModel(state);
+    if (model == client.getModelManager().getMissingModel()) return;
+
+    // The model lies near ground level. Center that plane in an orthographic inventory view.
+    final var pose = new PoseStack();
+    pose.translate(8, 8, 0);
+    pose.scale(13, -13, 13);
+    pose.mulPose(Axis.XP.rotationDegrees(45));
+    pose.mulPose(Axis.YP.rotationDegrees(45));
+    pose.translate(-0.5, 0, -0.5);
+    try (var vertices = new ByteBufferBuilder(2048)) {
+      final var buffers = MultiBufferSource.immediate(vertices);
+      final var faces = new ArrayList<>(List.of(Direction.values()));
+      faces.add(null);
+      for (final var layer : model.getRenderTypes(state, RandomSource.create(42), ModelData.EMPTY)) {
+        final var consumer = buffers.getBuffer(RenderTypeHelper.getEntityRenderType(layer, false));
+        for (final Direction face : faces) {
+          for (final var quad : model.getQuads(state, face, RandomSource.create(42), ModelData.EMPTY, layer)) {
+            final int color = quad.isTinted() ? client.getItemColors().getColor(stack, quad.getTintIndex()) : -1;
+            consumer.putBulkData(pose.last(), quad, ((color >> 16) & 255) / 255f, ((color >> 8) & 255) / 255f,
+                (color & 255) / 255f, 1f, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY);
+          }
+        }
+      }
+      buffers.endBatch();
+    }
+  }
+
+  private void renderBatchedItem(final Minecraft client, final ItemStack stack, final BakedModel model,
+                                 final boolean rgbOnlyTint) {
+    final var pose = new PoseStack();
+    pose.translate(8, 8, model.isGui3d() ? 150 : 100);
+    pose.scale(16, -16, 16);
+    final var layers = new java.util.LinkedHashMap<RenderType, ByteBufferBuilder>();
+    final var builders = new java.util.LinkedHashMap<RenderType, BufferBuilder>();
+    try {
+      final MultiBufferSource buffers = layer -> {
+        final var builder = builders.computeIfAbsent(layer, type -> {
+          final var backing = new ByteBufferBuilder(type.bufferSize());
+          layers.put(type, backing);
+          return new BufferBuilder(backing, type.mode(), type.format());
+        });
+        return rgbOnlyTint ? new OpaqueRgbTint(builder) : builder;
+      };
+      client.getItemRenderer().render(stack, ItemDisplayContext.GUI, false, pose, buffers,
+          LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, model);
+      for (final var entry : builders.entrySet()) {
+        final var layer = entry.getKey();
+        final var mesh = entry.getValue().build();
+        if (mesh == null) continue;
+        if (layer.mode() == VertexFormat.Mode.QUADS) mesh.sortQuads(layers.get(layer), VertexSorting.ORTHOGRAPHIC_Z);
+        layer.draw(mesh);
+      }
+    } finally {
+      layers.values().forEach(ByteBufferBuilder::close);
+    }
+  }
+
+  private void renderGuiItem(final Minecraft client, final ItemStack stack) {
+    final var foilBuffers = new java.util.LinkedHashMap<RenderType, ByteBufferBuilder>();
+    try (var vertices = new ByteBufferBuilder(2048)) {
+      // ItemRenderer writes to the base and foil consumers together. Switching
+      // shared render types would finish one consumer before it is written to.
+      for (final var layer : List.of(RenderType.armorEntityGlint(), RenderType.glint(),
+          RenderType.glintTranslucent(), RenderType.entityGlint(), RenderType.entityGlintDirect())) {
+        foilBuffers.put(layer, new ByteBufferBuilder(layer.bufferSize()));
+      }
+      final var graphics = new GuiGraphics(client, MultiBufferSource.immediateWithBuffers(foilBuffers, vertices));
+      graphics.renderItem(stack, 0, 0);
+      graphics.flush();
+    } finally {
+      foilBuffers.values().forEach(ByteBufferBuilder::close);
     }
   }
 

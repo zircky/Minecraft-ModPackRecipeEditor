@@ -25,7 +25,17 @@ allprojects {
 }
 
 subprojects {
+
     apply(plugin = "java-library")
+    apply(plugin = "jacoco")
+
+    tasks.withType<JacocoReport>().configureEach {
+        reports {
+            html.required.set(true)
+            xml.required.set(true)
+        }
+    }
+
     extensions.configure<JavaPluginExtension> {
         toolchain { languageVersion.set(JavaLanguageVersion.of(21)) }
     }
