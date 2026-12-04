@@ -75,6 +75,28 @@ public final class CompanionInstallation {
       throw new IOException("Companion JAR metadata does not match the project or catalog");
   }
 
+  public synchronized ModpackDefinition synchronizeMetadata(final ModpackDefinition pack, final Status status) throws IOException {
+    final var active = status.entries().stream().filter(row -> !row.disabled()).toList();
+    if (active.size() > 1 || active.stream().anyMatch(row -> !row.compatible())) return pack;
+    final var imported = pack.jars().stream().filter(jar -> !jar.mods().isEmpty()
+        && jar.mods().stream().allMatch(mod -> mod.metadata().id().equals("mre_companion"))).toList();
+    if (imported.size() == active.size() && (active.isEmpty() || imported.getFirst().mods().stream().anyMatch(mod ->
+        mod.sourceJar().toAbsolutePath().normalize().equals(active.getFirst().path())
+            && mod.metadata().version().equals(active.getFirst().version())))) return pack;
+    final var jars = new ArrayList<>(pack.jars());
+    jars.removeAll(imported);
+    if (!active.isEmpty()) {
+      final var path = active.getFirst().path();
+      final var scanned = scanner.scan(path.getParent(), path, new ModScanner.ReadBudget(2 * 1024 * 1024));
+      if (scanned.mods().size() != 1 || !scanned.mods().getFirst().metadata().id().equals("mre_companion")
+          || !scanned.mods().getFirst().metadata().version().equals(active.getFirst().version()))
+        throw new IOException("Companion changed while refreshing project metadata. Retry.");
+      jars.add(scanned);
+    }
+    return new ModpackDefinition(pack.selectedDirectory(), pack.gameDirectory(), pack.structure(),
+        pack.minecraftVersion(), pack.loader(), jars);
+  }
+
   private Evidence evidence(final Path root, final Path file) throws IOException {
     final var attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
     final var stamp = new Stamp(attrs.size(), attrs.lastModifiedTime(), attrs.fileKey());

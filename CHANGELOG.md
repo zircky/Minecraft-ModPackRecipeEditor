@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.17.1-alpha — Unreleased
+
+### Fixed
+
+- Refresh Companion metadata from the current project's mods folder after installation or update. Validate the running build separately from content mods before publishing a runtime snapshot.
+- Keep the content fingerprint stable across Companion-only changes and reopen exact legacy fingerprints when available.
+
 ## 1.17.0-alpha — Unreleased
 
 ### Added

@@ -80,6 +80,63 @@ final class CompanionArtifactsTest {
     assertThrows(IOException.class, () -> new CompanionArtifacts().install(pack, legacyArtifact));
   }
 
+  @Test
+  void publishesAfterInstallationAndUpdateButRejectsTheOldProcessAndContentChanges() throws Exception {
+    final var pack = project(root, ModLoaderType.NEOFORGE, "21.1.268");
+    final var detector = new CompanionInstallation();
+    final var store = new SqliteSnapshotStore(root.resolve("cache"));
+    final var lifecycle = new SnapshotLifecycle(store);
+    final var before = ModpackFingerprint.calculate(pack);
+    final var mods = Files.createDirectory(root.resolve("mods"));
+    final var jar = mods.resolve("renamed.jar");
+    writeJar(jar, "0.1.0");
+    final var old = detector.synchronizeMetadata(pack, detector.inspect(pack, null));
+    assertEquals("0.1.0", old.mods().getFirst().metadata().version());
+    assertEquals(before, ModpackFingerprint.calculate(old));
+    final var legacy = ModpackFingerprint.legacy(old, java.util.Map.of());
+    assertNotEquals(before, legacy);
+    final var oldSnapshot = snapshot("before", "0.1.0", "8");
+    store.save(legacy, oldSnapshot);
+    lifecycle.retainLegacyBeforeCompanionUpdate(old);
+    assertTrue(store.loadLatest(before).orElseThrow().diagnostics()
+        .contains(SnapshotLifecycle.PREVIOUS_PREVIEW_FINGERPRINT + legacy.value()));
+    assertEquals(oldSnapshot, store.loadLatest(legacy).orElseThrow());
+    lifecycle.publish(pack, before, oldSnapshot, 1, ModpackFingerprint.hashFile(jar));
+    final String oldHash = ModpackFingerprint.hashFile(jar);
+    writeJar(jar, "0.2.0");
+    final var updated = detector.synchronizeMetadata(old, detector.inspect(old, null));
+    assertEquals("0.2.0", updated.mods().getFirst().metadata().version());
+    assertEquals(before, ModpackFingerprint.calculate(updated));
+    assertEquals("COMPANION_RESTART_REQUIRED", assertThrows(SnapshotLifecycle.VerificationFailure.class,
+        () -> lifecycle.publish(old, before, oldSnapshot, 1, oldHash)).code());
+    final var current = snapshot("after", "0.2.0", "8");
+    assertEquals("COMPANION_RESTART_REQUIRED", assertThrows(SnapshotLifecycle.VerificationFailure.class,
+        () -> lifecycle.publish(old, before, current, 1, oldHash)).code());
+    assertEquals("COMPANION_PROTOCOL_INCOMPATIBLE", assertThrows(SnapshotLifecycle.VerificationFailure.class,
+        () -> lifecycle.publish(old, before, current, 2, "")).code());
+    assertEquals(oldSnapshot, store.loadLatest(before).orElseThrow());
+    lifecycle.publish(old, before, current, 1, ModpackFingerprint.hashFile(jar));
+    assertEquals(current, store.loadLatest(before).orElseThrow());
+    lifecycle.publish(updated, before, current, 1, ModpackFingerprint.hashFile(jar));
+    final var other = Files.createDirectory(root.resolve("other"));
+    assertTrue(detector.synchronizeMetadata(project(other, ModLoaderType.NEOFORGE, "21.1.268"),
+        detector.inspect(project(other, ModLoaderType.NEOFORGE, "21.1.268"), null)).mods().isEmpty());
+    assertEquals("CONTENT_ENVIRONMENT_MISMATCH", assertThrows(SnapshotLifecycle.VerificationFailure.class,
+        () -> lifecycle.publish(updated, before, new dev.recipeeditor.companionprotocol.RuntimeData.Snapshot(
+            1, "wrong", true, new dev.recipeeditor.companionprotocol.RuntimeData.Environment("local", other.toString(),
+            "1.21.1", "NEOFORGE", "21.1.268", "0.2.0", 1, "2026-12-04"), List.of(), List.of(),
+            List.of(), List.of(), List.of()), 1, "")).code());
+  }
+
+  private dev.recipeeditor.companionprotocol.RuntimeData.Snapshot snapshot(final String id, final String version,
+                                                                           final String gt) {
+    return new dev.recipeeditor.companionprotocol.RuntimeData.Snapshot(1, id, true,
+        new dev.recipeeditor.companionprotocol.RuntimeData.Environment("local", root.toString(), "1.21.1",
+            "NEOFORGE", "21.1.268", version, 1, "2026-12-04"), List.of(), List.of(), List.of(),
+        List.of(new dev.recipeeditor.companionprotocol.RuntimeData.Mod("mre_companion", version, "Companion"),
+            new dev.recipeeditor.companionprotocol.RuntimeData.Mod("gtceu", gt, "GregTech")), List.of());
+  }
+
   private void writeJar(final Path path, final String version) throws IOException {
     final var entries = java.util.Map.of("META-INF/neoforge.mods.toml", """
         modLoader = "javafml"

@@ -74,6 +74,11 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   private boolean checkingInstallation, restartRequired, installingCompanion;
   private String installationFailure = "";
   private volatile ModpackDefinition pack;
+  private java.util.function.Consumer<ModpackDefinition> companionMetadataChanged = ignored -> {};
+
+  void onCompanionMetadataChanged(final java.util.function.Consumer<ModpackDefinition> listener) {
+    companionMetadataChanged = listener;
+  }
   private volatile java.util.function.Supplier<dev.recipeeditor.exporters.ExportWorkspace> exportEvidence =
       dev.recipeeditor.exporters.ExportWorkspace::new;
 
@@ -83,8 +88,13 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
 
   private ModpackFingerprint verifiedPreviousFingerprint(final ModpackDefinition selected, final ModpackFingerprint current)
       throws IOException {
+    final var legacy = ModpackFingerprint.legacy(selected, Map.of());
+    if (!legacy.equals(current) && java.nio.file.Files.isRegularFile(store.database(legacy))) return legacy;
     final var prior = exportEvidence.get().verifiedSnapshotBase(selected.gameDirectory());
-    return prior.isEmpty() ? current : ModpackFingerprint.calculate(selected, prior);
+    if (prior.isEmpty()) return current;
+    final var previous = ModpackFingerprint.calculate(selected, prior);
+    if (java.nio.file.Files.isRegularFile(store.database(previous))) return previous;
+    return ModpackFingerprint.legacy(selected, prior);
   }
   private long inspectionRevision;
   private CompletableFuture<?> previewRequest;
@@ -519,7 +529,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     refreshInstallation(true);
   }
 
-  private record CompanionCheck(CompanionArtifacts.Artifact artifact, CompanionInstallation.Status status) {}
+  private record CompanionCheck(CompanionArtifacts.Artifact artifact, CompanionInstallation.Status status, ModpackDefinition project) {}
 
   private void refreshInstallation(final boolean resolveArtifact) {
     final var selected = pack;
@@ -529,7 +539,8 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     CompletableFuture.supplyAsync(() -> {
       try {
         final var artifact = resolveArtifact || cached == null ? artifacts.discover(selected).orElse(null) : cached;
-        return new CompanionCheck(artifact, installation.inspect(selected, artifact));
+        final var installed = installation.inspect(selected, artifact);
+        return new CompanionCheck(artifact, installed, installation.synchronizeMetadata(selected, installed));
       } catch (IOException invalid) {
         throw new CompletionException(invalid);
       }
@@ -543,6 +554,11 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         if (installationStatus != null && !installationStatus.equals(found.status())) installationFailure = "";
         selectedArtifact = found.artifact();
         installationStatus = found.status();
+        if (found.project() != selected && !busy) {
+          logger.info("Companion metadata synchronized for {}", selected.gameDirectory());
+          pack = found.project();
+          companionMetadataChanged.accept(found.project());
+        }
       }
       buttons();
     }));
@@ -607,6 +623,11 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     CompletableFuture.supplyAsync(() -> {
       try {
         if (minecraftRunning()) throw new IOException("Close Minecraft before installing a Companion.");
+        try {
+          lifecycle.retainLegacyBeforeCompanionUpdate(selected);
+        } catch (IOException unavailable) {
+          logger.warn("Legacy snapshot migration skipped; original cache retained", unavailable);
+        }
         return artifacts.install(selected, artifact, current.canReplace());
       } catch (IOException failure) {
         throw new CompletionException(failure);
@@ -756,12 +777,20 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     final var selected = pack;
     final var previous = snapshot;
     final var previousFile = snapshotFile;
+    final var handshake = companionHandshake();
     final var fingerprint = selected == null ? CompletableFuture.<ModpackFingerprint>completedFuture(null)
-        : CompletableFuture.supplyAsync(() -> fingerprint(selected), storage);
+        : CompletableFuture.supplyAsync(() -> {
+          try {
+            lifecycle.verifyCompanion(selected, handshake.version(), handshake.protocol(), handshake.build());
+            return fingerprint(selected);
+          } catch (IOException invalid) {
+            throw new CompletionException(invalid);
+          }
+        }, storage);
     fingerprint.thenCompose(before -> {
           if (pack != selected) return CompletableFuture.failedFuture(new CancellationException("Project changed"));
           return connection.synchronize(stage -> showProgress(selected, stage))
-              .thenApplyAsync(data -> saveCollected(selected, before, retainPreviewScope(before, previousFile, previous, data)), storage);
+              .thenApplyAsync(data -> saveCollected(selected, before, retainPreviewScope(before, previousFile, previous, data), handshake), storage);
         })
         .whenComplete((result, error) -> Platform.runLater(() -> {
           if (closed || pack != selected) return;
@@ -782,11 +811,14 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
 
   private RuntimeData.Snapshot retainPreviewScope(final ModpackFingerprint fingerprint, final Path previousFile,
                                                   final RuntimeData.Snapshot previous, final RuntimeData.Snapshot next) {
-    if (fingerprint == null || previous == null || !Objects.equals(previousFile, store.database(fingerprint)))
-      return next;
     final var notes = new ArrayList<String>(next.diagnostics());
-    notes.removeIf(note -> note.startsWith(RuntimeData.PREVIEW_SCOPE));
-    notes.add(RuntimeData.PREVIEW_SCOPE + previous.previewScopeId());
+    notes.removeIf(note -> note.startsWith(RuntimeData.PREVIEW_SCOPE) || note.startsWith(SnapshotLifecycle.PREVIOUS_PREVIEW_FINGERPRINT));
+    if (fingerprint != null && previous != null && Objects.equals(previousFile, store.database(fingerprint))) {
+      notes.add(RuntimeData.PREVIEW_SCOPE + previous.previewScopeId());
+      previous.diagnostics().stream().filter(note -> note.startsWith(SnapshotLifecycle.PREVIOUS_PREVIEW_FINGERPRINT))
+          .findFirst().ifPresent(notes::add);
+    }
+    if (notes.equals(next.diagnostics())) return next;
     return new RuntimeData.Snapshot(next.schemaVersion(), next.snapshotId(), next.complete(), next.environment(),
         next.registries(), next.tags(), next.recipes(), next.mods(), notes, next.materials());
   }
@@ -795,6 +827,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     final var selected = pack;
     final var previous = snapshot;
     final var path = snapshotFile;
+    final var handshake = companionHandshake();
     if (selected == null || !connection.gregTechRefreshAvailable()) return;
     busy(true);
     progress.setProgress(-1);
@@ -805,7 +838,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         }, storage).thenCompose(key -> {
           if (pack != selected) return CompletableFuture.failedFuture(new CancellationException("Project changed"));
           return connection.refreshGregTech(store.database(key).equals(path) ? previous : null, stage -> showProgress(selected, stage))
-              .thenApplyAsync(data -> saveCollected(selected, key, data), storage);
+              .thenApplyAsync(data -> saveCollected(selected, key, retainPreviewScope(key, path, previous, data), handshake), storage);
         })
         .whenComplete((result, failure) -> Platform.runLater(() -> {
           if (closed || pack != selected) return;
@@ -852,10 +885,16 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     }, storage).exceptionally(failure -> Map.of());
   }
 
+  private record CompanionHandshake(String version, int protocol, String build) {}
+
+  private CompanionHandshake companionHandshake() {
+    return new CompanionHandshake(connection.companionVersion(), connection.protocolVersion(), connection.companionBuild());
+  }
+
   private Map.Entry<RuntimeData.Snapshot, Path> saveCollected(final ModpackDefinition selected,
-                                                              final ModpackFingerprint before, final RuntimeData.Snapshot data) {
+      final ModpackFingerprint before, final RuntimeData.Snapshot data, final CompanionHandshake handshake) {
     try {
-      if (selected != null) return Map.entry(data, lifecycle.publish(selected, before, data));
+      if (selected != null) return Map.entry(data, lifecycle.publish(selected, before, data, handshake.protocol(), handshake.build()));
       final var path = ApplicationDirectories.current().snapshots().resolve(data.snapshotId() + ".mresnapshot");
       snapshots.save(path, data);
       return Map.entry(data, path);
@@ -956,9 +995,15 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   private void error(final Throwable failure) {
     logger.warn("Runtime operation failed; previous complete snapshot retained", failure);
     Throwable cause = failure;
-    while (cause.getCause() != null) cause = cause.getCause();
-    diagnostics.appendText("\n" + cause.getClass().getSimpleName() + ": " + cause.getMessage());
-    status.setText(connection.status() + " — synchronization failed/cancelled; previous complete snapshot retained");
+    while (cause.getCause() != null && !(cause instanceof SnapshotLifecycle.VerificationFailure)
+        && !(cause instanceof SqliteSnapshotStore.IncompatibleSchema)) cause = cause.getCause();
+    final String detail = cause.getMessage() == null ? "Runtime operation failed." : cause.getMessage();
+    final String code = cause instanceof SnapshotLifecycle.VerificationFailure invalid ? invalid.code()
+        : cause instanceof SqliteSnapshotStore.IncompatibleSchema ? "SNAPSHOT_SCHEMA_INCOMPATIBLE"
+        : detail.toLowerCase(Locale.ROOT).contains("protocol version") ? "COMPANION_PROTOCOL_INCOMPATIBLE"
+        : "";
+    diagnostics.appendText("\n" + (code.isEmpty() ? "" : code + " · ") + detail);
+    status.setText(detail + " Previous complete snapshot retained.");
   }
 
   private TableColumn<RuntimeData.Registry, String> column(final String name, final java.util.function.Function<RuntimeData.Registry, String> text, final int width) {

@@ -354,7 +354,7 @@ public final class SqliteSnapshotStore {
     }
   }
 
-  static final class IncompatibleSchema extends IOException {
+  public static final class IncompatibleSchema extends IOException {
     IncompatibleSchema(final String message) {
       super(message);
     }

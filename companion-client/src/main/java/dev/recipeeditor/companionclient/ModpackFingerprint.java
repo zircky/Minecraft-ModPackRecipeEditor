@@ -30,13 +30,22 @@ public record ModpackFingerprint(String value) {
   }
 
   public static ModpackFingerprint calculate(final ModpackDefinition pack, final Map<String, String> previousScripts) throws IOException {
+    return calculate(pack, previousScripts, false);
+  }
+
+  public static ModpackFingerprint legacy(final ModpackDefinition pack, final Map<String, String> previousScripts) throws IOException {
+    return calculate(pack, previousScripts, true);
+  }
+
+  private static ModpackFingerprint calculate(final ModpackDefinition pack, final Map<String, String> previousScripts,
+                                              final boolean legacy) throws IOException {
     final Path root = pack.gameDirectory().toRealPath();
     final var digest = sha256();
     field(digest, "mre-modpack-v1");
     field(digest, pack.minecraftVersion().value());
     field(digest, pack.loader().type().name());
     field(digest, pack.loader().version());
-    final var mods = pack.mods().stream().map(mod -> mod.metadata())
+    final var mods = pack.mods().stream().filter(mod -> legacy || !mod.metadata().id().equals("mre_companion")).map(mod -> mod.metadata())
         .sorted(Comparator.comparing(dev.recipeeditor.core.importing.ModMetadata::id)
             .thenComparing(dev.recipeeditor.core.importing.ModMetadata::version)).toList();
     field(digest, Integer.toString(mods.size()));
@@ -47,6 +56,11 @@ public record ModpackFingerprint(String value) {
 
     final var files = new TreeMap<String, Path>();
     for (final String input : INPUTS) collect(root, root.resolve(input), files);
+    if (!legacy) {
+      final var installed = new CompanionInstallation().inspect(pack, null);
+      for (final var entry : installed.entries()) if (entry.exclusive())
+        files.remove(root.relativize(entry.path()).toString().replace('\\', '/'));
+    }
     final Path saves = root.resolve("saves");
     if (Files.exists(saves, LinkOption.NOFOLLOW_LINKS)) {
       rejectLink(saves);

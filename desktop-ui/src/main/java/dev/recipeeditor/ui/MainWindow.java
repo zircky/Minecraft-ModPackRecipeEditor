@@ -78,6 +78,12 @@ public final class MainWindow {
 
   public MainWindow(final ApplicationInfo info, final ModpackImportService importer, final StaticAnalysisService analyzer, final TextureResourceService textures, final ProjectPersistence persistence, final java.util.function.BiFunction<DiscoveryResult, RecipeFormatAdapter, RecipeEditorService> editorFactory, final RecipeExportService exports, final java.util.function.Consumer<Path> openDirectory, final CompanionConnectionService connection, final RuntimeSnapshotService snapshots) {
     this.runtime = new RuntimeIntegrationView(connection, snapshots, this::applyRuntime);
+    runtime.onCompanionMetadataChanged(pack -> {
+      if (imported == null || !imported.modpack().gameDirectory().equals(pack.gameDirectory())) return;
+      imported = new ModpackImportResult(pack, imported.diagnostics());
+      catalog.show(imported);
+      if (recipes != null) recipes.creationPack(pack);
+    });
     final java.util.function.Consumer<dev.recipeeditor.companionclient.CompanionConnectionStatus> connectionStatus =
         value -> Platform.runLater(() -> runtimeStatus.setText(switch (value) {
           case CONNECTED -> "Connected";
@@ -734,6 +740,7 @@ public final class MainWindow {
       final var actualVersions = snapshot.mods().stream().collect(java.util.stream.Collectors.toMap(dev.recipeeditor.companionprotocol.RuntimeData.Mod::id, dev.recipeeditor.companionprotocol.RuntimeData.Mod::version));
       for (final var mod : pack.mods()) {
         final var metadata = mod.metadata();
+        if (metadata.id().equals("mre_companion")) continue;
         final String version = metadata.version();
         if (!version.equals("UNKNOWN") && !version.contains("${") && !version.equals(actualVersions.get(metadata.id())))
           throw new IllegalArgumentException("Runtime mod list differs from imported metadata: " + metadata.id() + ". Re-import the matching running instance.");
@@ -754,7 +761,7 @@ public final class MainWindow {
           exportEvidence(projectFile));
       performance.debug("Runtime recipe normalization and indexing: recipes={}, elapsedMs={}", snapshot.recipes().size(),
           java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - normalizationStarted));
-      final String fingerprint = previewFingerprint(pack, file);
+      final String fingerprint = previewFingerprint(pack, file, snapshot);
       current.applyRuntimeCatalog(registry.preferred(), catalog.visible(), catalog.authorable(), catalog.incompatible(), catalog.externalRuntimeIds(),
           snapshot.environment().sourceInstance() + " @ " + snapshot.environment().collectedAt());
       final var machines = new dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog().load(snapshot);
@@ -805,10 +812,14 @@ public final class MainWindow {
     });
   }
 
-  private String previewFingerprint(final ModpackDefinition pack, final Path file) {
+  private String previewFingerprint(final ModpackDefinition pack, final Path file, final dev.recipeeditor.companionprotocol.RuntimeData.Snapshot snapshot) {
     if (file.getFileName().toString().equals("snapshot.db") && file.getParent() != null) {
       final String directory = file.getParent().getFileName().toString();
-      if (directory.matches("[0-9a-f]{64}")) return directory;
+      if (directory.matches("[0-9a-f]{64}")) {
+        final String prefix = dev.recipeeditor.companionclient.SnapshotLifecycle.PREVIOUS_PREVIEW_FINGERPRINT;
+        return snapshot.diagnostics().stream().filter(note -> note.startsWith(prefix)).map(note -> note.substring(prefix.length()))
+            .filter(value -> value.matches("[0-9a-f]{64}")).findFirst().orElse(directory);
+      }
     }
     try {
       return ModpackFingerprint.calculate(pack).value();
