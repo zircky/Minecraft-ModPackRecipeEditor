@@ -147,10 +147,11 @@ public final class InventoryPreviewProvider implements AutoCloseable {
   private static final String FOIL_BUFFER_REVISION = "native-renderer-2";
   private static final String SURFACE_ROCK_REVISION = "native-renderer-3";
   private static final String BATCHED_GUI_REVISION = "native-renderer-4";
+  private static final String OPAQUE_COVERAGE_REVISION = "native-renderer-5";
   private static final String SURFACE_ROCK_CLASS = "com.gregtechceu.gtceu.api.item.SurfaceRockBlockItem";
   private static final Set<String> EMPTY_MINECRAFT_ITEMS = Set.of("air", "cave_air", "void_air");
 
-  private record SnapshotScope(RegistryIndex registry, String key, String previousKey, String foilKey, String rockKey, String legacyKey,
+  private record SnapshotScope(RegistryIndex registry, String key, String previousKey, String foilKey, String rockKey, String batchKey, String legacyKey,
                                String revision, String loader, String sessionId, Path instance,
                                Set<ResourceLocation> emptyItems) {
   }
@@ -199,7 +200,7 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     final String prefix = environment.minecraftVersion() + "|" + fingerprint + "|";
     final String revision = rendererRevision(environment.loader(), environment.companionVersion());
     snapshot = new SnapshotScope(registry, prefix + revision, prefix + FIRST_NATIVE_REVISION, prefix + FOIL_BUFFER_REVISION,
-        prefix + SURFACE_ROCK_REVISION, prefix + data.previewScopeId() + "|" + FIRST_NATIVE_REVISION, revision, environment.loader(),
+        prefix + SURFACE_ROCK_REVISION, prefix + BATCHED_GUI_REVISION, prefix + data.previewScopeId() + "|" + FIRST_NATIVE_REVISION, revision, environment.loader(),
         environment.sessionId(), Path.of(environment.sourceInstance()).toAbsolutePath().normalize(),
         java.util.concurrent.ConcurrentHashMap.newKeySet());
     notifyViews();
@@ -211,7 +212,8 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     if (components.length != 3 || !version.matches("[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}"))
       return FIRST_NATIVE_REVISION;
     final int major = Integer.parseInt(components[0]), minor = Integer.parseInt(components[1]), patch = Integer.parseInt(components[2]);
-    if (major > 0 || minor > 2 || minor == 2 && patch >= 3) return BATCHED_GUI_REVISION;
+    if (major > 0 || minor > 2 || minor == 2 && patch >= 4) return OPAQUE_COVERAGE_REVISION;
+    if (minor == 2 && patch == 3) return BATCHED_GUI_REVISION;
     if (minor == 2 && patch == 2) return SURFACE_ROCK_REVISION;
     return minor == 2 && patch == 1 ? FOIL_BUFFER_REVISION : FIRST_NATIVE_REVISION;
   }
@@ -288,7 +290,16 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     if (stable.status() == PersistentItemPreviews.Status.READY
         || stable.status() == PersistentItemPreviews.Status.NOT_RENDERABLE) return stable;
     final boolean revised = !scope.key().equals(scope.previousKey());
-    final boolean batched = scope.revision().equals(BATCHED_GUI_REVISION);
+    final boolean opaque = scope.revision().equals(OPAQUE_COVERAGE_REVISION);
+    if (opaque) {
+      if (scope.registry().find(ResourceLocation.parse(request.resourceId())).stream()
+          .anyMatch(OpaqueItemPreview::requiresOpaqueCoverage)) return stable;
+      final var batch = disk.read(scope.batchKey(), key, request.size(), null);
+      if (batch.status() == PersistentItemPreviews.Status.READY
+          || stable.status() == PersistentItemPreviews.Status.NOT_COLLECTED
+              && batch.status() != PersistentItemPreviews.Status.NOT_COLLECTED) return batch;
+    }
+    final boolean batched = opaque || scope.revision().equals(BATCHED_GUI_REVISION);
     if (batched && requiresBatchedGui(scope, request)) return stable;
     if (batched) {
       final var rock = disk.read(scope.rockKey(), key, request.size(), null);
@@ -489,10 +500,13 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     }
   }
 
-  public CompletableFuture<javafx.scene.image.Image> decodePreview(final byte[] png, final int size) {
+  public CompletableFuture<javafx.scene.image.Image> decodePreview(final byte[] png, final int size, final RegistryEntry entry) {
     if (png.length == 0) return CompletableFuture.completedFuture(null);
     try {
-      return CompletableFuture.supplyAsync(() -> new javafx.scene.image.Image(new ByteArrayInputStream(png), size, size, true, false), decoder);
+      return CompletableFuture.supplyAsync(() -> {
+        final byte[] display = OpaqueItemPreview.isCable(entry) ? OpaqueItemPreview.recoverCableRgb(png) : png;
+        return new javafx.scene.image.Image(new ByteArrayInputStream(display), size, size, true, false);
+      }, decoder);
     } catch (RejectedExecutionException overloaded) {
       return CompletableFuture.completedFuture(null);
     }

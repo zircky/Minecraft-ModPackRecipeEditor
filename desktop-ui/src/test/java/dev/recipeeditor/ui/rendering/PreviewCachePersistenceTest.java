@@ -500,6 +500,49 @@ final class PreviewCachePersistenceTest {
     }
   }
 
+  @Test
+  void restoresRgbOnlyCableFacesWithoutFillingBackgroundOrChangingTheirColor() throws Exception {
+    final var raw = phase46Fixture("gtceu_aluminium_octal_cable_rgb_only.png");
+    final var before = ImageIO.read(new ByteArrayInputStream(raw));
+    final var after = ImageIO.read(new ByteArrayInputStream(OpaqueItemPreview.recoverCableRgb(raw)));
+    int recovered = 0;
+    for (int y = 0; y < before.getHeight(); y++) {
+      for (int x = 0; x < before.getWidth(); x++) {
+        final int pixel = before.getRGB(x, y);
+        final boolean rgbOnly = (pixel >>> 24) == 0 && (pixel & 0xffffff) != 0;
+        assertEquals(rgbOnly ? pixel | 0xff000000 : pixel, after.getRGB(x, y));
+        if (rgbOnly) recovered++;
+      }
+    }
+    assertEquals(1243, recovered);
+  }
+
+  @Test
+  void opaqueTintRevisionRecapturesGtContainersButReusesSurfaceRockFromBatchRevision() throws Exception {
+    final var crate = new RegistryEntry(ResourceLocation.parse("gtceu:aluminium_crate"), ResourceKind.ITEM,
+        "Crate", "", Map.of(), List.of(), List.of(), DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture",
+        ResourceVisual.unavailable(ResourceVisual.Status.RUNTIME_TEXTURE_REQUIRED, "fixture"),
+        Map.of("runtimeClass", "com.gregtechceu.gtceu.api.item.MetaMachineItem"));
+    final var rock = new RegistryEntry(ResourceLocation.parse("gtceu:aluminium_indicator"), ResourceKind.ITEM,
+        "Rock", "", Map.of(), List.of(), List.of(), DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture",
+        ResourceVisual.unavailable(ResourceVisual.Status.RUNTIME_TEXTURE_REQUIRED, "fixture"),
+        Map.of("runtimeClass", "com.gregtechceu.gtceu.api.item.SurfaceRockBlockItem"));
+    final var index = new RegistryIndex(List.of(crate, rock));
+    final var store = new PersistentItemPreviews(directory);
+    final String old = "1.21.1|pack|native-renderer-4";
+    store.recordFailure(old, defaultKey(crate, 64), "batch", 64, "EMPTY_ITEM_RENDER");
+    store.write(old, defaultKey(rock, 64), "batch", 64, png(64), "");
+    final var environment = new RuntimeData.Environment("fixture", directory.toString(), "1.21.1", "NEOFORGE", "21.1.268", "0.2.4", 0, "2026-12-04");
+    final var snapshot = new RuntimeData.Snapshot(2, "fixture", true, environment, List.of(), List.of(), List.of(), List.of(), List.of());
+    try (var provider = new InventoryPreviewProvider(directory)) {
+      provider.bindSnapshot(index, snapshot, "pack");
+      final var coverage = provider.collect(InventoryPreviewProvider.CollectionMode.VALIDATE, () -> false, () -> false, ignored -> {});
+      assertEquals(1, coverage.missing());
+      assertEquals(1, coverage.cached());
+      assertEquals(0, coverage.failed());
+    }
+  }
+
   private byte[] phase46Fixture(final String file) throws IOException {
     try (var stream = getClass().getResourceAsStream("/preview-phase46/" + file)) {
       assertNotNull(stream, file);

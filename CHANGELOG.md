@@ -10,6 +10,7 @@
 - Enable preview recovery by default, retain explicit choices, and bound retries for temporary queue pressure.
 - Show registry namespace and physical ownership as independent coverage views.
 - Use the client batched GUI model path for GTCEu cables and surface rocks. Recapture those families instead of enlarging incomplete images or using previous renderer fallbacks.
+- Recover opaque GTCEu cable and container faces that render RGB with zero alpha. Preserve transparent background and reuse unrelated previews.
 
 ## 1.17.1-alpha — Unreleased
 

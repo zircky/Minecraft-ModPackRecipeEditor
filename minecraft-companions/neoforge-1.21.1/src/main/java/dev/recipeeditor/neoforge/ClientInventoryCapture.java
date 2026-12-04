@@ -6,6 +6,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import dev.recipeeditor.companionprotocol.*;
 import dev.recipeeditor.companionserver.ItemPreviewProvider;
@@ -261,7 +262,8 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
         && request.variant().equals("default") ? blockItem : null;
     final boolean cable = stack.getItem() instanceof BlockItem blockItem
         && blockItem.getBlock().getClass().getName().equals("com.gregtechceu.gtceu.common.block.CableBlock");
-    final boolean inventoryBatch = cable || surfaceRock != null;
+    final boolean opaqueItem = usesRgbOnlyTint(id, stack, cable);
+    final boolean inventoryBatch = cable || surfaceRock != null || opaqueItem;
     final var model = inventoryBatch ? mc.getItemRenderer().getModel(stack, null, null, 0)
         : mc.getItemRenderer().getModel(stack, mc.level, mc.player, 0);
     final boolean hasItemModel = model != mc.getModelManager().getMissingModel();
@@ -314,7 +316,7 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
       boolean itemRendered = hasItemModel;
       if (hasItemModel) {
         try {
-          if (inventoryBatch) renderBatchedItem(mc, stack, model);
+          if (inventoryBatch) renderBatchedItem(mc, stack, model, opaqueItem);
           else renderGuiItem(mc, stack);
         } catch (RuntimeException failure) {
           if (surfaceRock == null) throw failure;
@@ -335,7 +337,8 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
         pixels = readPixels(target, request.size());
         return new Capture(pixels, name, "GTCEU_SURFACE_ROCK_BLOCK_MODEL -> PIXELS_READ -> PNG_ENCODED");
       }
-      return new Capture(pixels, name, inventoryBatch ? "BATCHED_GUI_ITEM_MODEL -> PIXELS_READ -> PNG_ENCODED"
+      return new Capture(pixels, name, opaqueItem ? "GTCEU_OPAQUE_RGB_TINT -> PIXELS_READ -> PNG_ENCODED"
+          : inventoryBatch ? "BATCHED_GUI_ITEM_MODEL -> PIXELS_READ -> PNG_ENCODED"
           : "GUI_ITEM_RENDERED -> PIXELS_READ -> PNG_ENCODED");
     } catch (Exception | LinkageError failure) {
       if (pixels != null) pixels.close();
@@ -408,6 +411,15 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
     }
   }
 
+  private boolean usesRgbOnlyTint(final ResourceLocation id, final ItemStack stack, final boolean cable) {
+    if (cable && stack.getHoverName().getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents translation
+        && translation.getKey().startsWith("tag_prefix.gtceu.cable_gt_")) return true;
+    if (!id.getNamespace().equals("gtceu")) return false;
+    final String itemClass = stack.getItem().getClass().getName();
+    return id.getPath().endsWith("_crate") && itemClass.equals("com.gregtechceu.gtceu.api.item.MetaMachineItem")
+        || id.getPath().endsWith("_drum") && itemClass.equals("com.gregtechceu.gtceu.common.item.DrumMachineItem");
+  }
+
   private NativeImage readPixels(final TextureTarget target, final int size) {
     RenderSystem.activeTexture(GL13.GL_TEXTURE0);
     RenderSystem.bindTexture(target.getColorTextureId());
@@ -453,18 +465,22 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
     }
   }
 
-  private void renderBatchedItem(final Minecraft client, final ItemStack stack, final BakedModel model) {
+  private void renderBatchedItem(final Minecraft client, final ItemStack stack, final BakedModel model,
+                                 final boolean rgbOnlyTint) {
     final var pose = new PoseStack();
     pose.translate(8, 8, model.isGui3d() ? 150 : 100);
     pose.scale(16, -16, 16);
     final var layers = new java.util.LinkedHashMap<RenderType, ByteBufferBuilder>();
     final var builders = new java.util.LinkedHashMap<RenderType, BufferBuilder>();
     try {
-      final MultiBufferSource buffers = layer -> builders.computeIfAbsent(layer, type -> {
-        final var backing = new ByteBufferBuilder(type.bufferSize());
-        layers.put(type, backing);
-        return new BufferBuilder(backing, type.mode(), type.format());
-      });
+      final MultiBufferSource buffers = layer -> {
+        final var builder = builders.computeIfAbsent(layer, type -> {
+          final var backing = new ByteBufferBuilder(type.bufferSize());
+          layers.put(type, backing);
+          return new BufferBuilder(backing, type.mode(), type.format());
+        });
+        return rgbOnlyTint ? new OpaqueRgbTint(builder) : builder;
+      };
       client.getItemRenderer().render(stack, ItemDisplayContext.GUI, false, pose, buffers,
           LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, model);
       for (final var entry : builders.entrySet()) {
