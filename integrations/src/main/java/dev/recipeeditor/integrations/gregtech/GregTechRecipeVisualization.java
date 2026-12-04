@@ -31,7 +31,7 @@ public final class GregTechRecipeVisualization {
     final var captured = object(state.get("visualPayload")).orElseGet(JsonObject::new);
     final var inputs = new ArrayList<IngredientDefinition>();
     final var outputs = new ArrayList<RecipeOutput>();
-    final var groups = new ArrayList<Group>();
+    final var groups = new LinkedHashMap<String, Group>();
     final var properties = new LinkedHashMap<String, String>();
     final var diagnostics = new ArrayList<ImportDiagnostic>();
     for (final String role : List.of("inputs", "outputs", "tickInputs", "tickOutputs")) {
@@ -110,8 +110,8 @@ public final class GregTechRecipeVisualization {
             else outputs.add(new RecipeOutput.Dynamic("Unresolved " + label));
           }
         }
-        if (!slots.isEmpty()) groups.add(new Group((fluid ? "Fluid " : "Item ") + direction,
-            input ? Direction.INPUT : Direction.OUTPUT, slots));
+        if (!slots.isEmpty()) addSlots(groups, (fluid ? "Fluid " : "Item ") + (input ? "inputs" : "outputs"),
+            input ? Direction.INPUT : Direction.OUTPUT, slots, tick);
       }
     }
     final var icons = new HashMap<String, String>();
@@ -120,10 +120,27 @@ public final class GregTechRecipeVisualization {
     for (final String key : List.of("dataSnbt", "inputChanceLogics", "outputChanceLogics", "tickInputChanceLogics", "tickOutputChanceLogics", "kubejs:actions"))
       if (payload.has(key) || captured.has(key)) note(diagnostics, source, key + " preserved in Raw JSON");
     if (groups.isEmpty() && properties.isEmpty() && diagnostics.isEmpty()) return Optional.empty();
-    final var layout = new RecipeMachineLayout(Style.BATCH, groups, properties, Optional.empty(), presentation.geometry(), icons, colors);
+    final var layout = new RecipeMachineLayout(Style.BATCH, List.copyOf(groups.values()), properties,
+        Optional.empty(), presentation.geometry(), icons, colors);
     final var fields = properties.entrySet().stream().map(entry -> new RecipeProperty(entry.getKey(), entry.getValue())).toList();
     return Optional.of(new RecipeDefinition(id, new RecipeTypeDefinition(type), inputs, outputs,
         new RecipeLayout(List.of(), Map.of(), Optional.of(layout)), fields, source, state.toString(), RecipeParseStatus.PARTIALLY_PARSED, diagnostics));
+  }
+
+  private void addSlots(final Map<String, Group> groups, final String label, final Direction direction,
+                        final List<Slot> slots, final boolean tick) {
+    final var existing = groups.get(label);
+    if (existing == null && !tick) {
+      groups.put(label, new Group(label, direction, slots));
+      return;
+    }
+    final var merged = new ArrayList<Slot>();
+    if (existing != null) merged.addAll(existing.slots());
+    for (final var slot : slots) {
+      merged.add(new Slot(slot.kind(), slot.role(), slot.rawJson(), merged.size(), slot.annotation(),
+          slot.badge(), slot.chanceOverlay(), tick, slot.contentIndex()));
+    }
+    groups.put(label, new Group(label, direction, merged));
   }
 
   private void note(final List<ImportDiagnostic> diagnostics, final RecipeSource source, final String message) {
@@ -254,12 +271,13 @@ public final class GregTechRecipeVisualization {
     final var maximum = number(content, "maxChance").orElse(content.has("maxChance") ? java.math.BigDecimal.ZERO : java.math.BigDecimal.valueOf(defaultScale));
     if (maximum.signum() <= 0) return empty;
     final var value = number(content, "chance").orElse(content.has("chance") ? java.math.BigDecimal.ONE.negate() : maximum);
-    if (value.signum() < 0 || value.compareTo(maximum) > 0 || input && value.compareTo(maximum) == 0) return empty;
+    if (value.signum() < 0 || value.compareTo(maximum) > 0) return empty;
     final var boostValue = number(content, "tierChanceBoost").orElse(java.math.BigDecimal.ZERO);
     final String boost = boostValue.signum() > 0 ? " · Tier-dependent boost: " + boostValue.stripTrailingZeros().toString()
         + " / " + maximum.stripTrailingZeros().toString() + " (effective chance depends on machine tier)" : "";
     final String base = new ChanceFormat().percent(value.divide(maximum, java.math.MathContext.DECIMAL128));
-    return new SlotChance((input ? "Consumption chance: " : "Output chance: ") + base + boost, base);
+    return new SlotChance((input ? "Consumption chance: " : "Output chance: ") + base + boost,
+        input && value.compareTo(maximum) == 0 ? "" : base);
   }
 
   private Optional<java.math.BigDecimal> number(final JsonObject content, final String key) {

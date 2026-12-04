@@ -73,6 +73,36 @@ final class IngredientPickerIntegrationTest {
   }
 
   @Test
+  void opensPerTickFluidWithItsCurrentQuantityAndUpdatesUnitsWhenTimingChanges() throws Exception {
+    FxLayoutTestSupport.run(() -> {
+      javafx.application.Platform.setImplicitExit(false);
+      final var water = new RegistryEntry(ResourceLocation.parse("minecraft:water"), ResourceKind.FLUID, "Water",
+          "", Map.of(), List.of(), List.of(), DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture");
+      final var initial = new dev.recipeeditor.integrations.gregtech.GregTechSlotChance(false, 2500, 10000, 0);
+      final var picker = new IngredientPicker(null, context(List.of(water)), ResourceKind.FLUID, false, true,
+          "{\"fluid\":\"minecraft:water\",\"amount\":5000}", "en_us", initial, true, null, null,
+          new IngredientPicker.Timing(true, true));
+      try {
+        picker.show();
+        final var pane = picker.getDialogPane();
+        final var timing = (javafx.scene.control.CheckBox) pane.lookup("#ingredient-per-tick");
+        final var units = (javafx.scene.control.Label) pane.lookup("#ingredient-amount-unit");
+        assertTrue(timing.isSelected());
+        assertEquals("Amount (mB/t)", units.getText());
+        assertNull(pane.lookup("#ingredient-mode"));
+        timing.fire();
+        assertEquals("Amount (mB)", units.getText());
+        ((javafx.scene.control.Button) pane.lookupButton(ButtonType.OK)).fire();
+        assertFalse(picker.getResult().perTick());
+        assertEquals(5000, picker.getResult().amount());
+        assertEquals(ResourceLocation.parse("minecraft:water"), picker.getResult().id());
+      } finally {
+        picker.hide();
+      }
+    });
+  }
+
+  @Test
   void selectsExactFormationPlaneAndLeavesAnEmptySlotUnselected() throws Exception {
     FxLayoutTestSupport.run(() -> {
       javafx.application.Platform.setImplicitExit(false);

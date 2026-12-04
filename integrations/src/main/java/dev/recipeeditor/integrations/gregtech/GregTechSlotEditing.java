@@ -151,6 +151,42 @@ public final class GregTechSlotEditing {
     return root.toString();
   }
 
+  public String moveTiming(final String raw, final String role, final String capability, final int index,
+                           final int sharedLimit, final Integer tickLimit, final boolean gt8) {
+    check(role, capability, index);
+    final String target = switch (role) {
+      case "inputs" -> "tickInputs";
+      case "outputs" -> "tickOutputs";
+      case "tickInputs" -> "inputs";
+      default -> "outputs";
+    };
+    final String key = (gt8 ? "gtceu:" : "") + capability;
+    final var root = (ObjectNode) new GregTechRecipeMapper().object(raw).deepCopy();
+    final var source = array(root, role, key);
+    if (index >= source.size()) throw new IllegalArgumentException("No such occupied slot");
+    final var destination = array(root, target, key);
+    if (destination.size() + source.size() > sharedLimit
+        || target.startsWith("tick") && tickLimit != null && destination.size() >= tickLimit)
+      throw new IllegalArgumentException("Target timing exceeds the captured machine capacity");
+    final var entry = source.get(index);
+    final int maximum = entry.path("maxChance").asInt(GregTechSlotChance.DEFAULT_MAXIMUM);
+    final int chance = entry.path("chance").asInt(maximum);
+    if (chance != 0 && chance != maximum
+        && !chanceLogic(root, role, key).equals(chanceLogic(root, target, key)))
+      throw new IllegalArgumentException("The two timing modes use different chance logic for this capability");
+    destination.add(source.remove(index));
+    if (source.isEmpty()) {
+      final var group = (ObjectNode) root.get(role);
+      group.remove(key);
+      if (group.isEmpty()) root.remove(role);
+    }
+    return root.toString();
+  }
+
+  private JsonNode chanceLogic(final ObjectNode root, final String role, final String key) {
+    return root.path(role.substring(0, role.length() - 1) + "ChanceLogics").path(key);
+  }
+
   public String flat(final JsonNode content, final String capability) {
     if (!content.isObject()) return "";
     JsonNode reference = content;

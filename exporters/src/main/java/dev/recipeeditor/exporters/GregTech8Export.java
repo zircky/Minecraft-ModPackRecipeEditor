@@ -121,11 +121,12 @@ final class GregTech8Export {
       final String path = role + "." + entry.getKey();
       if (!resource && entry.getValue().size() != 1)
         throw unsupported(path, "expected exactly one energy or computation entry");
-      if (resource && tick) throw unsupported(path, "tick ingredients have no verified GT8 script method; use codec JSON");
+      if (resource && tick && !entry.getValue().isEmpty()) builder.call("perTick", "true");
       for (final var slot : entry.getValue()) {
         if (resource) emitSlot(builder, slot, kind, input, path);
         else emitEnergy(builder, slot, kind, input, tick, path);
       }
+      if (resource && tick && !entry.getValue().isEmpty()) builder.call("perTick", "false");
     });
   }
 
@@ -170,9 +171,18 @@ final class GregTech8Export {
     if (ingredient.size() != 1) throw unsupported(path, "exact resource or single tag required");
     final boolean tag = ingredient.has("tag");
     final String reference = id(ingredient.path(tag ? "tag" : kind), path);
-    if (tag && (!item || !input)) throw unsupported(path, "this tag has no verified native builder mapping");
-    final String expression = item ? quote((amount == 1 ? "" : amount + "x ") + (tag ? "#" : "") + reference)
-        : "Fluid.of(" + quote(reference) + ", " + amount + ")";
+    final String expression;
+    if (tag && !item) {
+      expression = "Java.loadClass('net.neoforged.neoforge.fluids.crafting.SizedFluidIngredient').of("
+          + tag("FLUID", reference) + ", " + amount + ")";
+    } else if (tag && !input) {
+      expression = "Java.loadClass('net.neoforged.neoforge.common.crafting.SizedIngredient').of("
+          + tag("ITEM", reference) + ", " + amount + ")";
+    } else if (item) {
+      expression = quote((amount == 1 ? "" : amount + "x ") + (tag ? "#" : "") + reference);
+    } else {
+      expression = "Fluid.of(" + quote(reference) + ", " + amount + ")";
+    }
     if (chance == maximum)
       builder.call(item ? input ? "itemInputs" : "itemOutputs" : input ? "inputFluids" : "outputFluids", expression);
     else if (chance == 0 && input) builder.call(item ? "notConsumableItem" : "notConsumableFluid", expression);

@@ -21,6 +21,7 @@ import javafx.stage.Window;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -29,7 +30,32 @@ import java.util.Set;
 public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
   private final org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(IngredientPicker.class);
   public record Selection(ResourceLocation id, boolean tag, int amount, String json, GregTechSlotChance chance,
-                          GregTechAmountRange range, GregTechComponentMatch components) {
+                          GregTechAmountRange range, GregTechComponentMatch components, boolean perTick) {
+  }
+
+  record Timing(boolean perTick, boolean canSwitch) {
+    CheckBox control() {
+      final var control = new CheckBox("Per tick");
+      control.setId("ingredient-per-tick");
+      control.setSelected(perTick);
+      control.setDisable(!canSwitch);
+      return control;
+    }
+  }
+
+  static Optional<Boolean> editTiming(final Window owner, final boolean fluid, final Timing timing, final String ingredient) {
+    final var dialog = new Dialog<Boolean>();
+    dialog.initOwner(owner);
+    new UiTheme().apply(dialog.getDialogPane());
+    dialog.setTitle(fluid ? "Pick fluid reference" : "Pick ingredient");
+    final var raw = new TextArea(ingredient);
+    raw.setEditable(false);
+    raw.setPrefRowCount(6);
+    final var perTick = timing.control();
+    dialog.getDialogPane().setContent(new VBox(8, new Label("Existing ingredient"), raw, perTick));
+    dialog.getDialogPane().getButtonTypes().setAll(ButtonType.OK, ButtonType.CANCEL);
+    dialog.setResultConverter(button -> button == ButtonType.OK ? perTick.isSelected() : null);
+    return dialog.showAndWait();
   }
 
   public IngredientPicker(final Window owner, final DiscoveryResult result, final ResourceKind kind, final boolean allowTag, final boolean allowAmount) {
@@ -52,6 +78,13 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
   IngredientPicker(final Window owner, final DiscoveryResult result, final ResourceKind kind, final boolean allowTag,
                    final boolean allowAmount, final String initialJson, final String language, final GregTechSlotChance chance,
                    final boolean gt8, final GregTechAmountRange initialRange, final GregTechComponentMatch initialComponents) {
+    this(owner, result, kind, allowTag, allowAmount, initialJson, language, chance, gt8, initialRange, initialComponents, null);
+  }
+
+  IngredientPicker(final Window owner, final DiscoveryResult result, final ResourceKind kind, final boolean allowTag,
+                   final boolean allowAmount, final String initialJson, final String language, final GregTechSlotChance chance,
+                   final boolean gt8, final GregTechAmountRange initialRange, final GregTechComponentMatch initialComponents,
+                   final Timing timing) {
     initOwner(owner);
     new UiTheme().apply(getDialogPane());
     setTitle(chance != null && !chance.input() ? (kind == ResourceKind.FLUID ? "Pick fluid result" : "Pick result")
@@ -124,7 +157,7 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
     strictComponents.setSelected(initialComponents != null && initialComponents.strict());
     range.setSelected(initialRange != null);
     maximum.disableProperty().bind(range.selectedProperty().not());
-    final String amountLabel = kind == ResourceKind.FLUID ? "Amount (mB)" : "Amount";
+    final CheckBox perTick = timing == null ? new CheckBox() : timing.control();
     final var heading = new HBox(6, search);
     HBox.setHgrow(search, Priority.ALWAYS);
     final var clear = new Button("×");
@@ -146,12 +179,19 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
     if (chanceControls != null) fields.getChildren().add(chanceControls);
     final var identity = new VBox(4, new Label("Resource location"), id);
     HBox.setHgrow(identity, Priority.ALWAYS);
-    final var spec = new HBox(8, new VBox(4, new Label("Ingredient mode"), mode), identity);
+    final var spec = new HBox(8);
+    if (timing == null || allowTag) spec.getChildren().add(new VBox(4, new Label("Ingredient mode"), mode));
+    spec.getChildren().add(identity);
     if (allowAmount) {
+      final var amountLabel = new Label("Amount");
+      amountLabel.setId("ingredient-amount-unit");
+      if (kind == ResourceKind.FLUID) amountLabel.textProperty().bind(javafx.beans.binding.Bindings.when(perTick.selectedProperty())
+          .then("Amount (mB/t)").otherwise("Amount (mB)"));
       amount.setPrefWidth(106);
-      spec.getChildren().add(new VBox(4, new Label(amountLabel), amount));
+      spec.getChildren().add(new VBox(4, amountLabel, amount));
     }
     fields.getChildren().add(spec);
+    if (timing != null && (timing.canSwitch() || timing.perTick())) fields.getChildren().add(perTick);
     if (gt8) {
       if (initialRange != null) amount.getValueFactory().setValue(initialRange.minimum());
       fields.getChildren().add(new HBox(8, range, new Label("Maximum"), maximum));
@@ -482,7 +522,8 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
       return new Selection(content.id(), content.kind() == RecipeSlotContent.Kind.TAG, amount.getValue(), selection.json(),
           chanceControls == null ? null : chanceControls.edited(),
           range.isSelected() ? selectedRange(amount.getValue(), maximum.getText()) : null,
-          componentJson.getText().isBlank() ? null : new GregTechComponentMatch(componentJson.getText(), strictComponents.isSelected()));
+          componentJson.getText().isBlank() ? null : new GregTechComponentMatch(componentJson.getText(), strictComponents.isSelected()),
+          perTick.isSelected());
     });
   }
 
@@ -573,7 +614,7 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
       if (boostAvailable) fields.getChildren().add(new VBox(4, new Label("Chance boost"), boost));
       fields.visibleProperty().bind(mode.valueProperty().isEqualTo(GregTechSlotChance.Mode.CHANCED));
       fields.managedProperty().bind(fields.visibleProperty());
-      getChildren().addAll(new HBox(8, new Label(initial.input() ? "Consumption mode" : "Output mode"), mode), fields);
+      getChildren().addAll(new HBox(8, new Label(initial.input() ? "Consumption mode" : "Output chance"), mode), fields);
     }
 
     private GregTechSlotChance edited() {

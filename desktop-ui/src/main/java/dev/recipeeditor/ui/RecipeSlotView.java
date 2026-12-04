@@ -35,6 +35,11 @@ public final class RecipeSlotView extends ToggleButton {
 
   RecipeSlotView(final RecipeSlotContent content, final DiscoveryResult discovery, final TextureResourceService textures, final double size,
                  final String language, final ResourceKind tagKind) {
+    this(content, discovery, textures, size, language, tagKind, false);
+  }
+
+  RecipeSlotView(final RecipeSlotContent content, final DiscoveryResult discovery, final TextureResourceService textures, final double size,
+                 final String language, final ResourceKind tagKind, final boolean perTick) {
     setUserData(content);
     if (size < 24 || size > 144) throw new IllegalArgumentException("Slot size must be 24..144");
     getStyleClass().add("minecraft-recipe-slot");
@@ -57,7 +62,8 @@ public final class RecipeSlotView extends ToggleButton {
         intersection ? "Ingredient intersection" :
         candidates.isEmpty() ? content.kind().name() : names.displayName(candidates.getFirst().entry(), language);
     final var details = new StringBuilder(heading).append("\nAmount: ").append(content.amount());
-    if (tagKind == ResourceKind.FLUID) details.append(" mB");
+    if (tagKind == ResourceKind.FLUID) details.append(perTick ? " mB/t" : " mB");
+    if (perTick) details.append("\nPer tick: Yes");
     details.append("\nIngredient type: ").append(tag && tagKind == ResourceKind.FLUID ? "FLUID TAG" : content.kind());
     if (tag) details.append("\nTag ID: ").append(content.id());
     else if (content.id() != null) details.append("\nResource ID: ").append(content.id());
@@ -77,7 +83,8 @@ public final class RecipeSlotView extends ToggleButton {
     final String description = details.toString();
     setTooltip(new Tooltip(description));
     if (!candidates.isEmpty()) {
-      final var carousel = new IngredientPreviewCarousel(candidates, discovery, textures, (int) size - 8,
+      final int iconSize = perTick ? (int) Math.max(16, size - 28) : (int) size - 8;
+      final var carousel = new IngredientPreviewCarousel(candidates, discovery, textures, iconSize,
           (candidate, image) -> bindPreviewTooltip(description + "\nDisplayed item: " +
               names.displayName(candidate.entry(), language) + "\nDisplayed item ID: " + candidate.entry().id() +
               "\n" + names.source(candidate.entry()) + "\n" + candidate.entry().confidence(), image));
@@ -95,8 +102,10 @@ public final class RecipeSlotView extends ToggleButton {
       StackPane.setAlignment(quantity, Pos.BOTTOM_RIGHT);
       graphic.getChildren().add(quantity);
     }
-    if (tag || predicate || multiple) {
-      final var badge = new Label(multiple ? "◇" : "#");
+    if (perTick || tag || predicate || multiple) {
+      final var badge = new Label(((multiple ? "◇" : tag || predicate ? "#" : "") + (perTick ? " T" : "")).strip());
+      if (perTick) badge.getStyleClass().add("slot-quantity");
+      badge.setMouseTransparent(true);
       StackPane.setAlignment(badge, Pos.TOP_LEFT);
       graphic.getChildren().add(badge);
     }

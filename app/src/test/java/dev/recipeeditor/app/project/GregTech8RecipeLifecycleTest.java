@@ -138,6 +138,53 @@ final class GregTech8RecipeLifecycleTest {
     assertFalse(script.contains("event.remove"));
   }
 
+  @Test
+  void movesBismuthBronzeFluidBetweenTimingsAcrossSaveAndExport() throws Exception {
+    // Exact codec payload from NeoForge 1.21.1 snapshot 8030e36c-a870-49b9-8645-29f5a3bbc615.
+    final var original = json.readTree("""
+        {"category":"gtceu:alloy_blast_smelter","duration":2512,"data":{"ebf_temp":1100},"type":"gtceu:alloy_blast_smelter",
+         "inputs":{"gtceu:item":[{"content":{"ingredient":{"tag":"c:dusts/bismuth"},"count":1}},
+           {"content":{"ingredient":{"tag":"c:dusts/zinc"},"count":1}},
+           {"content":{"ingredient":{"tag":"c:dusts/copper"},"count":3}},
+           {"content":{"ingredient":{"configuration":13,"type":"gtceu:circuit"},"count":1},"chance":0}],
+           "gtceu:fluid":[{"content":{"ingredient":{"tag":"c:nitrogen"},"amount":5000}}]},
+         "outputs":{"gtceu:fluid":[{"content":{"ingredient":{"fluid":"gtceu:bismuth_bronze"},"amount":720}}]},
+         "tickInputs":{"gtceu:eu":[{"content":120}]}}
+        """);
+    final var lifecycle = new Lifecycle("gtceu:alloy_blast_smelter/bismuth_bronze_gas", original);
+    final var slots = new GregTechSlotEditing();
+    String moved = slots.moveTiming(lifecycle.current(), "inputs", "fluid", 0, 3, null, true);
+    moved = slots.moveTiming(moved, "outputs", "fluid", 0, 1, null, true);
+    lifecycle.update(moved);
+    final var saved = lifecycle.reopen();
+    final var raw = json.readTree(saved.changes().get(lifecycle.id).replacement().getFirst().rawJson());
+    assertTrue(raw.at("/inputs/gtceu:fluid").isMissingNode());
+    assertTrue(raw.at("/outputs/gtceu:fluid").isMissingNode());
+    assertEquals(original.at("/inputs/gtceu:fluid"), raw.at("/tickInputs/gtceu:fluid"));
+    assertEquals(original.at("/outputs/gtceu:fluid"), raw.at("/tickOutputs/gtceu:fluid"));
+    assertEquals(original.at("/tickInputs/gtceu:eu"), raw.at("/tickInputs/gtceu:eu"));
+    for (final var format : List.of(ExportFormat.DATAPACK, ExportFormat.KUBEJS_JSON)) {
+      final var plan = lifecycle.plan(saved, format, List.of());
+      assertTrue(plan.valid(), plan.diagnostics().toString());
+      final String exported = plan.files().entrySet().stream()
+          .filter(entry -> entry.getKey().endsWith("/bismuth_bronze_gas.json")).findFirst().orElseThrow().getValue();
+      assertEquals(raw, json.readTree(exported));
+    }
+    final var nativePlan = lifecycle.plan(saved, ExportFormat.KUBEJS_JAVASCRIPT, List.of());
+    assertTrue(nativePlan.valid(), nativePlan.diagnostics().toString());
+    final var script = nativePlan.files().values().iterator().next();
+    final int input = script.indexOf(".inputFluids(");
+    final int output = script.indexOf(".outputFluids(");
+    assertTrue(script.contains("parse('c:nitrogen')), 5000)"));
+    assertTrue(script.indexOf(".perTick(true)") < input);
+    assertTrue(script.indexOf(".perTick(false)") > input);
+    assertTrue(script.lastIndexOf(".perTick(true)") < output);
+    assertTrue(script.lastIndexOf(".perTick(false)") > output);
+    String restored = slots.moveTiming(raw.toString(), "tickInputs", "fluid", 0, 3, null, true);
+    restored = slots.moveTiming(restored, "tickOutputs", "fluid", 0, 1, null, true);
+    assertEquals(original, json.readTree(restored));
+  }
+
   private JsonNode battery() throws IOException {
     return (JsonNode) capturedRecipes().filter(args -> args.get()[0].equals(BATTERY)).findFirst().orElseThrow().get()[1];
   }

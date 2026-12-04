@@ -883,7 +883,8 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
 
   record MachineEdit(String role, String capability, int index, int limit, String initial, int circuit,
                      GregTechSlotChance chance,
-                     boolean arrayFluid, boolean gt8, GregTechAmountRange range, GregTechComponentMatch components) {
+                     boolean arrayFluid, boolean gt8, GregTechAmountRange range, GregTechComponentMatch components,
+                     IngredientPicker.Timing timing, Integer tickLimit, String complexIngredient) {
     boolean input() {
       return role.equals("inputs") || role.equals("tickInputs");
     }
@@ -891,6 +892,12 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     String configurationPath() {
       return "/" + role + "/" + (gt8 ? "gtceu:" : "") + capability + "/" + index
           + (gt8 ? "/content/ingredient/configuration" : "/content/configuration");
+    }
+
+    String withTiming(final GregTechSlotEditing editor, final String raw, final boolean perTick) {
+      if (timing.perTick() == perTick) return raw;
+      if (!timing.canSwitch()) throw new IllegalArgumentException("This machine does not allow switching this ingredient's timing");
+      return editor.moveTiming(raw, role, capability, index, limit, tickLimit, gt8);
     }
   }
 
@@ -902,34 +909,45 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     view.machineSlots((slot, address) -> {
       final var category = capacities.category(address.group()).orElse(null);
       if (category == null || address.index() < 0) return;
-      final var editIndex = capacities.editIndex(category, machine, root, address.index());
+      final var resolved = capacities.address(category, machine, root, address.index());
       final var limit = category.limit(machine);
-      final var entries = category.entries(root, machine);
-      if (editIndex.isEmpty()) {
+      final int used = category.entries(root, machine, false).size() + category.entries(root, machine, true).size();
+      if (resolved.isEmpty()) {
         slot.describeTooltip("", limit == null ? "\nRead only: capacity was not captured" :
-            "\nUnavailable for editing · Used: " + entries.size() + " / " + limit);
+            "\nUnavailable for editing · Used: " + used + " / " + limit);
         return;
       }
-      final String role = category.role, capability = category.capability;
-      final int index = editIndex.getAsInt();
-      final boolean gt8 = GregTech8Profile.VERSION.equals(machine.observedVersion());
-      final boolean input = role.equals("inputs") || role.equals("tickInputs");
+      final var coordinate = resolved.get();
+      if (coordinate.occupied() ? coordinate.index() != address.recipeIndex() || coordinate.perTick() != address.perTick()
+          : address.recipeIndex() >= 0) {
+        slot.describeTooltip("", "\nRead only: the displayed ingredient differs from the editable codec address");
+        return;
+      }
+      final String role = category.role(coordinate.perTick()), capability = category.capability;
+      final int index = coordinate.index();
+      final boolean gt8 = category.gt8(machine);
+      final boolean input = category.direction == dev.recipeeditor.recipeengine.RecipeMachineLayout.Direction.INPUT;
+      final var entries = category.entries(root, machine, coordinate.perTick());
       final var wrapper = entries.path(index);
       final var content = wrapper.path("content");
       final var circuit = new GregTechCircuit().configuration(gt8 ? content.path("ingredient") : content);
       final String initial = slots.flat(content, capability);
-      if (index < entries.size() && initial.isEmpty() && circuit.isEmpty()) {
+      final boolean complex = coordinate.occupied() && initial.isEmpty() && circuit.isEmpty();
+      final var timing = new IngredientPicker.Timing(coordinate.perTick(),
+          capacities.canSwitchTiming(category, machine, root, coordinate));
+      if (complex && !timing.canSwitch()) {
         slot.describeTooltip("", "\nRead only: unsupported occupied ingredient. Original JSON is preserved.");
         return;
       }
       final var chance = GregTechSlotChance.inspect(machine.observedVersion(), input, wrapper).orElse(null);
-      final var edit = new MachineEdit(role, capability, index, capacities.capacity(category, machine, root, limit),
-          initial, circuit.orElse(-1), chance, index == entries.size() && "7.5.3".equals(machine.observedVersion()), gt8,
-          gt8 ? slots.range(content).orElse(null) : null, gt8 ? slots.components(content, capability).orElse(null) : null);
-      slot.describeTooltip("", "\n" + category.label + " · Used: " + entries.size() + " / " + limit);
-      if (index == entries.size()) slot.emptyAvailable();
+      final var edit = new MachineEdit(role, capability, index, limit,
+          initial, circuit.orElse(-1), chance, !coordinate.occupied() && "7.5.3".equals(machine.observedVersion()), gt8,
+          gt8 ? slots.range(content).orElse(null) : null, gt8 ? slots.components(content, capability).orElse(null) : null,
+          timing, category.tickLimit(machine), complex ? wrapper.toPrettyString() : "");
+      slot.describeTooltip("", "\n" + category.label + " · Used: " + used + " / " + limit);
+      if (!coordinate.occupied()) slot.emptyAvailable();
       slot.editable(() -> action.accept(edit, false),
-          index < entries.size() ? () -> action.accept(edit, true) : null);
+          coordinate.occupied() ? () -> action.accept(edit, true) : null);
     });
   }
 
@@ -944,41 +962,55 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       return;
     }
     if (slot.circuit() >= 0) {
-      circuitConfiguration(slot.circuit()).ifPresent(selected -> patch(text -> new GregTechRecipeEditing()
-          .replace(text, slot.configurationPath(), selected.toString())));
+      circuitConfiguration(slot.circuit(), slot.timing()).ifPresent(selected -> patch(text ->
+          slot.withTiming(editing, new GregTechRecipeEditing().replace(text, slot.configurationPath(),
+              Integer.toString(selected.configuration())), selected.perTick())));
+      return;
+    }
+    if (!slot.complexIngredient().isEmpty()) {
+      IngredientPicker.editTiming(getScene().getWindow(), slot.capability().equals("fluid"), slot.timing(), slot.complexIngredient())
+          .ifPresent(selected -> patch(text -> slot.withTiming(editing, text, selected)));
       return;
     }
     final var kind = slot.capability().equals("fluid") ? ResourceKind.FLUID : ResourceKind.ITEM;
     logger.debug("GregTech visual slot editor opened: {} {}.{}[{}]", session.id(), slot.role(), slot.capability(), slot.index());
-    new IngredientPicker(getScene().getWindow(), discovery, kind, slot.input(), true, slot.initial(), language,
-        slot.chance(), slot.gt8(), slot.range(), slot.components())
+    final boolean allowTag = slot.input() || RecipeSlotContent.parse(slot.initial()).kind() == RecipeSlotContent.Kind.TAG;
+    new IngredientPicker(getScene().getWindow(), discovery, kind, allowTag, true, slot.initial(), language,
+        slot.chance(), slot.gt8(), slot.range(), slot.components(), slot.timing())
         .showAndWait().ifPresent(pick -> {
           if (slot.gt8() && slot.input() && !pick.tag() && kind == ResourceKind.ITEM
               && pick.components() == null && pick.range() == null && pick.id().toString().equals(GregTechCircuit.PREVIEW_ITEM)) {
-            circuitConfiguration(0).ifPresent(configuration -> patch(text ->
-                editing.replaceGt8Circuit(text, slot.role(), slot.index(), slot.limit(), configuration)));
+            circuitConfiguration(0, null).ifPresent(configuration -> patch(text -> slot.withTiming(editing,
+                editing.replaceGt8Circuit(text, slot.role(), slot.index(), slot.limit(), configuration.configuration()),
+                pick.perTick())));
             return;
           }
           patch(text -> {
             final var reference = (com.fasterxml.jackson.databind.node.ObjectNode) new GregTechRecipeMapper().object(pick.json()).deepCopy();
-            reference.remove("amount");
+            reference.remove(List.of("amount", "nbt"));
             if (pick.chance() != null) logger.debug("GregTech slot chance updated: {} {}.{}[{}] {} {}% boost={}",
                 session.id(), slot.role(), slot.capability(), slot.index(), pick.chance().mode(), pick.chance().percent(), pick.chance().boost());
-            return editing.replace(text, slot.role(), slot.capability(), slot.index(), slot.limit(), reference.toString(),
+            final String updated = editing.replace(text, slot.role(), slot.capability(), slot.index(), slot.limit(), reference.toString(),
                 pick.amount(), pick.chance(), slot.arrayFluid(), slot.gt8(), pick.range(), pick.components());
+            return slot.withTiming(editing, updated, pick.perTick());
           });
         });
   }
 
-  private Optional<Integer> circuitConfiguration(final int initial) {
-    final var dialog = new Dialog<Integer>();
+  private record CircuitEdit(int configuration, boolean perTick) {}
+
+  private Optional<CircuitEdit> circuitConfiguration(final int initial, final IngredientPicker.Timing timing) {
+    final var dialog = new Dialog<CircuitEdit>();
     dialog.initOwner(getScene().getWindow());
     dialog.setTitle("Integrated Circuit configuration");
     new UiTheme().apply(dialog.getDialogPane());
     final var value = new Spinner<Integer>(GregTechCircuit.MIN, GregTechCircuit.MAX, initial);
-    dialog.getDialogPane().setContent(value);
+    final var options = new VBox(8, value);
+    final var perTick = timing == null ? new CheckBox() : timing.control();
+    if (timing != null && (timing.canSwitch() || timing.perTick())) options.getChildren().add(perTick);
+    dialog.getDialogPane().setContent(options);
     dialog.getDialogPane().getButtonTypes().setAll(ButtonType.OK, ButtonType.CANCEL);
-    dialog.setResultConverter(button -> button == ButtonType.OK ? value.getValue() : null);
+    dialog.setResultConverter(button -> button == ButtonType.OK ? new CircuitEdit(value.getValue(), perTick.isSelected()) : null);
     return dialog.showAndWait();
   }
 

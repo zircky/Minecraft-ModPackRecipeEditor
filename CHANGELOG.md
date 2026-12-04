@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.18.1-alpha — Unreleased
+
+### Fixed
+
+- Merge GregTech per-tick item and fluid slots into the ordinary input and output grids.
+- Edit ingredient timing in the resource picker while retaining the original codec content and machine limits.
+- Preserve per-tick recipe data in JSON and use scoped per-tick builder calls in native GT8 KubeJS export.
+
 ## 1.18.0-alpha — Unreleased
 
 ### Added
