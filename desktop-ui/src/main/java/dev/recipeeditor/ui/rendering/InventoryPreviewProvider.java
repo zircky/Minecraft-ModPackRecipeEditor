@@ -145,9 +145,11 @@ public final class InventoryPreviewProvider implements AutoCloseable {
 
   private static final String FIRST_NATIVE_REVISION = "native-renderer-1";
   private static final String FOIL_BUFFER_REVISION = "native-renderer-2";
+  private static final String SURFACE_ROCK_REVISION = "native-renderer-3";
+  private static final String SURFACE_ROCK_CLASS = "com.gregtechceu.gtceu.api.item.SurfaceRockBlockItem";
   private static final Set<String> EMPTY_MINECRAFT_ITEMS = Set.of("air", "cave_air", "void_air");
 
-  private record SnapshotScope(RegistryIndex registry, String key, String previousKey, String legacyKey,
+  private record SnapshotScope(RegistryIndex registry, String key, String previousKey, String foilKey, String legacyKey,
                                String revision, String loader, String sessionId, Path instance,
                                Set<ResourceLocation> emptyItems) {
   }
@@ -195,7 +197,7 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     final var environment = data.environment();
     final String prefix = environment.minecraftVersion() + "|" + fingerprint + "|";
     final String revision = rendererRevision(environment.loader(), environment.companionVersion());
-    snapshot = new SnapshotScope(registry, prefix + revision, prefix + FIRST_NATIVE_REVISION,
+    snapshot = new SnapshotScope(registry, prefix + revision, prefix + FIRST_NATIVE_REVISION, prefix + FOIL_BUFFER_REVISION,
         prefix + data.previewScopeId() + "|" + FIRST_NATIVE_REVISION, revision, environment.loader(),
         environment.sessionId(), Path.of(environment.sourceInstance()).toAbsolutePath().normalize(),
         java.util.concurrent.ConcurrentHashMap.newKeySet());
@@ -207,9 +209,9 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     final var components = version.split("\\.", -1);
     if (components.length != 3 || !version.matches("[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}"))
       return FIRST_NATIVE_REVISION;
-    final int major = Integer.parseInt(components[0]), minor = Integer.parseInt(components[1]);
-    return major > 0 || minor > 2 || minor == 2 && Integer.parseInt(components[2]) >= 1
-        ? FOIL_BUFFER_REVISION : FIRST_NATIVE_REVISION;
+    final int major = Integer.parseInt(components[0]), minor = Integer.parseInt(components[1]), patch = Integer.parseInt(components[2]);
+    if (major > 0 || minor > 2 || minor == 2 && patch >= 2) return SURFACE_ROCK_REVISION;
+    return minor == 2 && patch == 1 ? FOIL_BUFFER_REVISION : FIRST_NATIVE_REVISION;
   }
 
   public boolean nonRenderableItem(final RegistryIndex registry, final ResourceLocation id) {
@@ -284,12 +286,21 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     if (stable.status() == PersistentItemPreviews.Status.READY
         || stable.status() == PersistentItemPreviews.Status.NOT_RENDERABLE) return stable;
     final boolean revised = !scope.key().equals(scope.previousKey());
+    final boolean surfaceRevision = scope.revision().equals(SURFACE_ROCK_REVISION);
+    if (surfaceRevision) {
+      final var foil = disk.read(scope.foilKey(), key, request.size(), null);
+      if (foil.status() == PersistentItemPreviews.Status.READY) return foil;
+      if (stable.status() == PersistentItemPreviews.Status.NOT_COLLECTED
+          && foil.status() != PersistentItemPreviews.Status.NOT_COLLECTED
+          && !retrySurfaceRock(scope, request, foil)) return foil;
+    }
     if (revised) {
       final var previous = disk.read(scope.previousKey(), key, request.size(), null);
       if (previous.status() == PersistentItemPreviews.Status.READY) return previous;
       if (stable.status() == PersistentItemPreviews.Status.NOT_COLLECTED
           && previous.status() != PersistentItemPreviews.Status.NOT_COLLECTED
-          && !previous.diagnostic().equals("GUI_ITEM_RENDER_FAILED")) return previous;
+          && !previous.diagnostic().equals("GUI_ITEM_RENDER_FAILED")
+          && !(surfaceRevision && retrySurfaceRock(scope, request, previous))) return previous;
     }
     final var legacy = disk.read(scope.legacyKey(), key, request.size(), null);
     if (legacy.status() != PersistentItemPreviews.Status.READY) return stable;
@@ -301,6 +312,15 @@ public final class InventoryPreviewProvider implements AutoCloseable {
       }
     }
     return legacy;
+  }
+
+  private boolean retrySurfaceRock(final SnapshotScope scope, final ItemPreviewRequest request,
+                                   final PersistentItemPreviews.Entry previous) {
+    return request.variant().equals("default")
+        && Set.of("EMPTY_ITEM_RENDER", "MISSING_BAKED_ITEM_MODEL").contains(previous.diagnostic())
+        && scope.registry().find(ResourceLocation.parse(request.resourceId())).stream().anyMatch(entry ->
+            entry.kind() == ResourceKind.ITEM && entry.confidence() == DiscoveryConfidence.CONFIRMED_BY_RUNTIME
+                && SURFACE_ROCK_CLASS.equals(entry.metadata().get("runtimeClass")));
   }
 
   private ItemPreviewRequest nativeRequest(final PendingKey key, final Context context) {
@@ -449,10 +469,16 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     }
   }
 
-  public CompletableFuture<javafx.scene.image.Image> decodePreview(final byte[] png, final int size) {
+  public CompletableFuture<javafx.scene.image.Image> decodePreview(final byte[] png, final int size, final RegistryEntry entry) {
     if (png.length == 0) return CompletableFuture.completedFuture(null);
     try {
-      return CompletableFuture.supplyAsync(() -> new javafx.scene.image.Image(new ByteArrayInputStream(png), size, size, true, false), decoder);
+      return CompletableFuture.supplyAsync(() -> {
+        if (InventoryPreviewFraming.isGregTechCable(entry)) {
+          final var image = new javafx.scene.image.Image(new ByteArrayInputStream(png));
+          return InventoryPreviewFraming.focusCable(image);
+        }
+        return new javafx.scene.image.Image(new ByteArrayInputStream(png), size, size, true, false);
+      }, decoder);
     } catch (RejectedExecutionException overloaded) {
       return CompletableFuture.completedFuture(null);
     }

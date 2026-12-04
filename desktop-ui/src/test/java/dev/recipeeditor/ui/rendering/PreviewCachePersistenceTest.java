@@ -435,6 +435,60 @@ final class PreviewCachePersistenceTest {
     }
   }
 
+  @Test
+  void framesTheMeasuredCableWithoutEnlargingNormalIcons() throws Exception {
+    final var cable = new RegistryEntry(ResourceLocation.parse("gtceu:aluminium_single_cable"), ResourceKind.ITEM,
+        "Cable", "tag_prefix.gtceu.cable_gt_single", Map.of(), List.of(), List.of(),
+        DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture",
+        ResourceVisual.unavailable(ResourceVisual.Status.RUNTIME_TEXTURE_REQUIRED, "fixture"),
+        Map.of("runtimeClass", "com.gregtechceu.gtceu.api.item.MaterialPipeBlockItem"));
+    try (var provider = new InventoryPreviewProvider(directory)) {
+      final var focused = provider.decodePreview(phase46Fixture("gtceu_aluminium_single_cable_64.png"), 48, cable)
+          .get(5, TimeUnit.SECONDS);
+      assertEquals(11, focused.getWidth());
+      assertEquals(11, focused.getHeight());
+      int visible = 0;
+      for (int y = 0; y < focused.getHeight(); y++)
+        for (int x = 0; x < focused.getWidth(); x++)
+          if ((focused.getPixelReader().getArgb(x, y) >>> 24) != 0) visible++;
+      assertEquals(18, visible);
+      final var ordinary = provider.decodePreview(phase46Fixture("gtceu_aluminium_block_64.png"), 48, entry())
+          .get(5, TimeUnit.SECONDS);
+      assertEquals(48, ordinary.getWidth());
+    }
+  }
+
+  @Test
+  void newRendererReopensOnlySurfaceRockFailuresAndRetainsFoilPreviews() throws Exception {
+    final var rock = new RegistryEntry(ResourceLocation.parse("gtceu:aluminium_indicator"), ResourceKind.ITEM,
+        "Rock", "block.gtceu.surface_rock", Map.of(), List.of(), List.of(),
+        DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture",
+        ResourceVisual.unavailable(ResourceVisual.Status.RUNTIME_TEXTURE_REQUIRED, "fixture"),
+        Map.of("runtimeClass", "com.gregtechceu.gtceu.api.item.SurfaceRockBlockItem"));
+    final var missing = previewEntry("test:unrelated", "NONE",
+          ResourceVisual.unavailable(ResourceVisual.Status.RUNTIME_TEXTURE_REQUIRED, "fixture"));
+    final var foil = entry();
+    final var index = new RegistryIndex(List.of(rock, missing, foil));
+    final var store = new PersistentItemPreviews(directory);
+    final String original = "1.21.1|pack|native-renderer-1", old = "1.21.1|pack|native-renderer-2";
+    store.recordFailure(original, defaultKey(rock, 64), "previous", 64, "EMPTY_ITEM_RENDER");
+    store.recordFailure(old, defaultKey(rock, 128), "previous", 128, "EMPTY_ITEM_RENDER");
+    store.recordFailure(old, defaultKey(missing, 64), "previous", 64, "EMPTY_ITEM_RENDER");
+    store.write(old, defaultKey(foil, 64), "previous", 64, png(64), "");
+
+    final var environment = new RuntimeData.Environment("fixture", directory.toString(), "1.21.1", "NEOFORGE",
+        "21.1.268", "0.2.2", 0, "2026-12-04");
+    final var snapshot = new RuntimeData.Snapshot(2, "fixture", true, environment, List.of(), List.of(), List.of(), List.of(), List.of());
+    try (var provider = new InventoryPreviewProvider(directory)) {
+      provider.bindSnapshot(index, snapshot, "pack");
+      final var coverage = provider.collect(InventoryPreviewProvider.CollectionMode.VALIDATE, () -> false, () -> false, ignored -> {});
+      assertEquals(1, coverage.cached());
+      assertEquals(1, coverage.missing());
+      assertEquals(1, coverage.failed());
+      assertArrayEquals(png(64), provider.previewOffline(foil, index, directory, 64, "").get(5, TimeUnit.SECONDS).png());
+    }
+  }
+
   private byte[] phase46Fixture(final String file) throws IOException {
     try (var stream = getClass().getResourceAsStream("/preview-phase46/" + file)) {
       assertNotNull(stream, file);

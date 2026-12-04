@@ -14,6 +14,16 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.util.RandomSource;
+import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.neoforged.neoforge.client.RenderTypeHelper;
+import net.neoforged.neoforge.client.model.data.ModelData;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.math.Axis;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
@@ -43,7 +53,7 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
                      CompletableFuture<ItemPreviewResponse> result) {
   }
 
-  private record Capture(NativeImage pixels, ItemPreviewResponse.LocalizedName name) {
+  private record Capture(NativeImage pixels, ItemPreviewResponse.LocalizedName name, String diagnostic) {
   }
 
   private final ArrayBlockingQueue<Job> queue = new ArrayBlockingQueue<>(16);
@@ -206,7 +216,7 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
       }
       final var request = job.request();
       job.result().complete(new ItemPreviewResponse(request, "MINECRAFT_CLIENT_INVENTORY", "READY", capturedContext,
-          Base64.getEncoder().encodeToString(png), "GUI_ITEM_RENDERED -> PIXELS_READ -> PNG_ENCODED", capture.name()));
+          Base64.getEncoder().encodeToString(png), capture.diagnostic(), capture.name()));
       LOGGER.debug("Native item PNG encoded: {} variant {} at {} px, {} bytes", request.resourceId(), request.variant(), request.size(), png.length);
     } catch (Exception failure) {
       fail(job, capturedContext, "PNG_CAPTURE_FAILED", failure);
@@ -242,8 +252,11 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
 
     stack.setCount(1);
     final var name = localizedName(mc, stack);
-    if (mc.getItemRenderer().getModel(stack, mc.level, mc.player, 0) == mc.getModelManager().getMissingModel())
-      throw new CaptureFailure("MISSING_BAKED_ITEM_MODEL", null);
+    final var surfaceRock = stack.getItem() instanceof BlockItem blockItem
+        && stack.getItem().getClass().getName().equals("com.gregtechceu.gtceu.api.item.SurfaceRockBlockItem")
+        && request.variant().equals("default") ? blockItem : null;
+    final boolean hasItemModel = mc.getItemRenderer().getModel(stack, mc.level, mc.player, 0) != mc.getModelManager().getMissingModel();
+    if (!hasItemModel && surfaceRock == null) throw new CaptureFailure("MISSING_BAKED_ITEM_MODEL", null);
     final var colorMask = org.lwjgl.BufferUtils.createByteBuffer(4);
     GL11.glGetBooleanv(GL11.GL_COLOR_WRITEMASK, colorMask);
     final int[] viewport = new int[4];
@@ -289,14 +302,21 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
       RenderSystem.setProjectionMatrix(new Matrix4f().setOrtho(0, 16, 16, 0, -1000, 1000), VertexSorting.ORTHOGRAPHIC_Z);
       Lighting.setupFor3DItems();
       stage = "GUI_ITEM_RENDER_FAILED";
-      renderGuiItem(mc, stack);
+      if (hasItemModel) renderGuiItem(mc, stack);
       stage = "PIXEL_READBACK_FAILED";
-      RenderSystem.activeTexture(GL13.GL_TEXTURE0);
-      RenderSystem.bindTexture(target.getColorTextureId());
-      pixels = new NativeImage(request.size(), request.size(), false);
-      pixels.downloadTexture(0, false);
-      pixels.flipY();
-      return new Capture(pixels, name);
+      pixels = readPixels(target, request.size());
+      if (surfaceRock != null && !visible(pixels)) {
+        pixels.close();
+        pixels = null;
+        stage = "SURFACE_ROCK_MODEL_RENDER_FAILED";
+        target.clear(Minecraft.ON_OSX);
+        target.bindWrite(true);
+        renderSurfaceRock(mc, stack, surfaceRock);
+        stage = "PIXEL_READBACK_FAILED";
+        pixels = readPixels(target, request.size());
+        return new Capture(pixels, name, "GTCEU_SURFACE_ROCK_BLOCK_MODEL -> PIXELS_READ -> PNG_ENCODED");
+      }
+      return new Capture(pixels, name, "GUI_ITEM_RENDERED -> PIXELS_READ -> PNG_ENCODED");
     } catch (Exception | LinkageError failure) {
       if (pixels != null) pixels.close();
 
@@ -365,6 +385,51 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
       return new ItemPreviewResponse.LocalizedName(client.getLanguageManager().getSelected(), key, name);
     } catch (RuntimeException | LinkageError unavailable) {
       return null;
+    }
+  }
+
+  private NativeImage readPixels(final TextureTarget target, final int size) {
+    RenderSystem.activeTexture(GL13.GL_TEXTURE0);
+    RenderSystem.bindTexture(target.getColorTextureId());
+    final var pixels = new NativeImage(size, size, false);
+    try {
+      pixels.downloadTexture(0, false);
+      pixels.flipY();
+      return pixels;
+    } catch (RuntimeException | Error failure) {
+      pixels.close();
+      throw failure;
+    }
+  }
+
+  private void renderSurfaceRock(final Minecraft client, final ItemStack stack, final BlockItem item) {
+    var state = item.getBlock().defaultBlockState();
+    if (state.hasProperty(BlockStateProperties.FACING)) state = state.setValue(BlockStateProperties.FACING, Direction.UP);
+    final var model = client.getBlockRenderer().getBlockModel(state);
+    if (model == client.getModelManager().getMissingModel()) return;
+
+    // The model lies near ground level. Center that plane in an orthographic inventory view.
+    final var pose = new PoseStack();
+    pose.translate(8, 8, 0);
+    pose.scale(13, -13, 13);
+    pose.mulPose(Axis.XP.rotationDegrees(45));
+    pose.mulPose(Axis.YP.rotationDegrees(45));
+    pose.translate(-0.5, 0, -0.5);
+    try (var vertices = new ByteBufferBuilder(2048)) {
+      final var buffers = MultiBufferSource.immediate(vertices);
+      final var faces = new ArrayList<>(List.of(Direction.values()));
+      faces.add(null);
+      for (final var layer : model.getRenderTypes(state, RandomSource.create(42), ModelData.EMPTY)) {
+        final var consumer = buffers.getBuffer(RenderTypeHelper.getEntityRenderType(layer, false));
+        for (final Direction face : faces) {
+          for (final var quad : model.getQuads(state, face, RandomSource.create(42), ModelData.EMPTY, layer)) {
+            final int color = quad.isTinted() ? client.getItemColors().getColor(stack, quad.getTintIndex()) : -1;
+            consumer.putBulkData(pose.last(), quad, ((color >> 16) & 255) / 255f, ((color >> 8) & 255) / 255f,
+                (color & 255) / 255f, 1f, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY);
+          }
+        }
+      }
+      buffers.endBatch();
     }
   }
 

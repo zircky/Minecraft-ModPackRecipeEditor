@@ -96,7 +96,7 @@ final class ResourcePreview extends StackPane {
         if (inventoryTask != task || getScene() == null || !current.getAsBoolean() || task.isCancelled()) return;
         final byte[] png = image == null ? new byte[0] : image.png();
         final String diagnostic = image == null ? "Inventory preview timed out or was cancelled" : image.source() + ": " + image.diagnostic();
-        final var decoding = provider.decodePreview(png, size);
+        final var decoding = provider.decodePreview(png, size, entry);
         decodeTask = decoding;
         decoding.whenComplete((decoded, problem) -> Platform.runLater(() -> {
           if (inventoryTask != task || decodeTask != decoding || getScene() == null || !current.getAsBoolean() || decoding.isCancelled())
