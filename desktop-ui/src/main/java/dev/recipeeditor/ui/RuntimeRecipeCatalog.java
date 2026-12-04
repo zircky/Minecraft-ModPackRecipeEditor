@@ -14,6 +14,7 @@ import dev.recipeeditor.integrations.gregtech.GregTechIntegration;
 import dev.recipeeditor.integrations.gregtech.GregTechRecipeExporter;
 import dev.recipeeditor.integrations.gregtech.GregTechRecipeMapper;
 import dev.recipeeditor.integrations.gregtech.GregTechRuntimeDraft;
+import dev.recipeeditor.integrations.gregtech.GregTech8Profile;
 import dev.recipeeditor.recipeengine.*;
 import dev.recipeeditor.recipeengine.editor.*;
 import dev.recipeeditor.registry.TagIndex;
@@ -54,6 +55,9 @@ final class RuntimeRecipeCatalog {
         .map(RuntimeData.Mod::version).findFirst().orElse("UNKNOWN");
     final boolean gtEditing = new GregTechIntegration().capabilities(integration).enabled("Visual Editing");
     final boolean verified753 = gtEditing && "7.5.3".equals(gtVersion) && gtVersion.equals(integration.mods().get("gtceu"));
+    final boolean verifiedGt8 = new GregTech8Profile().matches(integration)
+        && GregTech8Profile.VERSION.equals(gtVersion)
+        && "1.21.1".equals(snapshot.environment().minecraftVersion()) && "NEOFORGE".equals(snapshot.environment().loader());
     final var genericPresentation = new GregTechPresentation(Map.of(), gtVersion);
     final var machineItems = new HashSet<String>();
     snapshot.registries().stream().filter(row -> row.kind() == RuntimeData.Kind.ITEM
@@ -78,7 +82,7 @@ final class RuntimeRecipeCatalog {
       evidence.put(entry.id(), entry);
       final var observed = entry.runtime();
       final var state = observed.properties();
-      final var projected = verified(entry.id(), observed, instance, validator, gtEditing, verified753);
+      final var projected = verified(entry.id(), observed, instance, validator, gtEditing, verified753, verifiedGt8);
       final String moddedPayload = verifiedModdedPayload(observed, integration);
       final String raw = projected.map(RecipeDefinition::rawJson).orElseGet(() ->
           moddedPayload.isEmpty() ? nativeBuilderPayload(observed) : moddedPayload);
@@ -215,7 +219,8 @@ final class RuntimeRecipeCatalog {
   }
 
   private boolean compatibleStatic(final RecipeMergeService.Entry entry, final RuntimeData.Recipe observed, final JsonObject state) {
-    if (!observed.adapter().equals("gtceu-runtime-codec")) return true;
+    if (!observed.adapter().equals("gtceu-runtime-codec")
+        && !observed.runtimeClass().equals("com.gregtechceu.gtceu.api.recipe.GTRecipe")) return true;
     try {
       final var codec = state.get("codecPayload");
       return codec != null && codec.equals(com.google.gson.JsonParser.parseString(entry.staticDefinitions().getFirst().rawJson()));
@@ -225,7 +230,8 @@ final class RuntimeRecipeCatalog {
   }
 
   private Optional<RecipeDefinition> verified(final ResourceLocation id, final RuntimeData.Recipe observed,
-                                              final Path instance, final RecipeValidator validator, final boolean gtEditing, final boolean verified753) {
+                                               final Path instance, final RecipeValidator validator, final boolean gtEditing,
+                                               final boolean verified753, final boolean verifiedGt8) {
     try {
       final String raw;
       if (new VanillaRuntimeDraft().supports(observed)) {
@@ -239,6 +245,8 @@ final class RuntimeRecipeCatalog {
       } else if (verified753 && observed.adapter().equals("gtceu-runtime-codec")
           && observed.serializer().equals("gtceu:machine")) {
         raw = new GregTechRuntimeDraft().copyObserved753(observed);
+      } else if (verifiedGt8 && new GregTech8Profile().observes(observed)) {
+        raw = new GregTech8Profile().copyObserved(observed);
       } else return Optional.empty();
       final var source = new RuntimeRecipeBase().source(instance, observed.adapter(), observed.type(), observed.serializer());
       final var valid = validator.validate(id, raw, source);

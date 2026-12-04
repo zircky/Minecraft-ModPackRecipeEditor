@@ -55,9 +55,21 @@ public final class GregTechMachineCatalog {
       for (final var type : machine.recipeTypes())
         registeredMachines.computeIfAbsent(type, ignored -> new ArrayList<>()).add(machine);
     final var observed = new HashMap<String, Integer>();
+    final var cleanrooms = new com.google.gson.JsonObject();
+    final var gt8 = new GregTech8Profile();
     for (final var recipe : snapshot.recipes()) {
       if (!recipe.type().equals("UNKNOWN") && (authoritative || recipe.adapter().startsWith("gtceu-")
           || recipe.serializer().equals("gtceu:machine"))) observed.merge(recipe.type(), 1, Integer::sum);
+      if (gt8.observes(recipe)
+          && recipe.properties().get("codecPayload") instanceof com.google.gson.JsonObject codec
+          && codec.get("recipeConditions") instanceof com.google.gson.JsonArray conditions) {
+        for (final var condition : conditions) {
+          if (condition instanceof com.google.gson.JsonObject row
+              && new com.google.gson.JsonPrimitive("gtceu:cleanroom").equals(row.get("type"))
+              && row.get("cleanroom") instanceof com.google.gson.JsonPrimitive id && id.isString())
+            cleanrooms.addProperty(id.getAsString(), id.getAsString());
+        }
+      }
     }
     final var result = new TreeMap<ResourceLocation, Machine>();
     snapshot.registries().stream().filter(row -> row.kind() == RuntimeData.Kind.RECIPE_TYPE).forEach(row -> {
@@ -72,9 +84,12 @@ public final class GregTechMachineCatalog {
         } catch (NumberFormatException ignored) { /* No verified capacity for this entry. */ }
       });
       final var id = ResourceLocation.parse(row.id());
+      final var metadata = new HashMap<>(row.metadata());
+      if (!cleanrooms.isEmpty() && GregTech8Profile.VERSION.equals(metadata.get("gt.machineVersion")))
+        metadata.putIfAbsent("gt.presentation.cleanrooms", cleanrooms.toString());
       result.put(id, new Machine(id, row.displayName().isBlank() ? row.id() : row.displayName(),
           row.metadata().getOrDefault("sourceMod", "UNKNOWN"), row.metadata().getOrDefault("gt.machineVersion", "UNKNOWN"),
-          limits, registeredMachines.getOrDefault(id, List.of()), observed.getOrDefault(row.id(), 0), row.metadata()));
+          limits, registeredMachines.getOrDefault(id, List.of()), observed.getOrDefault(row.id(), 0), metadata));
     });
     if (!authoritative) for (final String value : observed.keySet()) {
       final var id = ResourceLocation.parse(value);

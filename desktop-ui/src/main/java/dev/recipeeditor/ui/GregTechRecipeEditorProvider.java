@@ -61,7 +61,7 @@ public final class GregTechRecipeEditorProvider implements RecipeEditorProvider 
   }
 
   private Node conditionRow(final JsonNode value, final int index, final RecipeEditorContext context) {
-    final String id = value.path("type").asText("Unknown");
+    final String id = value.path("type").asText("Unknown").replaceFirst("^gtceu:", "");
     final var descriptor = conditions.editable(value, context.integration());
     final String name = descriptor.map(GregTechConditions.Type::title).orElse(switch (id) {
       case "steam_vent" -> "Vent (managed by GregTech)";
@@ -118,7 +118,7 @@ public final class GregTechRecipeEditorProvider implements RecipeEditorProvider 
           @Override public String fromString(final String label) { return label; }
         });
         select.setAccessibleText(field.label());
-        select.setValue(current.isBlank() ? select.getItems().getFirst() : current);
+        select.setValue(current.isBlank() ? select.getItems().stream().findFirst().orElse(null) : current);
         fields.put(field.key(), select.valueProperty());
         layout.getChildren().add(select);
         continue;
@@ -143,16 +143,15 @@ public final class GregTechRecipeEditorProvider implements RecipeEditorProvider 
       reverse.selectedProperty().bind(time.valueProperty().isEqualTo("Night"));
       layout.getChildren().add(time);
     } else if (type.inverted()) layout.getChildren().add(reverse);
-    final var emitter = new dev.recipeeditor.exporters.GregTechConditionPreview();
-    final var installed = context.integration().mods().keySet();
-    final var example = new Label(emitter.render(conditions.condition(type, help.example(), false), installed));
+    final boolean gt8 = new dev.recipeeditor.integrations.gregtech.GregTech8Profile().matches(context.integration());
+    final var example = new Label(preview(conditions.condition(type, help.example(), false, context.integration()), context, gt8));
     example.setWrapText(true);
     final var generated = new Label();
     generated.setWrapText(true);
     final var error = new Label();
     error.setWrapText(true);
     error.getStyleClass().add("validation-error");
-    layout.getChildren().addAll(new Label("KubeJS example (GTCEu 7.5.3)"), example,
+    layout.getChildren().addAll(new Label("KubeJS example"), example,
         new Label("Generated JavaScript"), generated, error);
     dialog.getDialogPane().setContent(layout);
     final var result = new java.util.concurrent.atomic.AtomicReference<JsonNode>();
@@ -160,9 +159,9 @@ public final class GregTechRecipeEditorProvider implements RecipeEditorProvider 
     final Runnable validate = () -> {
       try {
         final var values = new LinkedHashMap<String, String>();
-        fields.forEach((key, input) -> values.put(key, input.getValue()));
-        final var condition = conditions.condition(type, values, reverse.isSelected());
-        generated.setText(emitter.render(condition, installed));
+        fields.forEach((key, input) -> values.put(key, java.util.Objects.toString(input.getValue(), "")));
+        final var condition = conditions.condition(type, values, reverse.isSelected(), context.integration());
+        generated.setText(preview(condition, context, gt8));
         result.set(condition);
         error.setText("");
         ok.setDisable(false);
@@ -180,6 +179,17 @@ public final class GregTechRecipeEditorProvider implements RecipeEditorProvider 
     dialog.showAndWait().ifPresent(commit);
   }
 
+  private String preview(final JsonNode condition, final RecipeEditorContext context, final boolean gt8) {
+    final var emitter = new dev.recipeeditor.exporters.GregTechConditionPreview();
+    final var installed = context.integration().mods().keySet();
+    if (!gt8) return emitter.render(condition, installed);
+    try {
+      return emitter.renderGt8(condition, installed);
+    } catch (IllegalArgumentException unavailable) {
+      return unavailable.getMessage() + ". Use codec JSON.";
+    }
+  }
+
   private java.util.Map<String, String> cleanrooms(final RecipeEditorContext context) {
     final var result = new LinkedHashMap<String, String>();
     final String captured = context.machineMetadata().get("gt.presentation.cleanrooms");
@@ -194,7 +204,7 @@ public final class GregTechRecipeEditorProvider implements RecipeEditorProvider 
         result.clear();
       }
     }
-    if (result.isEmpty()) {
+    if (result.isEmpty() && !new dev.recipeeditor.integrations.gregtech.GregTech8Profile().matches(context.integration())) {
       result.put("cleanroom", "Cleanroom");
       result.put("sterile_cleanroom", "Sterile Cleanroom");
     }

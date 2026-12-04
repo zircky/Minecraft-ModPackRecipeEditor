@@ -24,8 +24,10 @@ public final class GregTechRecipeParser implements RecipeParser {
   }
 
   public boolean verifiedRuntime(final RecipeSource source, final RecipeTypeDefinition type) {
-    return type.location().filter(id -> new dev.recipeeditor.recipeengine.editor.RuntimeRecipeBase()
-        .matches(source, "gtceu-runtime-codec", id.toString(), "gtceu:machine")).isPresent();
+    final var base = new dev.recipeeditor.recipeengine.editor.RuntimeRecipeBase();
+    return type.location().filter(id -> base.matches(source, "gtceu-runtime-codec", id.toString(), "gtceu:machine")
+        || base.matches(source, GregTech8Profile.RUNTIME_ADAPTER, id.toString(), id.toString())
+        || new GregTech8Profile().matchesDraft(source, id.toString())).isPresent();
   }
 
   @Override

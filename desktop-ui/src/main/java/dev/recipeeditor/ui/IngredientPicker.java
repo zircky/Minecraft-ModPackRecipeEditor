@@ -4,6 +4,8 @@ import dev.recipeeditor.recipeengine.RecipeSlotContent;
 
 import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.integrations.gregtech.GregTechSlotChance;
+import dev.recipeeditor.integrations.gregtech.GregTechAmountRange;
+import dev.recipeeditor.integrations.gregtech.GregTechComponentMatch;
 import dev.recipeeditor.recipeengine.DiscoveryResult;
 import dev.recipeeditor.recipeengine.editor.RecipeFormService;
 import dev.recipeeditor.registry.*;
@@ -26,7 +28,8 @@ import java.util.Set;
  */
 public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
   private final org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(IngredientPicker.class);
-  public record Selection(ResourceLocation id, boolean tag, int amount, String json, GregTechSlotChance chance) {
+  public record Selection(ResourceLocation id, boolean tag, int amount, String json, GregTechSlotChance chance,
+                          GregTechAmountRange range, GregTechComponentMatch components) {
   }
 
   public IngredientPicker(final Window owner, final DiscoveryResult result, final ResourceKind kind, final boolean allowTag, final boolean allowAmount) {
@@ -43,6 +46,12 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
 
   IngredientPicker(final Window owner, final DiscoveryResult result, final ResourceKind kind, final boolean allowTag,
                    final boolean allowAmount, final String initialJson, final String language, final GregTechSlotChance chance) {
+    this(owner, result, kind, allowTag, allowAmount, initialJson, language, chance, false, null, null);
+  }
+
+  IngredientPicker(final Window owner, final DiscoveryResult result, final ResourceKind kind, final boolean allowTag,
+                   final boolean allowAmount, final String initialJson, final String language, final GregTechSlotChance chance,
+                   final boolean gt8, final GregTechAmountRange initialRange, final GregTechComponentMatch initialComponents) {
     initOwner(owner);
     new UiTheme().apply(getDialogPane());
     setTitle(chance != null && !chance.input() ? (kind == ResourceKind.FLUID ? "Pick fluid result" : "Pick result")
@@ -105,7 +114,16 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
     addChoice.setDisable(!allowTag);
     final var error = new Label();
     error.getStyleClass().add("validation-error");
-    final var chanceControls = chance == null ? null : new ChanceControls(chance);
+    final var chanceControls = chance == null ? null : new ChanceControls(chance, !gt8);
+    final var range = new CheckBox("Random quantity");
+    final var maximum = new TextField(initialRange == null ? "" : Integer.toString(initialRange.maximum()));
+    final var componentJson = new TextArea(initialComponents == null ? "" : initialComponents.json());
+    componentJson.setPromptText("Data-component predicate JSON");
+    componentJson.setPrefRowCount(3);
+    final var strictComponents = new CheckBox("Exact component values");
+    strictComponents.setSelected(initialComponents != null && initialComponents.strict());
+    range.setSelected(initialRange != null);
+    maximum.disableProperty().bind(range.selectedProperty().not());
     final String amountLabel = kind == ResourceKind.FLUID ? "Amount (mB)" : "Amount";
     final var heading = new HBox(6, search);
     HBox.setHgrow(search, Priority.ALWAYS);
@@ -134,6 +152,13 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
       spec.getChildren().add(new VBox(4, new Label(amountLabel), amount));
     }
     fields.getChildren().add(spec);
+    if (gt8) {
+      if (initialRange != null) amount.getValueFactory().setValue(initialRange.minimum());
+      fields.getChildren().add(new HBox(8, range, new Label("Maximum"), maximum));
+      final var components = new TitledPane("Data components", new VBox(6, componentJson, strictComponents));
+      components.setExpanded(initialComponents != null);
+      fields.getChildren().add(components);
+    }
     final var originalStack = RecipeSlotContent.parse(initialJson);
     if (!originalStack.nbt().isBlank() || !originalStack.components().isBlank()) {
       final var variant = new TextArea((originalStack.nbt().isBlank() ? "" : "NBT\n" + originalStack.nbt())
@@ -438,6 +463,11 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
         if (allowAmount && !validAmount(amount.getEditor().getText()))
           throw new IllegalArgumentException("Amount must be 1..1000000");
         if (allowAmount) amount.getValueFactory().setValue(Integer.parseInt(amount.getEditor().getText()));
+        if (range.isSelected()) selectedRange(amount.getValue(), maximum.getText());
+        if (!componentJson.getText().isBlank()) {
+          if (range.isSelected()) throw new IllegalArgumentException("Use either a quantity range or a simple component predicate");
+          new GregTechComponentMatch(componentJson.getText(), strictComponents.isSelected());
+        }
         if (changed[0] || selection.choices().isEmpty())
           selection.replace(choices.getSelectionModel().getSelectedIndex(), selected);
         selection.json();
@@ -449,8 +479,16 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
     setResultConverter(button -> {
       if (button != ButtonType.OK) return null;
       final var content = pickerContent(selection.json());
-      return new Selection(content.id(), content.kind() == RecipeSlotContent.Kind.TAG, amount.getValue(), selection.json(), chanceControls == null ? null : chanceControls.edited());
+      return new Selection(content.id(), content.kind() == RecipeSlotContent.Kind.TAG, amount.getValue(), selection.json(),
+          chanceControls == null ? null : chanceControls.edited(),
+          range.isSelected() ? selectedRange(amount.getValue(), maximum.getText()) : null,
+          componentJson.getText().isBlank() ? null : new GregTechComponentMatch(componentJson.getText(), strictComponents.isSelected()));
     });
+  }
+
+  private GregTechAmountRange selectedRange(final int minimum, final String maximum) {
+    if (!validAmount(maximum)) throw new IllegalArgumentException("Maximum amount must be 1..1000000");
+    return new GregTechAmountRange(minimum, Integer.parseInt(maximum));
   }
 
   private Button resourceTile(final RegistryEntry entry, final DiscoveryResult result, final TextureResourceService textures,
@@ -504,7 +542,7 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
     private final TextField percent;
     private final TextField boost;
 
-    private ChanceControls(final GregTechSlotChance initial) {
+    private ChanceControls(final GregTechSlotChance initial, final boolean boostAvailable) {
       super(6);
       this.initial = initial;
       percent = new TextField(initial.mode() == GregTechSlotChance.Mode.CHANCED ? initial.percent() : "25");
@@ -531,8 +569,8 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
         }
       });
       mode.setValue(initial.mode());
-      final var fields = new HBox(8, new VBox(4, new Label(initial.input() ? "Consumption chance (%)" : "Output chance (%)"), percent),
-          new VBox(4, new Label("Chance boost"), boost));
+      final var fields = new HBox(8, new VBox(4, new Label(initial.input() ? "Consumption chance (%)" : "Output chance (%)"), percent));
+      if (boostAvailable) fields.getChildren().add(new VBox(4, new Label("Chance boost"), boost));
       fields.visibleProperty().bind(mode.valueProperty().isEqualTo(GregTechSlotChance.Mode.CHANCED));
       fields.managedProperty().bind(fields.visibleProperty());
       getChildren().addAll(new HBox(8, new Label(initial.input() ? "Consumption mode" : "Output mode"), mode), fields);

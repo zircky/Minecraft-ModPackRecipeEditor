@@ -15,6 +15,13 @@ public final class GregTechIntegration implements ModIntegration {
   @Override
   public IntegrationCapabilities capabilities(final IntegrationContext context) {
     if (!context.mods().containsKey(modId())) return unavailable(SupportLevel.UNSUPPORTED, "GTCEu is not installed");
+    if (new GregTech8Profile().matches(context))
+      return new IntegrationCapabilities(SupportLevel.PARTIALLY_SUPPORTED, "gtceu-8/d49b430",
+          Map.of("Runtime Extraction", SupportLevel.PARTIALLY_SUPPORTED, "Recipe Mapping", SupportLevel.PARTIALLY_SUPPORTED,
+              "Visual Editing", SupportLevel.SUPPORTED,
+              "KubeJS Export", GregTech8Profile.KUBEJS.equals(context.mods().get("kubejs"))
+                  ? SupportLevel.PARTIALLY_SUPPORTED : SupportLevel.UNSUPPORTED),
+          List.of("GT8 recipe editing uses complete runtime machine definitions and observed slot limits."));
     if (context.minecraftVersion().equals("1.21.1") && context.loader() == ModLoaderType.NEOFORGE)
       return new IntegrationCapabilities(SupportLevel.PARTIALLY_SUPPORTED, "gtceu/observed-neoforge-codec",
           Map.of("Runtime Extraction", SupportLevel.PARTIALLY_SUPPORTED, "Recipe Mapping", SupportLevel.PARTIALLY_SUPPORTED,

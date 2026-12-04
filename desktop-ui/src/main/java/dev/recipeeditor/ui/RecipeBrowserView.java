@@ -1157,7 +1157,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       String failure = "";
       if (!id.getText().isBlank()) try {
         final var location = validateNewId(id.getText());
-        if (type != null && type.id().startsWith("gtceu:") && (location.namespace().equals("minecraft")
+        if (type != null && (type.id().startsWith("gtceu:") || isGt8Machine(type.id())) && (location.namespace().equals("minecraft")
             || !location.path().startsWith(ResourceLocation.parse(type.id()).path() + "/")))
           throw new IllegalArgumentException("Use a non-Minecraft namespace and a path starting with "
               + ResourceLocation.parse(type.id()).path() + "/.");
@@ -1227,6 +1227,13 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       else result.putIfAbsent(id, new CreationType(id, source, "", "No verified template for this recipe type."));
     }
     addNativeGregTechTemplates(result, nativeBases);
+    final var gt8 = new dev.recipeeditor.integrations.gregtech.GregTech8Profile();
+    if (gt8.matches(integration)) machines.stream().filter(this::supportsGt8Machine).forEach(machine -> {
+      final String type = machine.id().toString();
+      result.put(type, new CreationType(type, machine.sourceMod(), gt8.emptyDraft(type,
+          machine.limits().getOrDefault("inputs.eu", 0) > 0, machine.limits().getOrDefault("outputs.eu", 0) > 0),
+          "GregTech 8 machine draft with captured slot limits"));
+    });
     if ("7.1.4".equals(integration.mods().get("gtceu"))
         && new dev.recipeeditor.integrations.gregtech.GregTechIntegration().capabilities(integration).enabled("Visual Editing")
         && "2001.6.4-build.120".equals(integration.mods().get("kubejs"))) {
@@ -1280,9 +1287,24 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   }
 
   private void openNewRecipe(final ResourceLocation id, final String template) {
-    final var source = new RecipeSource(SourceType.LOCAL_RESOURCE, List.of(), java.nio.file.Path.of("unsaved-project.json"),
-        "changes/" + id, "Unsaved project overlay (logical path)");
-    showDraft(new RecipeEditSession(id, source, template), true, null);
+    final String type = new RecipeFormService().type(template);
+    showDraft(new RecipeEditSession(id, draftSource(id, type, "Unsaved project overlay (logical path)"), template), true, null);
+  }
+
+  private boolean supportsGt8Machine(final dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog.Machine machine) {
+    return machine.confirmed() && dev.recipeeditor.integrations.gregtech.GregTech8Profile.VERSION.equals(machine.observedVersion())
+        && !machine.limits().isEmpty();
+  }
+
+  private boolean isGt8Machine(final String type) {
+    return new dev.recipeeditor.integrations.gregtech.GregTech8Profile().matches(integration)
+        && machines.stream().anyMatch(machine -> machine.id().toString().equals(type) && supportsGt8Machine(machine));
+  }
+
+  private RecipeSource draftSource(final ResourceLocation id, final String type, final String description) {
+    if (isGt8Machine(type)) return new dev.recipeeditor.integrations.gregtech.GregTech8Profile().draftSource(id.toString(), type);
+    return new RecipeSource(SourceType.LOCAL_RESOURCE, List.of(), java.nio.file.Path.of("unsaved-project.json"),
+        "changes/" + id, description);
   }
 
   private boolean readOnlyModRecipe(final RecipeDefinition recipe) {
@@ -1336,15 +1358,14 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     if (bases.size() > 1 && new UiTheme().apply(new Alert(Alert.AlertType.CONFIRMATION, "This ID has " + bases.size() + " original sources. Saving creates one project override for all candidates; the runtime winner is unknown. Continue?", ButtonType.YES, ButtonType.NO)).showAndWait().orElse(ButtonType.NO) != ButtonType.YES)
       return;
     final String baseline = bases.isEmpty() ? editable.rawJson() : bases.stream().filter(base -> base.source().equals(editable.source())).findFirst().orElse(bases.getFirst()).rawJson();
-    final var source = new RecipeSource(SourceType.LOCAL_RESOURCE, List.of(), java.nio.file.Path.of("unsaved-project.json"), "changes/" + recipe.id(), "Unsaved project overlay (logical path)");
+    final var source = draftSource(recipe.id(), recipe.type().displayId(), "Unsaved project overlay (logical path)");
     showDraft(new RecipeEditSession(recipe.id(), source, editable.rawJson(), baseline), false, canDelete(recipe) ? () -> delete(recipe) : null, action);
   }
 
   private void duplicate(final RecipeDefinition recipe) {
     if (!canDuplicate(recipe)) return;
     newId("Duplicate Recipe").ifPresent(id -> {
-      final var source = new RecipeSource(SourceType.LOCAL_RESOURCE, List.of(), java.nio.file.Path.of("unsaved-project.json"),
-          "changes/" + id, "Project copy of " + recipe.id());
+      final var source = draftSource(id, recipe.type().displayId(), "Project copy of " + recipe.id());
       showDraft(new RecipeEditSession(id, source, recipe.rawJson()), true, null);
     });
   }
@@ -1698,7 +1719,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     }
     final var presentation = display(recipe);
     final var observed = observation(recipe);
-    final boolean gregTech = recipe.type().displayId().startsWith("gtceu:") || observed != null && new GregTechRecipeVisualization().supports(observed.runtime());
+    final boolean gregTech = recipe.type().displayId().startsWith("gtceu:") || isGt8Machine(recipe.type().displayId())
+        || observed != null && new GregTechRecipeVisualization().supports(observed.runtime());
     final var machine = machines.stream().filter(row -> row.id().toString().equals(recipe.type().displayId())).findFirst();
     final var viewed = visualDefinition(recipe, gregTech, machine);
     final var machineName = label(gregTech ? "Machine: " + presentation.machine() : "Type: " + presentation.type() + " · " + presentation.machine());

@@ -40,6 +40,7 @@ public final class Minecraft1211Integration implements RecipeFormatAdapter {
   @Override
   public List<RecipeParser> parsers() {
     final var parsers = new java.util.ArrayList<>(new Vanilla1201Parsers().parsers(vanillaSchema()));
+    parsers.add(new dev.recipeeditor.integrations.gregtech.GregTechRecipeParser());
     parsers.add(new ProjectRecipeAdapters().modernRegistry());
     return List.copyOf(parsers);
   }

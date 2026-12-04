@@ -462,21 +462,22 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     final var fields = new VBox(6, new Label("Recipe Properties"));
     machineProperties.clear();
     durationProperty(fields, root.at("/duration"));
-    final var energy = root.at("/tickInputs/eu/0/content");
-    if (root.at("/tickInputs/eu").size() == 1) {
-      if (energy.isIntegralNumber()) machineProperty(fields, "Energy (EU/t)", "/tickInputs/eu/0/content", energy);
-      else {
-        machineProperty(fields, "Voltage (EU)", "/tickInputs/eu/0/content/voltage", energy.path("voltage"));
-        machineProperty(fields, "Amperage", "/tickInputs/eu/0/content/amperage", energy.path("amperage"));
+    for (final String role : List.of("tickInputs", "tickOutputs")) {
+      final boolean input = role.equals("tickInputs");
+      final String key = root.path(role).has("gtceu:eu") ? "gtceu:eu" : "eu";
+      final String group = "/" + role + "/" + key;
+      final String pointer = group + "/0/content";
+      final var energy = root.at(pointer);
+      if (root.at(group).size() == 1) {
+        if (energy.isIntegralNumber()) machineProperty(fields, input ? "Energy (EU/t)" : "Energy production (EU/t)", pointer, energy);
+        else {
+          machineProperty(fields, input ? "Voltage (EU)" : "Output voltage (EU)", pointer + "/voltage", energy.path("voltage"));
+          machineProperty(fields, input ? "Amperage" : "Output amperage", pointer + "/amperage", energy.path("amperage"));
+        }
       }
-    }
-    if (root.at("/tickOutputs/eu").size() == 1) {
-      final var produced = root.at("/tickOutputs/eu/0/content");
-      if (produced.isIntegralNumber()) machineProperty(fields, "Energy production (EU/t)", "/tickOutputs/eu/0/content", produced);
-      else {
-        machineProperty(fields, "Output voltage (EU)", "/tickOutputs/eu/0/content/voltage", produced.path("voltage"));
-        machineProperty(fields, "Output amperage", "/tickOutputs/eu/0/content/amperage", produced.path("amperage"));
-      }
+      final String computation = "/" + role + "/gtceu:cwu/0/content";
+      if (root.at(computation).isIntegralNumber())
+        machineProperty(fields, input ? "Computation input (CWU/t)" : "Computation output (CWU/t)", computation, root.at(computation));
     }
     return fields;
   }
@@ -882,9 +883,14 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
 
   record MachineEdit(String role, String capability, int index, int limit, String initial, int circuit,
                      GregTechSlotChance chance,
-                     boolean arrayFluid) {
+                     boolean arrayFluid, boolean gt8, GregTechAmountRange range, GregTechComponentMatch components) {
+    boolean input() {
+      return role.equals("inputs") || role.equals("tickInputs");
+    }
+
     String configurationPath() {
-      return "/" + role + "/" + capability + "/" + index + "/content/configuration";
+      return "/" + role + "/" + (gt8 ? "gtceu:" : "") + capability + "/" + index
+          + (gt8 ? "/content/ingredient/configuration" : "/content/configuration");
     }
   }
 
@@ -898,7 +904,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       if (category == null || address.index() < 0) return;
       final var editIndex = capacities.editIndex(category, machine, root, address.index());
       final var limit = category.limit(machine);
-      final var entries = category.entries(root);
+      final var entries = category.entries(root, machine);
       if (editIndex.isEmpty()) {
         slot.describeTooltip("", limit == null ? "\nRead only: capacity was not captured" :
             "\nUnavailable for editing · Used: " + entries.size() + " / " + limit);
@@ -906,18 +912,20 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       }
       final String role = category.role, capability = category.capability;
       final int index = editIndex.getAsInt();
+      final boolean gt8 = GregTech8Profile.VERSION.equals(machine.observedVersion());
+      final boolean input = role.equals("inputs") || role.equals("tickInputs");
       final var wrapper = entries.path(index);
       final var content = wrapper.path("content");
-      final var circuit = GregTechCircuit.TYPE.equals(content.path("type").asText())
-          ? new GregTechCircuit().configuration(content) : OptionalInt.empty();
+      final var circuit = new GregTechCircuit().configuration(gt8 ? content.path("ingredient") : content);
       final String initial = slots.flat(content, capability);
       if (index < entries.size() && initial.isEmpty() && circuit.isEmpty()) {
         slot.describeTooltip("", "\nRead only: unsupported occupied ingredient. Original JSON is preserved.");
         return;
       }
-      final var chance = GregTechSlotChance.inspect(machine.observedVersion(), role.equals("inputs"), wrapper).orElse(null);
-      final var edit = new MachineEdit(role, capability, index, limit, initial, circuit.orElse(-1), chance,
-          index == entries.size() && "7.5.3".equals(machine.observedVersion()));
+      final var chance = GregTechSlotChance.inspect(machine.observedVersion(), input, wrapper).orElse(null);
+      final var edit = new MachineEdit(role, capability, index, capacities.capacity(category, machine, root, limit),
+          initial, circuit.orElse(-1), chance, index == entries.size() && "7.5.3".equals(machine.observedVersion()), gt8,
+          gt8 ? slots.range(content).orElse(null) : null, gt8 ? slots.components(content, capability).orElse(null) : null);
       slot.describeTooltip("", "\n" + category.label + " · Used: " + entries.size() + " / " + limit);
       if (index == entries.size()) slot.emptyAvailable();
       slot.editable(() -> action.accept(edit, false),
@@ -932,32 +940,46 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     }
     final var editing = new GregTechSlotEditing();
     if (clear) {
-      patch(rawJson -> editing.remove(rawJson, slot.role(), slot.capability(), slot.index()));
+      patch(rawJson -> editing.remove(rawJson, slot.role(), slot.capability(), slot.index(), slot.gt8()));
       return;
     }
     if (slot.circuit() >= 0) {
-      final var dialog = new Dialog<Integer>();
-      dialog.initOwner(getScene().getWindow());
-      dialog.setTitle("Integrated Circuit configuration");
-      new UiTheme().apply(dialog.getDialogPane());
-      final var value = new Spinner<Integer>(GregTechCircuit.MIN, GregTechCircuit.MAX, slot.circuit());
-      dialog.getDialogPane().setContent(value);
-      dialog.getDialogPane().getButtonTypes().setAll(ButtonType.OK, ButtonType.CANCEL);
-      dialog.setResultConverter(button -> button == ButtonType.OK ? value.getValue() : null);
-      dialog.showAndWait().ifPresent(selected -> patch(text -> new GregTechRecipeEditing()
+      circuitConfiguration(slot.circuit()).ifPresent(selected -> patch(text -> new GregTechRecipeEditing()
           .replace(text, slot.configurationPath(), selected.toString())));
       return;
     }
     final var kind = slot.capability().equals("fluid") ? ResourceKind.FLUID : ResourceKind.ITEM;
     logger.debug("GregTech visual slot editor opened: {} {}.{}[{}]", session.id(), slot.role(), slot.capability(), slot.index());
-    new IngredientPicker(getScene().getWindow(), discovery, kind, slot.role().equals("inputs"), true, slot.initial(), language, slot.chance())
-        .showAndWait().ifPresent(pick -> patch(text -> {
-          final var reference = (com.fasterxml.jackson.databind.node.ObjectNode) new GregTechRecipeMapper().object(pick.json()).deepCopy();
-          reference.remove("amount");
-          if (pick.chance() != null) logger.debug("GregTech slot chance updated: {} {}.{}[{}] {} {}% boost={}",
-              session.id(), slot.role(), slot.capability(), slot.index(), pick.chance().mode(), pick.chance().percent(), pick.chance().boost());
-          return editing.replace(text, slot.role(), slot.capability(), slot.index(), slot.limit(), reference.toString(), pick.amount(), pick.chance(), slot.arrayFluid());
-        }));
+    new IngredientPicker(getScene().getWindow(), discovery, kind, slot.input(), true, slot.initial(), language,
+        slot.chance(), slot.gt8(), slot.range(), slot.components())
+        .showAndWait().ifPresent(pick -> {
+          if (slot.gt8() && slot.input() && !pick.tag() && kind == ResourceKind.ITEM
+              && pick.components() == null && pick.range() == null && pick.id().toString().equals(GregTechCircuit.PREVIEW_ITEM)) {
+            circuitConfiguration(0).ifPresent(configuration -> patch(text ->
+                editing.replaceGt8Circuit(text, slot.role(), slot.index(), slot.limit(), configuration)));
+            return;
+          }
+          patch(text -> {
+            final var reference = (com.fasterxml.jackson.databind.node.ObjectNode) new GregTechRecipeMapper().object(pick.json()).deepCopy();
+            reference.remove("amount");
+            if (pick.chance() != null) logger.debug("GregTech slot chance updated: {} {}.{}[{}] {} {}% boost={}",
+                session.id(), slot.role(), slot.capability(), slot.index(), pick.chance().mode(), pick.chance().percent(), pick.chance().boost());
+            return editing.replace(text, slot.role(), slot.capability(), slot.index(), slot.limit(), reference.toString(),
+                pick.amount(), pick.chance(), slot.arrayFluid(), slot.gt8(), pick.range(), pick.components());
+          });
+        });
+  }
+
+  private Optional<Integer> circuitConfiguration(final int initial) {
+    final var dialog = new Dialog<Integer>();
+    dialog.initOwner(getScene().getWindow());
+    dialog.setTitle("Integrated Circuit configuration");
+    new UiTheme().apply(dialog.getDialogPane());
+    final var value = new Spinner<Integer>(GregTechCircuit.MIN, GregTechCircuit.MAX, initial);
+    dialog.getDialogPane().setContent(value);
+    dialog.getDialogPane().getButtonTypes().setAll(ButtonType.OK, ButtonType.CANCEL);
+    dialog.setResultConverter(button -> button == ButtonType.OK ? value.getValue() : null);
+    return dialog.showAndWait();
   }
 
   void convertType(final String target) {

@@ -41,18 +41,21 @@ public final class GregTechConditions {
   }
 
   public List<Type> available(final IntegrationContext context) {
+    if (new GregTech8Profile().matches(context))
+      return TYPES.stream().filter(type -> !type.id().equals("game_stage"))
+          .filter(type -> type.dependency().isEmpty() || context.mods().containsKey(type.dependency())).toList();
     if (!context.minecraftVersion().equals("1.20.1") || context.loader() != ModLoaderType.FORGE
         || !"7.5.3".equals(context.mods().get("gtceu"))) return List.of();
     return TYPES.stream().filter(type -> type.dependency().isEmpty() || context.mods().containsKey(type.dependency())).toList();
   }
 
   public Optional<Type> editable(final JsonNode condition, final IntegrationContext context) {
-    return available(context).stream().filter(type -> type.id().equals(condition.path("type").asText()))
+    return available(context).stream().filter(type -> typeId(type, context).equals(condition.path("type").asText()))
         .filter(type -> {
           try {
             final var values = new java.util.LinkedHashMap<String, String>();
             for (final var field : type.fields()) values.put(field.key(), display(field, condition.get(field.key())));
-            final var roundTrip = condition(type, values, condition.path("reverse").asBoolean());
+            final var roundTrip = condition(type, values, condition.path("reverse").asBoolean(), context);
             if (condition.has("reverse") && condition.get("reverse").isBoolean())
               roundTrip.put("reverse", condition.get("reverse").booleanValue());
             return new GregTechRecipeMapper().object(roundTrip.toString()).equals(condition);
@@ -114,6 +117,17 @@ public final class GregTechConditions {
     if (node.has("min") && node.path("min").intValue() > node.path("max").intValue())
       throw new IllegalArgumentException("Minimum Y must not exceed maximum Y");
     return node;
+  }
+
+  public ObjectNode condition(final Type type, final Map<String, String> values, final boolean reverse,
+                              final IntegrationContext context) {
+    final var node = condition(type, values, reverse);
+    node.put("type", typeId(type, context));
+    return node;
+  }
+
+  private String typeId(final Type type, final IntegrationContext context) {
+    return new GregTech8Profile().matches(context) ? "gtceu:" + type.id() : type.id();
   }
 
   public String replace(final String raw, final int index, final JsonNode condition) {

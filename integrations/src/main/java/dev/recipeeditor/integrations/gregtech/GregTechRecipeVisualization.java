@@ -180,6 +180,13 @@ public final class GregTechRecipeVisualization {
       final var object = value.getAsJsonObject();
       if (object.has("type")) {
         final var type = object.get("type");
+        if (new com.google.gson.JsonPrimitive("gtceu:int_provider").equals(type) && object.has("inner"))
+          return reference(object.get("inner"), fluid);
+        if (new com.google.gson.JsonPrimitive("gtceu:components").equals(type)) {
+          final var holders = object.get(fluid ? "fluids" : "items");
+          if (holders != null && holders.isJsonPrimitive()) return reference(holders, fluid);
+          if (holders instanceof JsonArray alternatives && alternatives.size() == 1) return reference(alternatives.get(0), fluid);
+        }
         if (!fluid && new com.google.gson.JsonPrimitive("neoforge:intersection").equals(type))
           return object.deepCopy();
         if (!fluid && new com.google.gson.JsonPrimitive("neoforge:components").equals(type)
