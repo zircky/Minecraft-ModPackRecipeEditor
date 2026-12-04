@@ -45,8 +45,10 @@ final class PreviewCachePersistenceTest {
     final var source = new ResourceSource(SourceType.LOCAL_RESOURCE, List.of(), directory, "sprite.png", "fluid test");
     final var visual = new ResourceVisual(ResourceVisual.Status.TEXTURE_SAMPLE,
         List.of(new ResourceVisual.Layer(source, 0xffaabbcc)), "Captured fluid sprite");
+    final var registrySource = new ResourceSource(SourceType.RUNTIME, List.of(), directory,
+        "snapshot/test:molten", "test snapshot");
     final var fluid = new RegistryEntry(ResourceLocation.parse("test:molten"), ResourceKind.FLUID, "Molten", "",
-        Map.of(), List.of(source), List.of(source), DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "test", visual, Map.of());
+        Map.of(), List.of(registrySource), List.of(source), DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "test", visual, Map.of());
     final var index = new RegistryIndex(List.of(fluid));
     final var snapshot = new RuntimeData.Snapshot(2, "fluid", true, new RuntimeData.Environment("session",
         directory.toString(), "1.21.1", "NEOFORGE", "21.1.268", "0.2.0", 0, "2026-12-04"), List.of(),
