@@ -38,6 +38,34 @@ final class PreviewCachePersistenceTest {
   Path directory;
 
   @Test
+  void persistsFluidTextureSamplesAndReopensThemWithoutReadingTheSprite() throws Exception {
+    final var cache = Files.createDirectory(directory.resolve("previews"));
+    final var texture = directory.resolve("sprite.png");
+    Files.write(texture, png(64));
+    final var source = new ResourceSource(SourceType.LOCAL_RESOURCE, List.of(), directory, "sprite.png", "fluid test");
+    final var visual = new ResourceVisual(ResourceVisual.Status.TEXTURE_SAMPLE,
+        List.of(new ResourceVisual.Layer(source, 0xffaabbcc)), "Captured fluid sprite");
+    final var fluid = new RegistryEntry(ResourceLocation.parse("test:molten"), ResourceKind.FLUID, "Molten", "",
+        Map.of(), List.of(source), List.of(source), DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "test", visual, Map.of());
+    final var index = new RegistryIndex(List.of(fluid));
+    final var snapshot = new RuntimeData.Snapshot(2, "fluid", true, new RuntimeData.Environment("session",
+        directory.toString(), "1.21.1", "NEOFORGE", "21.1.268", "0.2.0", 0, "2026-12-04"), List.of(),
+        List.of(), List.of(), List.of(), List.of());
+    byte[] expected;
+    try (var provider = new InventoryPreviewProvider(cache)) {
+      provider.bindSnapshot(index, snapshot, "fluid-fixture");
+      final var image = provider.previewOffline(fluid, index, directory, 64, "").get(5, TimeUnit.SECONDS);
+      assertEquals("PERSISTENT_FLUID_SPRITE", image.source());
+      expected = image.png();
+    }
+    Files.delete(texture);
+    try (var provider = new InventoryPreviewProvider(cache)) {
+      provider.bindSnapshot(index, snapshot, "fluid-fixture");
+      assertArrayEquals(expected, provider.previewOffline(fluid, index, directory, 64, "").get(5, TimeUnit.SECONDS).png());
+    }
+  }
+
+  @Test
   void collectsMissingPreviewsAndReopensNativeAlphaOffline() throws Exception {
     final var captures = new java.util.concurrent.atomic.AtomicInteger();
     final var temporary = new java.util.concurrent.atomic.AtomicBoolean(true);

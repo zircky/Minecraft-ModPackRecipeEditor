@@ -17,6 +17,7 @@ import java.util.concurrent.CompletableFuture;
  */
 final class ClientLocalization {
   private final Map<String, Map<String, String>> names = new HashMap<>();
+  private final Map<net.minecraft.resources.ResourceLocation, String> textureHashes = new HashMap<>();
   private CompletableFuture<Map<String, Map<String, String>>> active;
   private Iterator<Runnable> jobs;
   private String language;
@@ -33,6 +34,7 @@ final class ClientLocalization {
         return;
       }
       language = client.getLanguageManager().getSelected();
+      textureHashes.clear();
       final var work = new ArrayList<Runnable>();
       BuiltInRegistries.ITEM.forEach(value -> work.add(() -> add("ITEM:" + BuiltInRegistries.ITEM.getKey(value),
           value.getDefaultInstance().getHoverName(), value.getDescriptionId())));
@@ -89,7 +91,25 @@ final class ClientLocalization {
     final var flowing = extension.getFlowingTexture(stack);
     if (still != null) data.put("stillTexture", still.toString());
     if (flowing != null) data.put("flowingTexture", flowing.toString());
+    final var sprite = still == null ? flowing : still;
+    if (sprite != null) {
+      final String hash = textureHashes.computeIfAbsent(sprite, this::textureHash);
+      if (!hash.isEmpty()) data.put("textureHashes", dev.recipeeditor.companionprotocol.ProtocolCodec.GSON.toJson(Map.of(sprite.toString(), hash)));
+    }
     data.put("tintColor", HexFormat.of().toHexDigits(extension.getTintColor(stack)));
     names.put(id, Map.copyOf(data));
+  }
+
+  private String textureHash(final net.minecraft.resources.ResourceLocation sprite) {
+    final var id = sprite.withPath(path -> "textures/" + path + ".png");
+    final var resource = Minecraft.getInstance().getResourceManager().getResource(id);
+    if (resource.isEmpty()) return "";
+    final int limit = 2 * 1024 * 1024;
+    try (final var input = resource.orElseThrow().open()) {
+      final byte[] bytes = input.readNBytes(limit + 1);
+      return bytes.length > limit ? "" : HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+    } catch (java.io.IOException | java.security.NoSuchAlgorithmException unavailable) {
+      return "";
+    }
   }
 }

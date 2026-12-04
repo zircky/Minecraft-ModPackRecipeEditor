@@ -195,7 +195,7 @@ Desktop работает на JDK 21, Forge Companion — на JDK 17. Нужн�
 Задача `stageCompanion` собирает две независимые цепочки и записывает JAR и `companion-manifest.json` с SHA‑256 в `build/distributions/companion`:
 
 - Forge 1.20.1, Companion 0.1.4, Java 17.
-- NeoForge 1.21.1 от 21.1.268, Companion 0.1.0, Java 21.
+- NeoForge 1.21.1 от 21.1.268, Companion 0.2.0, Java 21.
 
 В Runtime можно выбрать **Install Companion** после импорта проекта и при закрытой игре. Для сбора откройте локальный мир, нажмите **Connect**, затем **Collect All Runtime Data**. Реестры и рецепты сохраняются в снимок, а превью записываются по мере получения. Для повторного открытия сохранённого снимка доступна команда **Open Cached Snapshot**. NeoForge использует текущий язык Minecraft и универсальный сбор кастомных рецептов. Специализированный каталог материалов GregTech пока доступен в Forge 1.20.1.
 Задача выбирает установленный Java 17 toolchain и запускает отдельный Wrapper Gradle 8.8 / ForgeGradle 6.0.54.

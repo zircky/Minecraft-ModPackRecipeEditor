@@ -52,10 +52,11 @@ val revision = providers.exec {
 tasks.processResources {
     inputs.property("modVersion", project.version)
     inputs.property("revision", revision)
+    inputs.property("protocolVersion", release.getProperty("protocolVersion"))
     filesMatching("META-INF/neoforge.mods.toml") { expand("modVersion" to project.version) }
     doLast {
         val identity = destinationDir.resolve("dev/recipeeditor/companionprotocol/companion.properties")
         identity.parentFile.mkdirs()
-        identity.writeText("version=${project.version}\ngitRevision=${revision.get()}\n")
+        identity.writeText("version=${project.version}\ngitRevision=${revision.get()}\nprotocolVersion=${release.getProperty("protocolVersion")}\n")
     }
 }

@@ -174,14 +174,22 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
       total = jobs.size();
       work = jobs.iterator();
       if (names.isEmpty()) diagnostics.add("Client localization unavailable; names use game API fallback");
-      if (mods.stream().anyMatch(mod -> mod.id().equals("gtceu"))) {
-        diagnostics.add("NeoForge GTCEu uses generic registry and RecipeManager discovery. Specialized runtime integration unavailable.");
-      }
       progress.accept("Collecting " + total + " registry, tag and recipe records");
     }
 
     private RuntimeData.Snapshot snapshot() {
       final long partial = recipes.stream().filter(recipe -> recipe.status() != RuntimeData.Support.SUPPORTED).count();
+      if (mods.stream().anyMatch(mod -> mod.id().equals("gtceu"))) {
+        final var machines = registries.stream().filter(row -> row.kind() == RuntimeData.Kind.RECIPE_TYPE
+            && "GTCEU".equals(row.metadata().get("gt.registry"))).toList();
+        final long limits = machines.stream().filter(row -> "OBSERVED".equals(row.metadata().get("gt.capabilityStatus"))).count();
+        final long fluids = registries.stream().filter(row -> row.kind() == RuntimeData.Kind.FLUID
+            && row.id().startsWith("gtceu:") && row.metadata().containsKey("textureHashes")).count();
+        diagnostics.add("GTCEu capture: " + limits + "/" + machines.size()
+            + " machine types with observed capacities; " + fluids + " fluids with active client sprite hashes."
+            + (limits == 0 ? " Machine capabilities unavailable." : "")
+            + (fluids == 0 ? " Client fluid preview data unavailable." : ""));
+      }
       diagnostics.add("Collected " + registries.size() + " registry records, " + tags.size() + " tags and "
           + recipes.size() + " recipes (" + partial + " without a verified editor projection)");
       final var env = new RuntimeData.Environment(session, gameDirectory(), "1.21.1", "NEOFORGE",

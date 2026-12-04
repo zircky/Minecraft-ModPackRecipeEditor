@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.17.0-alpha — Unreleased
+
+### Added
+
+- Detect installed Companion versions from mod metadata and show bundled, installed and connected versions in Runtime.
+- Verify project compatibility before an explicit install or update. Keep the previous JAR outside the active mods folder and restore it if the replacement fails.
+- Capture GregTech heating coils and active fluid texture hashes with NeoForge Companion 0.2.0.
+
+### Fixed
+
+- Persist fluid sprite samples for offline use and key previews by the captured visual metadata.
+
 ## 1.16.0-alpha — Unreleased
 
 ### Changed

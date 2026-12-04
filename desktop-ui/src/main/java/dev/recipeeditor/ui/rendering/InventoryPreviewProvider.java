@@ -961,7 +961,9 @@ public final class InventoryPreviewProvider implements AutoCloseable {
   }
 
   private ItemPreviewCache.Image fluid(final RegistryEntry entry, final Path root, final SnapshotScope scope) {
-    final String key = "fluid|" + entry.id() + "|64";
+    final String oldKey = "fluid|" + entry.id() + "|64";
+    final boolean hasVisual = !entry.visual().layers().isEmpty();
+    final String key = hasVisual ? oldKey + "|" + digest(entry.visual().layers().toString()) : oldKey;
     if (scope != null) {
       final var saved = disk.read(scope.key(), key, 64, "fluid-asset-v1");
       final var compatible = saved.status() == PersistentItemPreviews.Status.READY ? saved
@@ -971,7 +973,8 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     }
     final var found = frames.preview(entry.visual(), root);
     if (found.png().length == 0) return missing(found.explanation());
-    if (scope != null && entry.visual().status() == ResourceVisual.Status.READY) {
+    if (scope != null && (found.status() == ResourceVisual.Status.READY
+        || found.status() == ResourceVisual.Status.TEXTURE_SAMPLE)) {
       try {
         final byte[] png = fluidPng(found.png());
         disk.write(scope.key(), key, "fluid-asset-v1", 64, png, found.explanation());
