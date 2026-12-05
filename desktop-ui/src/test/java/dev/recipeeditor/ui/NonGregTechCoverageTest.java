@@ -78,7 +78,10 @@ final class NonGregTechCoverageTest {
           .add(layout, recipe, !catalog.authorable().findById(entry.id()).isEmpty() && !catalog.incompatible().contains(entry.id())));
       sources.computeIfAbsent(key, ignored -> new TreeSet<>()).addAll(entry.provenance().candidateSourceModIds());
     }
-    assertEquals(snapshot.recipes().size(), excluded + counts.values().stream().mapToLong(Totals::count).sum());
+    final long nonRecipes = snapshot.recipes().stream().filter(recipe ->
+        !dev.recipeeditor.recipeengine.RecipeTypeDefinition.isRecipe(recipe.type())
+            || !dev.recipeeditor.recipeengine.RecipeTypeDefinition.isRecipe(recipe.serializer())).count();
+    assertEquals(snapshot.recipes().size(), nonRecipes + excluded + counts.values().stream().mapToLong(Totals::count).sum());
     assertTrue(counts.entrySet().stream().anyMatch(row -> row.getKey().serializer().equals("nuclearcraft:melter") && row.getValue().outputs() > 0));
     final var lines = new ArrayList<String>();
     lines.add("Observed type\tSerializer\tStatic source candidates\tRecipes\tNative layout\tProcessing layout\tWithout layout\tInputs seen\tOutputs seen\tProperties seen\tVerified draft base\tExport\tReason for missing layouts");

@@ -1,14 +1,23 @@
 package dev.recipeeditor.exporters;
 
 import dev.recipeeditor.integrations.ModdedRecipeSchema;
+import dev.recipeeditor.integrations.api.IntegrationContext;
+import dev.recipeeditor.recipeengine.RecipeDefinition;
 import dev.recipeeditor.recipeengine.editor.RecipeChange;
+import dev.recipeeditor.recipeengine.editor.RuntimeRecipeBase;
 
 final class ModdedExportSupport {
   boolean supports(final RecipeChange change, final ExportContext context) {
     final var definitions = context.definitions(change);
+    final var integration = IntegrationContext.from(context.modpack());
     return !definitions.isEmpty() && definitions.stream().allMatch(recipe ->
-        ModdedRecipeSchema.find(recipe.type().displayId(), recipe.rawJson()).filter(schema -> schema.supports(
-            context.modpack().minecraftVersion().value(), context.modpack().loader().type(), context.modVersion(schema.modId())))
-            .isPresent() && recipe.source().type() != dev.recipeeditor.registry.SourceType.RUNTIME);
+        ModdedRecipeSchema.find(recipe.type().displayId(), recipe.rawJson(), integration).isPresent() && verifiedSource(recipe));
+  }
+
+  private boolean verifiedSource(final RecipeDefinition recipe) {
+    if (recipe.source().type() != dev.recipeeditor.registry.SourceType.RUNTIME) return true;
+    final String type = recipe.type().displayId();
+    return ModdedRecipeSchema.neoForgeProjection(type)
+        .filter(adapter -> new RuntimeRecipeBase().matches(recipe.source(), adapter, type, type)).isPresent();
   }
 }

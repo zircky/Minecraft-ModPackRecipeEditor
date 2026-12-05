@@ -16,7 +16,11 @@ public final class ProjectRecipeAdapters {
   }
 
   ModdedRecipeAdapterRegistry modernRegistry() {
-    return new ModdedRecipeAdapterRegistry(modern());
+    final var adapters = new java.util.ArrayList<>(modern());
+    adapters.add(new MachineRecipeAdapter(java.util.Set.of(ModdedRecipeSchema.INSCRIBER, ModdedRecipeSchema.CHARGER,
+        ModdedRecipeSchema.CRAFTING_UNIT_TRANSFORM, EntropyRecipeSchema.TYPE,
+        StorageCellDisassemblySchema.TYPE)));
+    return new ModdedRecipeAdapterRegistry(adapters);
   }
 
   ModdedRecipeAdapterRegistry legacyRegistry() {

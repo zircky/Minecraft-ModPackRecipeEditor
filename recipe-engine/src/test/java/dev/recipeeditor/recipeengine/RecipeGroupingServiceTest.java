@@ -13,6 +13,19 @@ final class RecipeGroupingServiceTest {
   private final RecipeGroupingService grouping = new RecipeGroupingService();
 
   @Test
+  void groupsStorageCellDisassemblyByTypeAndRetainsIndividualRecipes() {
+    final String type = RecipeTypeDefinition.STORAGE_CELL_DISASSEMBLY;
+    final var itemCell = recipe("ae2:item_cell", type, item("item_cell_housing", 1, ""));
+    final var portable = recipe("ae2:portable_cell", type, item("chest", 1, ""), item("fluid_cell_housing", 1, ""));
+    final var unrelated = recipe("test:unrelated", "test:other", portable.outputs().getFirst());
+    final var groups = grouping.group(List.of(portable, itemCell, unrelated), true);
+    assertEquals(2, groups.size());
+    assertTrue(groups.getFirst().groupedByType());
+    assertEquals(List.of(itemCell, portable), groups.getFirst().recipes());
+    assertEquals(3, grouping.group(List.of(portable, itemCell, unrelated), false).size());
+  }
+
+  @Test
   void separatesMachineAndStackIdentityAndOrdersByRecipeId() {
     final var a = recipe("test:a", "test:autoclave", item("chip", 1, ""));
     final var b = recipe("test:b", "test:autoclave", item("chip", 2, "{\"item\":\"test:chip\",\"count\":2}"));

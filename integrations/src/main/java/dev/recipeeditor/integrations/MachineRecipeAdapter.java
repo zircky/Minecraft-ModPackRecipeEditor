@@ -24,6 +24,11 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
 
   private final Map<ResourceLocation, List<Field>> schemas = new LinkedHashMap<>();
 
+  MachineRecipeAdapter(final Set<String> types) {
+    this();
+    schemas.keySet().removeIf(id -> !types.contains(id.toString()));
+  }
+
   public MachineRecipeAdapter() {
     final var nuclear = fields("input", "output", "inputFluids", "outputFluids", "");
     add("nuclearcraft", "accelerator_coolant alloy_smelter analyzer assembler centrifuge chemical_reactor crystallizer decay_hastener electrolyzer extractor fission_boiling fission_reactor_controller fluid_enricher fluid_infuser fuel_reprocessor fusion_coolant fusion_core gas_scrubber heat_exchanger_controller ingot_former irradiator isotope_separator kugelblitz_chamber leacher manufactory melter msr_controller nc_ore_veins nuclear_blast pressurizer pump rock_crusher steam_turbine subatomic_liquifier supercooler turbine_controller", nuclear);
@@ -40,8 +45,11 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
     add("ad_astra", "oxygen_loading refining", fields("", "", "input", "result", ""));
     add("farmersdelight", "cooking cutting", fields("ingredients", "result", "", "", "tool"));
     add("ae2", "charger transform", fields("ingredient ingredients", "result", "", "", ""));
-    add("ae2", "matter_cannon", fields("", "", "", "", "ammo"));
+    add("ae2", "crafting_unit_transform", List.of(new Field(ModdedRecipeSchema.UPGRADE_ITEM, Direction.INPUT, SlotKind.ITEM),
+        new Field(ModdedRecipeSchema.UPGRADED_BLOCK, Direction.OUTPUT, SlotKind.BLOCK)));
     add("ae2", "inscriber", fields("", "result", "", "", ""));
+    add("ae2", "storage_cell_disassembly", fields(StorageCellDisassemblySchema.CELL,
+        StorageCellDisassemblySchema.OUTPUTS, "", "", ""));
     add("ae2", "entropy", List.of(new Field("input.block", Direction.INPUT, SlotKind.BLOCK),
         new Field("input.fluid", Direction.INPUT, SlotKind.FLUID), new Field("output.block", Direction.OUTPUT, SlotKind.BLOCK),
         new Field("output.fluid", Direction.OUTPUT, SlotKind.FLUID), new Field("output.drops", Direction.OUTPUT, SlotKind.ITEM)));
@@ -93,8 +101,12 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
           Map.of("en_us", "Etrionic Blast Furnace", "ru_ru", "Этрионная доменная печь"));
       case "ad_astra:compressing" -> new ModdedRecipeType(id, Map.of("en_us", "Compressing", "ru_ru", "Сжатие"),
           Map.of("en_us", "Compressor", "ru_ru", "Компрессор"));
-      case "ae2:charger" -> new ModdedRecipeType(id, Map.of("en_us", "Charger", "ru_ru", "Зарядник"),
+      case ModdedRecipeSchema.CHARGER -> new ModdedRecipeType(id, Map.of("en_us", "Charger", "ru_ru", "Зарядник"),
           Map.of("en_us", "Charger", "ru_ru", "Зарядник"));
+      case ModdedRecipeSchema.CRAFTING_UNIT_TRANSFORM -> new ModdedRecipeType(id,
+          Map.of("en_us", "Crafting Unit Transform", "ru_ru", "Улучшение блока автокрафта"), Map.of());
+      case StorageCellDisassemblySchema.TYPE -> new ModdedRecipeType(id,
+          Map.of("en_us", "Storage Cell Disassembly", "ru_ru", "Разборка ячеек хранения"), Map.of());
       default -> new ModdedRecipeType(id, Map.of(), Map.of());
     }));
     return types;
@@ -103,10 +115,23 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
   @Override
   public RecipeParseResult parse(final RecipeParseContext context) {
     final var data = extract(context.type(), context.rawJson(), true);
+    final String type = context.type().displayId();
+    final boolean entropy = type.equals(EntropyRecipeSchema.TYPE);
+    final boolean disassembly = type.equals(StorageCellDisassemblySchema.TYPE);
+    final boolean invalid = (entropy || disassembly || type.equals(ModdedRecipeSchema.INSCRIBER)
+        || type.equals(ModdedRecipeSchema.CHARGER) || type.equals(ModdedRecipeSchema.CRAFTING_UNIT_TRANSFORM))
+        && ModdedRecipeSchema.find(type, context.rawJson()).isEmpty();
+    final var diagnostics = invalid ? List.of(new dev.recipeeditor.core.importing.ImportDiagnostic(
+        dev.recipeeditor.core.importing.ScanStatus.ERROR, context.source().internalPath(), entropy
+        ? "Entropy requires a valid block or fluid input, a heat/cool mode, and a block, fluid or item drop output."
+        : disassembly ? "Storage Cell Disassembly requires an exact cell item and at least one valid recovered item stack."
+        : type.equals(ModdedRecipeSchema.CHARGER) ? "Charger requires an ingredient and a valid result stack."
+        : type.equals(ModdedRecipeSchema.CRAFTING_UNIT_TRANSFORM) ? "Crafting Unit Transform requires an upgrade item and a result block."
+        : "Inscriber requires a valid middle ingredient, processing mode and output item.")) : List.<dev.recipeeditor.core.importing.ImportDiagnostic>of();
     final var recipe = new RecipeDefinition(context.id(), context.type(), data.inputs(), data.outputs(),
         new RecipeLayout(List.of(), Map.of(), Optional.of(data.layout())), List.of(), context.source(), context.rawJson(),
-        RecipeParseStatus.PARTIALLY_PARSED, List.of());
-    return new RecipeParseResult(recipe, List.of());
+        invalid ? RecipeParseStatus.INVALID : RecipeParseStatus.PARTIALLY_PARSED, diagnostics);
+    return new RecipeParseResult(recipe, diagnostics);
   }
 
   @Override
@@ -159,21 +184,27 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
     final var outputs = new ArrayList<RecipeOutput>();
     final var properties = new LinkedHashMap<String, String>();
     final var handled = new HashSet<String>();
+    final boolean entropy = type.displayId().equals(EntropyRecipeSchema.TYPE);
+    final boolean disassembly = type.displayId().equals(StorageCellDisassemblySchema.TYPE);
+    final boolean charger = type.displayId().equals(ModdedRecipeSchema.CHARGER);
+    final boolean craftingUnit = type.displayId().equals(ModdedRecipeSchema.CRAFTING_UNIT_TRANSFORM);
     final var schema = type.location().map(schemas::get).orElse(null);
     final var fields = schema != null ? schema : List.of(new Field("inputs", Direction.INPUT, SlotKind.ITEM),
         new Field("outputs", Direction.OUTPUT, SlotKind.ITEM), new Field("catalysts", Direction.AUXILIARY, SlotKind.ITEM));
     for (final var field : fields) {
+      if (charger && field.key().equals("ingredients")) continue;
       JsonNode value = root;
       for (final String part : field.key().split("\\.")) value = value.path(part);
-      if (value.isMissingNode()) continue;
+      if (value.isMissingNode() && !entropy && !disassembly && !charger && !craftingUnit) continue;
       final var slots = new ArrayList<Slot>();
       final var nodes = new ArrayList<JsonNode>();
-      if (value.isArray()) value.forEach(nodes::add);
-      else nodes.add(value);
+      if (value.isArray() && !charger) value.forEach(nodes::add);
+      else if (!value.isMissingNode()) nodes.add(value);
       int slot = 0;
       for (final var node : nodes) {
         final String label = field.key() + " " + (++slot);
-        final var prepared = slot(node, field.kind(), schema != null, label);
+        final var prepared = slot(disassembly || craftingUnit ? namespacedItem(node) : node, field.kind(),
+            schema != null, label);
         if (prepared.isEmpty()) continue;
         final var parsed = prepared.get();
         final var indexed = new Slot(parsed.kind(), parsed.role(), parsed.rawJson(), slot - 1,
@@ -184,16 +215,22 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
         for (final String detail : List.of("chance", "mainchance", "nonConsumable"))
           if (node.has(detail)) properties.put(label + " · " + detail, node.get(detail).toString());
       }
+      if (entropy && (slots.isEmpty() || field.key().equals("output.drops"))
+          || disassembly && (slots.isEmpty() || field.key().equals(StorageCellDisassemblySchema.OUTPUTS))
+          || (charger || craftingUnit) && slots.isEmpty())
+        slots.add(new Slot(field.kind(), field.key(), "", nodes.size(), "", ""));
       if (!slots.isEmpty()) groups.add(new Group(field.key(), field.direction(), slots));
-      if (slots.size() == nodes.size() && !nodes.isEmpty()) handled.add(field.key());
+      if (disassembly || slots.size() == nodes.size() && !nodes.isEmpty()) handled.add(field.key());
     }
-    if (type.displayId().equals("ae2:inscriber") && root.path("ingredients").isObject()) {
-      for (final String key : List.of("top", "middle", "bottom"))
-        slot(root.path("ingredients").path(key), SlotKind.ITEM, true, key)
-            .ifPresent(s -> {
-              groups.add(new Group(key, Direction.INPUT, List.of(s)));
-              describe(s, Direction.INPUT, inputs, outputs);
-            });
+    if (type.displayId().equals(ModdedRecipeSchema.INSCRIBER)) {
+      for (final String key : ModdedRecipeSchema.INSCRIBER_SLOTS) {
+        final var value = slot(root.path("ingredients").path(key), SlotKind.ITEM, true, key);
+        groups.add(new Group(key, Direction.INPUT, List.of(value.orElseGet(() -> new Slot(SlotKind.ITEM, key, "", 0, "", "")))));
+        value.ifPresent(s -> describe(s, Direction.INPUT, inputs, outputs));
+      }
+      if (groups.stream().noneMatch(group -> group.direction() == Direction.OUTPUT))
+        groups.add(new Group("result", Direction.OUTPUT, List.of(new Slot(SlotKind.ITEM, "result", "", 0, "", ""))));
+      handled.add("ingredients");
     }
     if (type.displayId().equals("mythicbotany:rune_ritual") && root.path("runes").isArray()) {
       int number = 0;
@@ -220,6 +257,14 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
         properties.put(entry.getKey(), entry.getValue().toString());
     });
     return new Extracted(new RecipeMachineLayout(Style.BATCH, groups, properties, Optional.empty()), inputs, outputs);
+  }
+
+  private JsonNode namespacedItem(final JsonNode node) {
+    final JsonNode id = node.isTextual() ? node : node.path("id");
+    if (!id.isTextual() || id.asText().indexOf(':') >= 0) return node;
+    final String namespaced = "minecraft:" + id.asText();
+    if (node.isTextual()) return JsonNodeFactory.instance.textNode(namespaced);
+    return ((com.fasterxml.jackson.databind.node.ObjectNode) node).deepCopy().put("id", namespaced);
   }
 
   private Slot outputChance(final RecipeTypeDefinition type, final Field field, final JsonNode root, final JsonNode node, final Slot slot) {
@@ -306,6 +351,13 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
     try {
       json = new ResourceJsonReader().read(slot.rawJson());
     } catch (java.io.IOException failure) {
+      return;
+    }
+    if (json.isArray() && direction == Direction.INPUT) {
+      final var alternatives = new ArrayList<IngredientDefinition>();
+      for (final var branch : json)
+        describe(new Slot(slot.kind(), slot.role(), branch.toString()), direction, alternatives, outputs);
+      if (!alternatives.isEmpty()) inputs.add(new IngredientDefinition.Alternatives(alternatives));
       return;
     }
     if (!json.isObject()) return;

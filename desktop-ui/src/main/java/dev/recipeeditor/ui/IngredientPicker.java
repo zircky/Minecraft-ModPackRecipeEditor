@@ -120,7 +120,11 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
     final var validation = new Label();
     validation.setWrapText(true);
     validation.setId("ingredient-validation");
-    final String exactMode = kind == ResourceKind.FLUID ? "Exact Fluid" : "Exact Item";
+    final String exactMode = switch (kind) {
+      case FLUID -> "Exact Fluid";
+      case BLOCK -> "Exact Block";
+      default -> "Exact Item";
+    };
     final var mode = new ComboBox<String>();
     mode.setId("ingredient-mode");
     mode.getItems().add(exactMode);

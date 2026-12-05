@@ -5,11 +5,13 @@
 ### Added
 
 - Edit Assembly Line Scanner and Research Station research from the recipe sidebar, with linked recipe saving and Undo/Redo.
+- Create and edit AE2 Charger, Crafting Unit Transform and Storage Cell Disassembly recipes on supported installations.
 
 ### Changed
 
 - Display Assembly Line item inputs in a 4×4 grid with fluid inputs alongside and the output centered.
 - Preserve linked research definitions in repeated KubeJS exports.
+- Show Storage Cell Disassembly variants together in the grouped recipe browser.
 
 ## 1.18.1-alpha — Unreleased
 

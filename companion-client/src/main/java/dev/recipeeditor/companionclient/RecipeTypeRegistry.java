@@ -3,6 +3,7 @@ package dev.recipeeditor.companionclient;
 import dev.recipeeditor.companionprotocol.RuntimeData.Kind;
 import dev.recipeeditor.companionprotocol.RuntimeData.Recipe;
 import dev.recipeeditor.companionprotocol.RuntimeData.Snapshot;
+import dev.recipeeditor.recipeengine.RecipeTypeDefinition;
 import dev.recipeeditor.recipeengine.editor.RecipeFormService;
 
 import java.util.*;
@@ -30,9 +31,9 @@ public final class RecipeTypeRegistry {
     final var types = new TreeMap<String, Evidence>();
     final var installed = new HashMap<String, String>();
     snapshot.mods().forEach(mod -> installed.put(mod.id(), mod.version()));
-    snapshot.registries().stream().filter(row -> row.kind() == Kind.RECIPE_TYPE)
+    snapshot.registries().stream().filter(row -> row.kind() == Kind.RECIPE_TYPE && RecipeTypeDefinition.isRecipe(row.id()))
         .forEach(row -> types.computeIfAbsent(row.id(), ignored -> new Evidence()).registered = true);
-    snapshot.registries().stream().filter(row -> row.kind() == Kind.RECIPE_SERIALIZER).forEach(row -> {
+    snapshot.registries().stream().filter(row -> row.kind() == Kind.RECIPE_SERIALIZER && RecipeTypeDefinition.isRecipe(row.id())).forEach(row -> {
       final var evidence = types.computeIfAbsent(row.id(), ignored -> new Evidence());
       evidence.serializers.add(row.id());
       evidence.registered = true;
@@ -41,7 +42,8 @@ public final class RecipeTypeRegistry {
         .anyMatch(profile -> profile.matches(snapshot.environment()));
     final var drafts = new VanillaRuntimeDraft();
     for (final Recipe recipe : snapshot.recipes()) {
-      if (recipe.type().equals("UNKNOWN")) continue;
+      if (recipe.type().equals("UNKNOWN") || !RecipeTypeDefinition.isRecipe(recipe.type())
+          || !RecipeTypeDefinition.isRecipe(recipe.serializer())) continue;
       final var evidence = types.computeIfAbsent(recipe.type(), ignored -> new Evidence());
       evidence.count++;
       evidence.serializers.add(recipe.serializer());

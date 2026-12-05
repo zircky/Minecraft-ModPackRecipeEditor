@@ -6,6 +6,9 @@ import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.integrations.gregtech.*;
 import dev.recipeeditor.recipeengine.DiscoveryResult;
 import dev.recipeeditor.recipeengine.RecipeDefinition;
+import dev.recipeeditor.recipeengine.IngredientDefinition;
+import dev.recipeeditor.integrations.StorageCellDisassemblySchema;
+import dev.recipeeditor.integrations.ModdedRecipeSchema;
 import dev.recipeeditor.recipeengine.editor.*;
 import dev.recipeeditor.registry.ResourceKind;
 import dev.recipeeditor.registry.TextureResourceService;
@@ -391,10 +394,18 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     layoutResolver.resolve(recipe).ifPresent(layout -> {
       final var view = new RecipeLayoutRenderer(layout, discovery, textures, slotSize, language,
           RecipeLayoutRenderer.Mode.VIEWER, null);
-      configureSchemaSlots(view, (group, index) -> chooseSchemaSlot(schema, group, index));
+      configureSchemaSlots(view, schema, (group, index) -> chooseSchemaSlot(schema, group, index),
+          (group, index) -> clearSchemaSlot(schema, group, index));
       visual.getChildren().add(view);
     });
     final var values = forms.fields(recipe.rawJson());
+    if (!schema.modes().isEmpty()) {
+      final var mode = new ComboBox<String>(javafx.collections.FXCollections.observableArrayList(
+          schema.modes()));
+      mode.setValue(new GregTechRecipeMapper().object(recipe.rawJson()).path("mode").asText());
+      mode.setOnAction(event -> patch(text -> schema.replaceMode(text, mode.getValue())));
+      visual.getChildren().add(new HBox(8, new Label("Processing mode"), mode));
+    }
     for (final String property : schema.numericProperties()) {
       final var input = new TextField(values.get(property));
       final var apply = new Button("Apply");
@@ -407,30 +418,103 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     }
   }
 
-  static void configureSchemaSlots(final RecipeLayoutRenderer view, final java.util.function.BiConsumer<String, Integer> edit) {
+  static void configureSchemaSlots(final RecipeLayoutRenderer view, final dev.recipeeditor.integrations.ModdedRecipeSchema schema,
+      final java.util.function.BiConsumer<String, Integer> edit, final java.util.function.BiConsumer<String, Integer> clear) {
     view.machineSlots((slot, address) -> {
+      if (schema.craftingUnitTransform()) {
+        slot.editable(() -> edit.accept(address.group(), address.index()), null);
+        return;
+      }
+      if (schema.storageCellDisassembly()) {
+        final boolean recoveredItem = address.group().equals(StorageCellDisassemblySchema.OUTPUTS);
+        slot.editable(() -> edit.accept(address.group(), address.index()),
+            recoveredItem && address.recipeIndex() >= 0 ? () -> clear.accept(address.group(), address.index()) : null);
+        return;
+      }
+      if (schema.entropy() && dev.recipeeditor.integrations.EntropyRecipeSchema.Slot.forGroup(address.group()).isPresent()) {
+        slot.editable(() -> edit.accept(address.group(), address.index()),
+            address.recipeIndex() < 0 ? null : () -> clear.accept(address.group(), address.index()));
+        return;
+      }
+      if (schema.inscriber() && dev.recipeeditor.integrations.ModdedRecipeSchema.INSCRIBER_SLOTS.contains(address.group())) {
+        slot.editable(() -> edit.accept(address.group(), address.index()), () -> clear.accept(address.group(), address.index()));
+        return;
+      }
       if (address.group().equals("ingredients") || address.group().equals("ingredient") || address.group().equals("result"))
         slot.editable(() -> edit.accept(address.group(), address.index()), null);
     });
   }
 
+  void clearSchemaSlot(final dev.recipeeditor.integrations.ModdedRecipeSchema schema, final String group, final int index) {
+    if (schema.storageCellDisassembly()) {
+      patch(text -> schema.replaceDisassemblySlot(text, group, index, null, 0));
+      return;
+    }
+    patch(text -> schema.entropy() ? schema.replaceEntropySlot(text,
+        dev.recipeeditor.integrations.EntropyRecipeSchema.Slot.forGroup(group).orElseThrow(), index, null, 0)
+        : schema.replaceInscriberInput(text, group, null));
+  }
+
   void chooseSchemaSlot(final dev.recipeeditor.integrations.ModdedRecipeSchema schema, final String group, final int index) {
     final var json = new GregTechRecipeMapper().object(raw.getText());
+    if (schema.craftingUnitTransform()) {
+      final boolean output = group.equals(ModdedRecipeSchema.UPGRADED_BLOCK);
+      final var kind = output ? ResourceKind.BLOCK : ResourceKind.ITEM;
+      final var current = json.path(group);
+      final String initial = current.isMissingNode() ? "" : (output ? "{\"block\":" : "{\"item\":") + current + "}";
+      new IngredientPicker(getScene().getWindow(), discovery, kind, false, false, initial, language)
+          .showAndWait().ifPresent(choice -> patch(text -> schema.replaceCraftingUnitPart(text, group, choice.id())));
+      return;
+    }
+    if (schema.storageCellDisassembly()) {
+      final boolean output = group.equals(StorageCellDisassemblySchema.OUTPUTS);
+      final var current = output ? json.path(group).path(index) : json.path(group);
+      final String initial = current.isMissingNode() ? ""
+          : output ? current.toString() : "{\"item\":" + current + "}";
+      new IngredientPicker(getScene().getWindow(), discovery, ResourceKind.ITEM, false, output, initial, language)
+          .showAndWait().ifPresent(choice -> patch(text -> schema.replaceDisassemblySlot(
+              text, group, index, choice.id(), choice.amount())));
+      return;
+    }
+    if (schema.entropy()) {
+      chooseEntropySlot(schema, json, group, index);
+      return;
+    }
     final boolean output = group.equals("result");
     final var inputs = json.path(schema.inputField());
-    final var initial = output ? json.path("result") : schema.inputCount() == 1 ? inputs : inputs.path(index);
-    if (!output && (!initial.isObject() || initial.size() != 1
+    final var initial = output ? json.path("result") : schema.inscriber() ? inputs.path(group) : schema.inputCount() == 1 ? inputs : inputs.path(index);
+    final boolean editableChargerInput = schema.charger() && (initial.isMissingNode() || initial.isArray());
+    if (!output && !editableChargerInput && !(schema.inscriber() && initial.isMissingNode()) && (!initial.isObject() || initial.size() != 1
         || !initial.path("item").isTextual() && !initial.path("tag").isTextual())) {
       issues.setText("Use Raw JSON to edit this specialized ingredient.");
       return;
     }
     final var kind = output && schema.fluidOutput() ? ResourceKind.FLUID : ResourceKind.ITEM;
-    final String initialJson = output ? "{\"" + (schema.fluidOutput() ? "fluid" : "item") + "\":\""
-        + initial.path(schema.resultId()).asText() + "\",\"amount\":" + initial.path(schema.resultAmount()).asInt(1) + "}" : initial.toString();
+    final String initialJson = initial.isMissingNode() || output && !initial.has(schema.resultId()) ? ""
+        : output && !schema.fluidOutput() ? initial.toString()
+        : output ? "{\"fluid\":\"" + initial.path(schema.resultId()).asText()
+            + "\",\"amount\":" + initial.path(schema.resultAmount()).asInt(1) + "}" : initial.toString();
     new IngredientPicker(getScene().getWindow(), discovery, kind, !output, output && !schema.resultAmount().isEmpty(), initialJson, language)
         .showAndWait().ifPresent(selection -> patch(text -> output
             ? schema.replaceOutput(text, selection.id(), selection.amount())
+            : schema.inscriber() ? schema.replaceInscriberInput(text, group, selection.json())
             : schema.replaceInput(text, index, selection.json())));
+  }
+
+  private void chooseEntropySlot(final dev.recipeeditor.integrations.ModdedRecipeSchema schema,
+      final com.fasterxml.jackson.databind.JsonNode json, final String group, final int index) {
+    final var slot = dev.recipeeditor.integrations.EntropyRecipeSchema.Slot.forGroup(group).orElseThrow();
+    final var value = slot.value(json);
+    final boolean drop = slot == dev.recipeeditor.integrations.EntropyRecipeSchema.Slot.DROPS;
+    final String initial;
+    if (drop) initial = value.has(index) ? value.get(index).toString() : "";
+    else {
+      final var id = value.path("id");
+      initial = id.isTextual() ? "{\"" + slot.kind().name().toLowerCase(java.util.Locale.ROOT)
+          + "\":" + id + "}" : "";
+    }
+    new IngredientPicker(getScene().getWindow(), discovery, slot.kind(), false, drop, initial, language)
+        .showAndWait().ifPresent(choice -> patch(text -> schema.replaceEntropySlot(text, slot, index, choice.id(), choice.amount())));
   }
 
   private void renderAdvancedFields(final RecipeEditPreview value) {
@@ -799,6 +883,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       if (!migration.issues().isEmpty()) throw new IllegalArgumentException(String.join("\n", migration.issues()));
       final var valid = editor.validator().validate(migration.target(), text, session.source());
       if (!valid.valid()) throw new IllegalArgumentException(valid.issues().toString());
+      checkUniqueDisassemblyCell(valid.recipe());
       final boolean moved = !session.id().equals(migration.target());
       final var linked = new GregTechRecipeMapper().object(text).path("recipeConditions");
       GregTechResearch.Link research = null;
@@ -829,6 +914,14 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       saveButton.setDisable(false);
       notifications.show(NotificationBanner.Kind.ERROR, "Recipe could not be saved. Review validation details.");
     });
+  }
+
+  private void checkUniqueDisassemblyCell(final RecipeDefinition recipe) {
+    if (!recipe.type().displayId().equals(StorageCellDisassemblySchema.TYPE) || recipe.inputs().isEmpty()
+        || !(recipe.inputs().getFirst() instanceof IngredientDefinition.Item cell)) return;
+    final boolean duplicate = editor.effective().findRecipesUsing(cell.id()).stream()
+        .anyMatch(existing -> existing.type().equals(recipe.type()) && !existing.id().equals(recipe.id()));
+    if (duplicate) throw new IllegalArgumentException("This cell already has a disassembly recipe. Edit that recipe instead.");
   }
 
   static HBox typeSelector(final String current, final String language,

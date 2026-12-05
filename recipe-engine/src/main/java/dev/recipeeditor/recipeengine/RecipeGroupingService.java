@@ -9,7 +9,7 @@ import java.io.IOException;
 import java.util.*;
 
 /**
- * Catalogue projection only. An unresolved output always gets its own row.
+ * Catalogue projection only. Types with a shared category may group independently of their outputs.
  */
 public final class RecipeGroupingService {
   public record OutputIdentity(String kind, String id, String variant) {
@@ -29,6 +29,10 @@ public final class RecipeGroupingService {
 
     public int size() {
       return recipes.size();
+    }
+
+    public boolean groupedByType() {
+      return key.filter(value -> value.primaryOutput().kind().equals("recipe-type")).isPresent();
     }
   }
 
@@ -102,6 +106,8 @@ public final class RecipeGroupingService {
   }
 
   public Optional<Key> key(final RecipeDefinition recipe) {
+    if (recipe.type().displayId().equals(RecipeTypeDefinition.STORAGE_CELL_DISASSEMBLY))
+      return Optional.of(new Key(recipe.type().displayId(), new OutputIdentity("recipe-type", recipe.type().displayId(), "")));
     if (recipe.type().location().isEmpty() || recipe.outputs().isEmpty() || recipe.status() == RecipeParseStatus.INVALID
         || recipe.status() == RecipeParseStatus.UNSUPPORTED)
       return Optional.empty();

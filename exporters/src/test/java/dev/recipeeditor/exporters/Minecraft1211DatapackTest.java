@@ -4,6 +4,10 @@ import dev.recipeeditor.core.importing.MinecraftVersion;
 import dev.recipeeditor.core.importing.ModLoaderDefinition;
 import dev.recipeeditor.core.importing.ModLoaderType;
 import dev.recipeeditor.core.importing.ModpackDefinition;
+import dev.recipeeditor.core.importing.ModDefinition;
+import dev.recipeeditor.core.importing.ModMetadata;
+import dev.recipeeditor.core.importing.ModScanResult;
+import dev.recipeeditor.core.importing.ScanStatus;
 import dev.recipeeditor.integrations.Minecraft1211Integration;
 import dev.recipeeditor.recipeengine.*;
 import dev.recipeeditor.recipeengine.editor.*;
@@ -25,6 +29,41 @@ import static org.junit.jupiter.api.Assertions.*;
 final class Minecraft1211DatapackTest {
   @TempDir
   Path root;
+
+  @Test
+  void exportsAe2ChargerAndCraftingUnitTransformWithTheirExactCodecFields() throws Exception {
+    final var f = new ExportFixtures(root);
+    final var format = new Minecraft1211Integration();
+    final var validator = new RecipeValidator(format.parsers(), new RegistryIndex(List.of()), format.layout());
+    final var source = new RecipeSource(SourceType.LOCAL_RESOURCE, List.of(), root, "changes", "test");
+    final var jar = f.source.resolve("ae2.jar");
+    final var metadata = new ModMetadata("ae2", "Applied Energistics 2", "19.2.20", "", List.of(), List.of(),
+        ModLoaderType.NEOFORGE, "fixture", "");
+    final var scan = new ModScanResult(jar, List.of(new ModDefinition(metadata, jar, ScanStatus.OK, List.of())), ScanStatus.OK, List.of());
+    final var pack = new ModpackDefinition(f.source, f.source, "Prism", new MinecraftVersion("1.21.1", List.of()),
+        new ModLoaderDefinition(ModLoaderType.NEOFORGE, "21.1.268", List.of()), List.of(scan));
+    final var profile = new ExportProfile("testprofile", "Modern", f.target, ExportFormat.DATAPACK,
+        OverwritePolicy.REFUSE, true, "1.21.1", "NEOFORGE");
+    final var payloads = Map.of("test:charger", """
+        {"type":"ae2:charger","ingredient":{"item":"minecraft:book"},"result":{"id":"ae2:guide","count":1}}
+        """, "test:transform", """
+        {"type":"ae2:crafting_unit_transform","upgrade_item":"ae2:cell_component_16k","upgraded_block":"ae2:16k_crafting_storage"}
+        """);
+    final var changes = new java.util.HashMap<dev.recipeeditor.core.ResourceLocation, RecipeChange>();
+    for (final var entry : payloads.entrySet()) {
+      final var parsed = validator.validate(entry.getKey(), entry.getValue().strip(), source);
+      assertTrue(parsed.valid(), parsed.issues().toString());
+      final var recipe = parsed.recipe();
+      changes.put(recipe.id(), new RecipeChange(recipe.id(), RecipeChangeType.CREATE, List.of(),
+          List.of(recipe), Instant.EPOCH, Map.of()));
+    }
+    final var context = new ExportContext(pack, new RecipeIndex(List.of(), new TagIndex(List.of())),
+        new RecipeChangeSet(changes), f.project, profile, List.of(), Set.of(), false);
+    final var plan = f.planner.plan(f.request(context));
+    assertTrue(plan.valid(), plan.diagnostics().toString());
+    for (final var entry : payloads.entrySet())
+      assertEquals(entry.getValue(), plan.files().get("custom_recipes/data/test/recipe/" + entry.getKey().substring(5) + ".json"));
+  }
 
   @Test
   void preservesComponentsAndWritesSingularRecipePath() throws Exception {

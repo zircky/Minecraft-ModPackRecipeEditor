@@ -9,6 +9,9 @@ import dev.recipeeditor.companionclient.RecipeMergeService;
 import dev.recipeeditor.companionclient.VanillaRuntimeDraft;
 import dev.recipeeditor.companionprotocol.RuntimeData;
 import dev.recipeeditor.core.ResourceLocation;
+import dev.recipeeditor.integrations.EntropyRecipeSchema;
+import dev.recipeeditor.integrations.ModdedRecipeSchema;
+import dev.recipeeditor.integrations.StorageCellDisassemblySchema;
 import dev.recipeeditor.integrations.api.IntegrationContext;
 import dev.recipeeditor.integrations.gregtech.GregTechIntegration;
 import dev.recipeeditor.integrations.gregtech.GregTechRecipeExporter;
@@ -79,11 +82,14 @@ final class RuntimeRecipeCatalog {
         }
         continue;
       }
-      evidence.put(entry.id(), entry);
       final var observed = entry.runtime();
+      if (!RecipeTypeDefinition.isRecipe(observed.type()) || !RecipeTypeDefinition.isRecipe(observed.serializer())) continue;
+      evidence.put(entry.id(), entry);
       final var state = observed.properties();
-      final var projected = verified(entry.id(), observed, instance, validator, gtEditing, verified753, verifiedGt8);
       final String moddedPayload = verifiedModdedPayload(observed, integration);
+      final var ae2Projection = ModdedRecipeSchema.neoForgeProjection(observed.serializer());
+      final var projected = verified(entry.id(), observed, instance, validator, gtEditing, verified753, verifiedGt8,
+          ae2Projection.isPresent() ? moddedPayload : "");
       final String raw = projected.map(RecipeDefinition::rawJson).orElseGet(() ->
           moddedPayload.isEmpty() ? nativeBuilderPayload(observed) : moddedPayload);
       final var change = saved.changes().get(entry.id());
@@ -100,7 +106,7 @@ final class RuntimeRecipeCatalog {
               && observed.adapter().equals("gtceu-runtime-codec"));
       if (!prior.isEmpty()) incompatible.remove(entry.id());
       if (!moddedPayload.isEmpty() && prior.isEmpty() && entry.staticDefinitions().size() == 1
-          && !new RecipeDiffService().compare(entry.staticDefinitions().getFirst().rawJson(), moddedPayload).isEmpty())
+          && !sameModdedPayload(entry.staticDefinitions().getFirst().rawJson(), moddedPayload, observed.serializer()))
         incompatible.add(entry.id());
       final var metadata = presentation.getOrDefault(observed.type(), genericPresentation);
       final boolean singleStatic = entry.staticDefinitions().size() == 1 && !incompatible.contains(entry.id())
@@ -155,13 +161,49 @@ final class RuntimeRecipeCatalog {
   }
 
   private String verifiedModdedPayload(final RuntimeData.Recipe observed, final IntegrationContext integration) {
-    if (!observed.adapter().equals("verified-modded-forge-1.20.1") || !observed.type().equals(observed.serializer())) return "";
+    final String ae2Class = switch (observed.serializer()) {
+      case ModdedRecipeSchema.CHARGER -> "appeng.recipes.handlers.ChargerRecipe";
+      case ModdedRecipeSchema.CRAFTING_UNIT_TRANSFORM -> "appeng.recipes.game.CraftingUnitTransformRecipe";
+      case ModdedRecipeSchema.INSCRIBER -> "appeng.recipes.handlers.InscriberRecipe";
+      case EntropyRecipeSchema.TYPE -> "appeng.recipes.entropy.EntropyRecipe";
+      case StorageCellDisassemblySchema.TYPE -> "appeng.recipes.game.StorageCellDisassemblyRecipe";
+      default -> "";
+    };
+    final boolean neoAe2 = observed.adapter().equals("neoforge-1.21.1-codec")
+        && !ae2Class.isEmpty() && observed.runtimeClass().equals(ae2Class)
+        && observed.diagnostics().isEmpty() && !observed.properties().has("runtimeVariants");
+    if ((!observed.adapter().equals("verified-modded-forge-1.20.1") && !neoAe2)
+        || !observed.type().equals(observed.serializer())) return "";
     final var payload = observed.properties().get("codecPayload");
     if (payload == null || !payload.isJsonObject()) return "";
     final String raw = payload.toString();
-    return dev.recipeeditor.integrations.ModdedRecipeSchema.find(observed.type(), raw)
-        .filter(schema -> schema.supports(integration.minecraftVersion(), integration.loader(), integration.mods().get(schema.modId())))
+    return ModdedRecipeSchema.find(observed.type(), raw, integration)
         .map(schema -> raw).orElse("");
+  }
+
+  private boolean sameModdedPayload(final String original, final String observed, final String type) {
+    if (ModdedRecipeSchema.neoForgeProjection(type).isEmpty())
+      return new RecipeDiffService().compare(original, observed).isEmpty();
+    try {
+      final var left = com.google.gson.JsonParser.parseString(original);
+      final var right = com.google.gson.JsonParser.parseString(observed);
+      if (!(left instanceof JsonObject originalRecipe) || !(right instanceof JsonObject observedRecipe)) return false;
+      for (final var recipe : List.of(originalRecipe, observedRecipe)) {
+        if (recipe.get("result") instanceof JsonObject stack) removeDefaultCount(stack);
+        if (recipe.get("output") instanceof JsonObject output && output.get("drops") instanceof com.google.gson.JsonArray drops)
+          drops.forEach(drop -> { if (drop instanceof JsonObject stack) removeDefaultCount(stack); });
+        if (type.equals(StorageCellDisassemblySchema.TYPE)
+            && recipe.get(StorageCellDisassemblySchema.OUTPUTS) instanceof com.google.gson.JsonArray outputs)
+          outputs.forEach(item -> { if (item instanceof JsonObject stack) removeDefaultCount(stack); });
+      }
+      return left.equals(right);
+    } catch (com.google.gson.JsonParseException invalid) {
+      return false;
+    }
+  }
+
+  private void removeDefaultCount(final JsonObject stack) {
+    if (new com.google.gson.JsonPrimitive(1).equals(stack.get("count"))) stack.remove("count");
   }
 
   private String nativeBuilderPayload(final RuntimeData.Recipe observed) {
@@ -231,10 +273,12 @@ final class RuntimeRecipeCatalog {
 
   private Optional<RecipeDefinition> verified(final ResourceLocation id, final RuntimeData.Recipe observed,
                                                final Path instance, final RecipeValidator validator, final boolean gtEditing,
-                                               final boolean verified753, final boolean verifiedGt8) {
+                                               final boolean verified753, final boolean verifiedGt8, final String ae2Payload) {
     try {
       final String raw;
-      if (new VanillaRuntimeDraft().supports(observed)) {
+      if (!ae2Payload.isEmpty()) {
+        raw = ae2Payload;
+      } else if (new VanillaRuntimeDraft().supports(observed)) {
         raw = new VanillaRuntimeDraft().copy(observed);
       } else if (observed.adapter().equals("gtceu-7.1.4")
           && observed.serializer().equals("gtceu:machine")
@@ -248,7 +292,9 @@ final class RuntimeRecipeCatalog {
       } else if (verifiedGt8 && new GregTech8Profile().observes(observed)) {
         raw = new GregTech8Profile().copyObserved(observed);
       } else return Optional.empty();
-      final var source = new RuntimeRecipeBase().source(instance, observed.adapter(), observed.type(), observed.serializer());
+      final String adapter = ae2Payload.isEmpty() || !observed.adapter().equals("neoforge-1.21.1-codec")
+          ? observed.adapter() : ModdedRecipeSchema.neoForgeProjection(observed.serializer()).orElseThrow();
+      final var source = new RuntimeRecipeBase().source(instance, adapter, observed.type(), observed.serializer());
       final var valid = validator.validate(id, raw, source);
       return valid.valid() && valid.recipe().status() != RecipeParseStatus.UNSUPPORTED ? Optional.of(valid.recipe()) : Optional.empty();
     } catch (RuntimeException invalid) {

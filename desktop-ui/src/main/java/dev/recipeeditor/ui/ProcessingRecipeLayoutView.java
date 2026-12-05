@@ -1,5 +1,7 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.integrations.StorageCellDisassemblySchema;
+import dev.recipeeditor.integrations.ModdedRecipeSchema;
 import dev.recipeeditor.recipeengine.RecipeSlotContent;
 import dev.recipeeditor.recipeengine.RecipeSlotState;
 
@@ -180,7 +182,14 @@ final class ProcessingRecipeLayoutView extends VBox {
       addresses.put(node, address(group.label(), value.contentIndex(), value));
       slots.getChildren().add(node);
     }
-    final var box = new VBox(8, new Label(group.label()), slots);
+    final String label = switch (group.label()) {
+      case StorageCellDisassemblySchema.CELL -> language.equals("ru_ru") ? "Ячейка" : "Storage cell";
+      case StorageCellDisassemblySchema.OUTPUTS -> language.equals("ru_ru") ? "Возвращаемые предметы" : "Recovered items";
+      case ModdedRecipeSchema.UPGRADE_ITEM -> language.equals("ru_ru") ? "Предмет улучшения" : "Upgrade item";
+      case ModdedRecipeSchema.UPGRADED_BLOCK -> language.equals("ru_ru") ? "Улучшенный блок" : "Upgraded block";
+      default -> group.label();
+    };
+    final var box = new VBox(8, new Label(label), slots);
     box.setAlignment(Pos.CENTER);
     return box;
   }

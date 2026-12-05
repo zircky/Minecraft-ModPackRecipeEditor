@@ -741,7 +741,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         final var values = new IdentityHashMap<RecipeGroupingService.Group, String>();
         next = Comparator.comparing(group -> values.computeIfAbsent(group, key -> switch (order.name()) {
           case "Result" ->
-              displays.computeIfAbsent(key.first(), recipe -> names.resolve(recipe, query.filter().language())).name();
+              key.groupedByType() ? names.categoryName(key.first().type().displayId(), query.filter().language())
+                  : displays.computeIfAbsent(key.first(), recipe -> names.resolve(recipe, query.filter().language())).name();
           case "Type" ->
               displays.computeIfAbsent(key.first(), recipe -> names.resolve(recipe, query.filter().language())).type();
           case "Status" -> aggregate(key, recipe -> parseStatus(recipe, query.source(), evidence.get(recipe.id())));
@@ -1213,6 +1214,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         result.putIfAbsent(id, new CreationType(id, source, "", "Registered or observed serializer without a verified creation template."));
     }
     final var declared = dev.recipeeditor.integrations.ModdedRecipeSchema.available(integration);
+    declared.forEach(schema -> schema.emptyDraft().ifPresent(template ->
+        result.put(schema.type(), new CreationType(schema.type(), schema.modId(), template, "AE2 draft with empty slots"))));
     for (final var recipe : java.util.stream.Stream.concat(recipes.stream(), staticRecipes.stream()).toList()) {
       final String id = recipe.type().displayId();
       if (recipe.type().location().isEmpty()) continue;
@@ -1575,13 +1578,15 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         shownDiscovery = editorDiscovery;
         final var recipe = group.first();
         final var value = display(recipe);
-        final String suffix = group.size() == 1 && value.additionalOutputs() > 0 ? " +" + value.additionalOutputs() : "";
-        title.setText(value.name() + suffix);
+        final boolean groupedByType = group.groupedByType();
+        final String suffix = !groupedByType && group.size() == 1 && value.additionalOutputs() > 0 ? " +" + value.additionalOutputs() : "";
+        final String heading = groupedByType ? value.type() : value.name();
+        title.setText(heading + suffix);
         id.setText(recipe.id().toString());
         id.setVisible(group.size() == 1);
         id.setManaged(group.size() == 1);
         row.getChildren().setAll(names);
-        value.previewOutput().ifPresent(output -> editorDiscovery.registry().find(output.id()).stream()
+        if (!groupedByType) value.previewOutput().ifPresent(output -> editorDiscovery.registry().find(output.id()).stream()
             .filter(entry -> entry.kind() == output.kind()).findFirst().ifPresent(entry -> {
               final var discovery = editorDiscovery;
               final var image = new ResourcePreview(entry, discovery, textures, 36,
@@ -1591,7 +1596,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
               row.getChildren().addFirst(image);
             }));
         setGraphic(row);
-        tooltip.setText(value.name() + (group.size() > 1 ? "\n" + group.size() + " recipes" : "\nRecipe ID: " + recipe.id()) + "\nType: " + recipe.type().displayId() + "\nMachine: " + value.machine() + (group.size() == 1 && value.additionalOutputs() > 0 ? "\nAdditional outputs: " + value.additionalOutputs() : ""));
+        tooltip.setText(heading + (group.size() > 1 ? "\n" + group.size() + " recipes" : "\nRecipe ID: " + recipe.id()) + "\nType: " + recipe.type().displayId() + "\nMachine: " + value.machine() + (!groupedByType && group.size() == 1 && value.additionalOutputs() > 0 ? "\nAdditional outputs: " + value.additionalOutputs() : ""));
         setTooltip(tooltip);
       }
     });
@@ -1772,8 +1777,9 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
           if (editableMachine) RecipeEditorSidebar.configureMachineSlots(view, machine.orElseThrow(), recipe.rawJson(),
               (slot, clear) -> edit(recipe, draft -> draft.editMachineSlot(slot, clear)));
           if (canEdit(recipe)) dev.recipeeditor.integrations.ModdedRecipeSchema.editable(recipe, integration)
-              .ifPresent(schema -> RecipeEditorSidebar.configureSchemaSlots(view,
-                  (group, index) -> edit(recipe, draft -> draft.chooseSchemaSlot(schema, group, index))));
+              .ifPresent(schema -> RecipeEditorSidebar.configureSchemaSlots(view, schema,
+                  (group, index) -> edit(recipe, draft -> draft.chooseSchemaSlot(schema, group, index)),
+                  (group, index) -> edit(recipe, draft -> draft.clearSchemaSlot(schema, group, index))));
           drawing.getChildren().setAll(view);
         };
         scale.valueProperty().addListener((o, a, b) -> render.run());
