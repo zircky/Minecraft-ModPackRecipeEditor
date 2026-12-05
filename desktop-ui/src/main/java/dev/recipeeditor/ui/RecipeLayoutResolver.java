@@ -31,7 +31,8 @@ public final class RecipeLayoutResolver {
 
   public Optional<RecipeLayoutModel> resolve(final RecipeDefinition recipe) {
     final String type = recipe.type().displayId();
-    if (type.startsWith("minecraft:crafting_special_") || type.equals("minecraft:crafting_decorated_pot"))
+    if (recipe.layout().machine().isEmpty()
+        && (type.startsWith("minecraft:crafting_special_") || type.equals("minecraft:crafting_decorated_pot")))
       return Optional.of(new RecipeLayoutModel(type, RecipeLayoutProvider.Kind.PROCESSING, List.of(), RecipeSlotContent.parse(""), true,
           Map.of("Result", "Determined by the crafting context"), Optional.of(new RecipeMachineLayout(
           RecipeMachineLayout.Style.LINEAR, List.of(), Map.of("Result", "Determined by the crafting context"), Optional.empty()))));

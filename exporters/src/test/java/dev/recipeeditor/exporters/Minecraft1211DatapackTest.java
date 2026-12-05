@@ -31,7 +31,7 @@ final class Minecraft1211DatapackTest {
   Path root;
 
   @Test
-  void exportsAe2ChargerAndCraftingUnitTransformWithTheirExactCodecFields() throws Exception {
+  void exportsAe2AndSpecialCraftingWithTheirExactCodecFields() throws Exception {
     final var f = new ExportFixtures(root);
     final var format = new Minecraft1211Integration();
     final var validator = new RecipeValidator(format.parsers(), new RegistryIndex(List.of()), format.layout());
@@ -48,6 +48,11 @@ final class Minecraft1211DatapackTest {
         {"type":"ae2:charger","ingredient":{"item":"minecraft:book"},"result":{"id":"ae2:guide","count":1}}
         """, "test:transform", """
         {"type":"ae2:crafting_unit_transform","upgrade_item":"ae2:cell_component_16k","upgraded_block":"ae2:16k_crafting_storage"}
+        """, "test:cutting", """
+        {"type":"ae2:quartz_cutting","ingredients":[{"tag":"ae2:knife"},{"tag":"ae2:metal_ingots"}],
+         "result":{"id":"ae2:cable_anchor","count":4}}
+        """, "test:pot", """
+        {"type":"minecraft:crafting_decorated_pot","category":"misc"}
         """);
     final var changes = new java.util.HashMap<dev.recipeeditor.core.ResourceLocation, RecipeChange>();
     for (final var entry : payloads.entrySet()) {

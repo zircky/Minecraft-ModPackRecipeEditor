@@ -654,7 +654,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final var scopeIds = item == null ? null : (query.uses() ? editor.effective().findRecipesUsing(query.kind(), item)
         : editor.effective().findRecipesProducing(query.kind(), item)).stream().map(RecipeDefinition::id)
         .collect(java.util.stream.Collectors.toSet());
-    final var types = prepared.types();
+    final var types = prepared.types().stream().filter(RecipeTypeDefinition::isRecipe).toList();
     final String selectedType = types.contains(state.type()) ? state.type() : "";
     final var accepted = prepared.candidates(selectedType, scopeIds)
         .filter(recipe -> matches(recipe, state, names, evidence.get(recipe.id()), hideDeleted)).toList();
@@ -671,6 +671,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   private boolean matches(final RecipeDefinition recipe, final RecipeFilterState state, final RecipeDisplayNameResolver names,
                           final dev.recipeeditor.companionclient.RecipeMergeService.Entry observed, final boolean hideDeleted) {
     dev.recipeeditor.core.io.SafeFiles.checkCancelled();
+    if (!RecipeTypeDefinition.isRecipe(recipe.type().displayId())) return false;
     if (hideDeleted && editor.status(recipe.id()) == RecipeModificationStatus.DELETED) return false;
     return (state.mod().isEmpty() || matchesModFilter(recipe, state, observed))
         && (state.change().isEmpty() || (state.change().equals("Conflicts") ? editor.hasConflict(recipe.id()) : editor.status(recipe.id()).name().equals(state.change())))
@@ -727,7 +728,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     }
     replacements.forEach((key, members) -> values.add(grouping.orderedGroup(key, members)));
     values.addAll(individual);
-    return projection(List.copyOf(values), prepared.types(), query.source(), evidence, previous.badges());
+    return projection(List.copyOf(values), prepared.types().stream().filter(RecipeTypeDefinition::isRecipe).toList(),
+        query.source(), evidence, previous.badges());
   }
 
   private Comparator<RecipeGroupingService.Group> groupOrder(final Query query, final RecipeDisplayNameResolver names,
@@ -1208,17 +1210,18 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         .find(integration.minecraftVersion()).orElseThrow().vanillaSchema());
     forms.types().forEach(id -> result.put(id, new CreationType(id, "minecraft", forms.template(id), "Verified Minecraft serializer template")));
     for (final var type : evidence) {
+      if (!RecipeTypeDefinition.isRecipe(type.type())) continue;
       final var source = type.sourceMod().equals("UNKNOWN") ? "Unknown source" : type.sourceMod();
       result.putIfAbsent(type.type(), new CreationType(type.type(), source, "", type.reason()));
-      for (final String id : type.serializers()) if (!id.equals("UNKNOWN"))
+      for (final String id : type.serializers()) if (!id.equals("UNKNOWN") && RecipeTypeDefinition.isRecipe(id))
         result.putIfAbsent(id, new CreationType(id, source, "", "Registered or observed serializer without a verified creation template."));
     }
     final var declared = dev.recipeeditor.integrations.ModdedRecipeSchema.available(integration);
     declared.forEach(schema -> schema.emptyDraft().ifPresent(template ->
-        result.put(schema.type(), new CreationType(schema.type(), schema.modId(), template, "AE2 draft with empty slots"))));
+        result.put(schema.type(), new CreationType(schema.type(), schema.modId(), template, "Verified serializer template"))));
     for (final var recipe : java.util.stream.Stream.concat(recipes.stream(), staticRecipes.stream()).toList()) {
       final String id = recipe.type().displayId();
-      if (recipe.type().location().isEmpty()) continue;
+      if (recipe.type().location().isEmpty() || !RecipeTypeDefinition.isRecipe(id)) continue;
       final String source = recipe.source().sourceModIds().size() == 1 ? recipe.source().sourceModIds().getFirst() : "Unknown source";
       final var previous = result.get(id);
       if (previous != null && previous.supported()) continue;
@@ -1794,13 +1797,19 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     }
     final var saveRecipe = new Button("Save recipe");
     availability(saveRecipe, false, "Select a slot to edit this recipe");
+    final var settings = new Button("Edit recipe settings");
+    settings.setOnAction(event -> edit(recipe));
+    final boolean hasSettings = canEdit(recipe)
+        && dev.recipeeditor.integrations.AdditionalRecipeSchema.find(recipe.type().displayId())
+            .filter(schema -> !schema.properties().isEmpty()).isPresent();
     final var copyAction = new Button("Duplicate");
     availability(copyAction, canDuplicate(recipe), "No verified copy adapter");
     copyAction.setOnAction(event -> duplicate(recipe));
     final var deleteAction = new Button("Delete");
     availability(deleteAction, canDelete(recipe), "No verified removal strategy");
     deleteAction.setOnAction(event -> delete(recipe));
-    viewer.getChildren().add(new HBox(8, saveRecipe, copyAction, deleteAction));
+    viewer.getChildren().add(hasSettings ? new HBox(8, settings, copyAction, deleteAction)
+        : new HBox(8, saveRecipe, copyAction, deleteAction));
     details = new Details(recipe, viewed, observed, machine, gregTech);
     loadDetails(detailTabs.getSelectionModel().getSelectedIndex());
   }

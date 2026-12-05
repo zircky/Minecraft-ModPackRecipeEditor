@@ -9,6 +9,7 @@ import dev.recipeeditor.recipeengine.RecipeDefinition;
 import dev.recipeeditor.recipeengine.IngredientDefinition;
 import dev.recipeeditor.integrations.StorageCellDisassemblySchema;
 import dev.recipeeditor.integrations.ModdedRecipeSchema;
+import dev.recipeeditor.integrations.AdditionalRecipeSchema;
 import dev.recipeeditor.recipeengine.editor.*;
 import dev.recipeeditor.registry.ResourceKind;
 import dev.recipeeditor.registry.TextureResourceService;
@@ -398,6 +399,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
           (group, index) -> clearSchemaSlot(schema, group, index));
       visual.getChildren().add(view);
     });
+    schema.additional().ifPresent(additional -> renderAdditionalProperties(recipe, additional));
     final var values = forms.fields(recipe.rawJson());
     if (!schema.modes().isEmpty()) {
       final var mode = new ComboBox<String>(javafx.collections.FXCollections.observableArrayList(
@@ -418,9 +420,65 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     }
   }
 
+  private void renderAdditionalProperties(final RecipeDefinition recipe, final AdditionalRecipeSchema schema) {
+    final var root = schema.object(recipe.rawJson());
+    for (final String key : schema.properties()) {
+      final var label = new Label(key.replace('_', ' '));
+      final var value = root.path(key);
+      if (key.equals("category")) {
+        final var category = new ComboBox<>(javafx.collections.FXCollections.observableArrayList(AdditionalRecipeSchema.CATEGORIES));
+        category.setValue(value.asText("misc"));
+        category.setOnAction(event -> patch(text -> schema.replaceProperty(text, key, category.getValue())));
+        visual.getChildren().add(new HBox(8, label, category));
+      } else if (key.equals("is_rotated")) {
+        final var rotated = new CheckBox("Rotate pattern");
+        rotated.setSelected(value.asBoolean());
+        rotated.setOnAction(event -> patch(text -> schema.replaceProperty(text, key, Boolean.toString(rotated.isSelected()))));
+        visual.getChildren().add(rotated);
+      } else if (key.equals("circumstance")) {
+        final var conditions = new ComboBox<>(javafx.collections.FXCollections.observableArrayList("Water (default)", "Explosion", "Fluid tag"));
+        conditions.setValue(switch (value.path("type").asText()) {
+          case "explosion" -> "Explosion";
+          case "fluid" -> "Fluid tag";
+          default -> "Water (default)";
+        });
+        final var tag = new TextField(value.path("tag").asText());
+        tag.setPromptText("Fluid tag ID");
+        tag.disableProperty().bind(conditions.valueProperty().isNotEqualTo("Fluid tag"));
+        final var apply = new Button("Apply");
+        apply.setOnAction(event -> patch(text -> {
+          final String setting = switch (conditions.getValue()) {
+            case "Explosion" -> "{\"type\":\"explosion\"}";
+            case "Fluid tag" -> "{\"type\":\"fluid\",\"tag\":\"" + ResourceLocation.parse(tag.getText().strip()) + "\"}";
+            default -> "";
+          };
+          return schema.replaceProperty(text, key, setting);
+        }));
+        visual.getChildren().add(new HBox(8, label, conditions, tag, apply));
+      } else {
+        final var input = new TextField(value.isMissingNode() ? "" : value.asText(value.toString()));
+        final var apply = new Button("Apply");
+        final Runnable commit = () -> patch(text -> schema.replaceProperty(text, key, input.getText().strip()));
+        input.setOnAction(event -> commit.run());
+        apply.setOnAction(event -> commit.run());
+        input.setAccessibleText(label.getText());
+        visual.getChildren().add(new HBox(8, label, input, apply));
+      }
+    }
+  }
+
   static void configureSchemaSlots(final RecipeLayoutRenderer view, final dev.recipeeditor.integrations.ModdedRecipeSchema schema,
       final java.util.function.BiConsumer<String, Integer> edit, final java.util.function.BiConsumer<String, Integer> clear) {
     view.machineSlots((slot, address) -> {
+      if (schema.additional().isPresent()) {
+        schema.additional().orElseThrow().field(address.group()).ifPresent(field -> {
+          final boolean removable = field.value() == AdditionalRecipeSchema.Value.GRID
+              || field.value() == AdditionalRecipeSchema.Value.INGREDIENTS;
+          slot.editable(() -> edit.accept(address.group(), address.index()),
+              removable && address.recipeIndex() >= 0 ? () -> clear.accept(address.group(), address.index()) : null);
+        });
+        return;
+      }
       if (schema.craftingUnitTransform()) {
         slot.editable(() -> edit.accept(address.group(), address.index()), null);
         return;
@@ -446,6 +504,11 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
   }
 
   void clearSchemaSlot(final dev.recipeeditor.integrations.ModdedRecipeSchema schema, final String group, final int index) {
+    if (schema.additional().isPresent()) {
+      final var additional = schema.additional().orElseThrow();
+      patch(text -> additional.replace(text, additional.field(group).orElseThrow(), index, "", null, 0));
+      return;
+    }
     if (schema.storageCellDisassembly()) {
       patch(text -> schema.replaceDisassemblySlot(text, group, index, null, 0));
       return;
@@ -457,6 +520,16 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
 
   void chooseSchemaSlot(final dev.recipeeditor.integrations.ModdedRecipeSchema schema, final String group, final int index) {
     final var json = new GregTechRecipeMapper().object(raw.getText());
+    if (schema.additional().isPresent()) {
+      final var additional = schema.additional().orElseThrow();
+      final var field = additional.field(group).orElseThrow();
+      final boolean exact = field.value() == AdditionalRecipeSchema.Value.EXACT;
+      final boolean stack = field.value() == AdditionalRecipeSchema.Value.STACK;
+      new IngredientPicker(getScene().getWindow(), discovery, ResourceKind.ITEM, !exact && !stack,
+          stack, additional.value(json, field, index), language).showAndWait().ifPresent(choice ->
+          patch(text -> additional.replace(text, field, index, choice.json(), choice.id(), choice.amount())));
+      return;
+    }
     if (schema.craftingUnitTransform()) {
       final boolean output = group.equals(ModdedRecipeSchema.UPGRADED_BLOCK);
       final var kind = output ? ResourceKind.BLOCK : ResourceKind.ITEM;

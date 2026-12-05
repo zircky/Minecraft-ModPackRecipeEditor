@@ -6,12 +6,17 @@
 
 - Edit Assembly Line Scanner and Research Station research from the recipe sidebar, with linked recipe saving and Undo/Redo.
 - Create and edit AE2 Charger, Crafting Unit Transform and Storage Cell Disassembly recipes on supported installations.
+- Create and edit additional AE2, vanilla, Sophisticated Backpacks/Core and Twilight Forest recipes on verified Minecraft 1.21.1 installations.
 
 ### Changed
 
 - Display Assembly Line item inputs in a 4×4 grid with fluid inputs alongside and the output centered.
 - Preserve linked research definitions in repeated KubeJS exports.
 - Show Storage Cell Disassembly variants together in the grouped recipe browser.
+
+### Removed
+
+- Hide AE2 Facade, Add Item Upgrade and Remove Item Upgrade from the recipe browser and creation picker.
 
 ## 1.18.1-alpha — Unreleased
 

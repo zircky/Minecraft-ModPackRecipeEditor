@@ -36,6 +36,10 @@ final class ProcessingRecipeLayoutView extends VBox {
     setSpacing(14);
     setAlignment(Pos.TOP_CENTER);
     getStyleClass().add("processing-recipe-layout");
+    if (model.groups().isEmpty() && model.brew().isEmpty()) {
+      properties(model, discovery, textures);
+      return;
+    }
     if (model.geometry().isPresent()) {
       nativeGrid(model, discovery, textures, size, language);
       properties(model, discovery, textures);
@@ -187,7 +191,7 @@ final class ProcessingRecipeLayoutView extends VBox {
       case StorageCellDisassemblySchema.OUTPUTS -> language.equals("ru_ru") ? "Возвращаемые предметы" : "Recovered items";
       case ModdedRecipeSchema.UPGRADE_ITEM -> language.equals("ru_ru") ? "Предмет улучшения" : "Upgrade item";
       case ModdedRecipeSchema.UPGRADED_BLOCK -> language.equals("ru_ru") ? "Улучшенный блок" : "Upgraded block";
-      default -> group.label();
+      default -> group.label().replace('_', ' ');
     };
     final var box = new VBox(8, new Label(label), slots);
     box.setAlignment(Pos.CENTER);

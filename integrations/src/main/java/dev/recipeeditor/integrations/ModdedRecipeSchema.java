@@ -19,7 +19,7 @@ public record ModdedRecipeSchema(String type, String modVersion, String inputFie
   public static final String INSCRIBER_NEOFORGE_PROJECTION = "ae2-inscriber-neoforge-1.21.1";
   public static final List<String> INSCRIBER_SLOTS = List.of("top", "middle", "bottom");
   public static final List<String> INSCRIBER_MODES = List.of("inscribe", "press");
-  private static final List<ModdedRecipeSchema> SCHEMAS = List.of(
+  private static final List<ModdedRecipeSchema> SCHEMAS = java.util.stream.Stream.concat(java.util.stream.Stream.of(
       new ModdedRecipeSchema("ad_astra:alloying", "1.15.21", "ingredients", 2, "id", "count", List.of("cookingtime", "energy")),
       new ModdedRecipeSchema("ad_astra:compressing", "1.15.21", "ingredient", 1, "id", "count", List.of("cookingtime", "energy")),
       new ModdedRecipeSchema("ad_astra:cryo_freezing", "1.15.21", "ingredient", 1, "fluid", "millibuckets", List.of("cookingtime", "energy")),
@@ -31,7 +31,8 @@ public record ModdedRecipeSchema(String type, String modVersion, String inputFie
       new ModdedRecipeSchema(EntropyRecipeSchema.TYPE, "15.4.12", "input", 2, "item", "count", List.of()),
       new ModdedRecipeSchema(EntropyRecipeSchema.TYPE, "19.2.20", "input", 2, "id", "count", List.of()),
       new ModdedRecipeSchema(StorageCellDisassemblySchema.TYPE, "19.2.20", StorageCellDisassemblySchema.CELL,
-          1, "id", "count", List.of()));
+          1, "id", "count", List.of())), AdditionalRecipeSchema.all().stream().map(schema ->
+      new ModdedRecipeSchema(schema.type(), schema.version(), "", 0, "id", "count", List.of()))).toList();
 
   public ModdedRecipeSchema {
     numericProperties = List.copyOf(numericProperties);
@@ -59,6 +60,9 @@ public record ModdedRecipeSchema(String type, String modVersion, String inputFie
 
   public boolean supports(final String minecraft, final dev.recipeeditor.core.importing.ModLoaderType loader,
                           final String modVersion) {
+    if (additional().isPresent())
+      return minecraft.equals("1.21.1") && loader == dev.recipeeditor.core.importing.ModLoaderType.NEOFORGE
+          && (modId().equals("minecraft") || this.modVersion.equals(modVersion));
     if (craftingUnitTransform() || (inscriber() || entropy() || storageCellDisassembly() || charger()) && resultId.equals("id"))
       return minecraft.equals("1.21.1") && loader == dev.recipeeditor.core.importing.ModLoaderType.NEOFORGE
           && this.modVersion.equals(modVersion);
@@ -108,6 +112,7 @@ public record ModdedRecipeSchema(String type, String modVersion, String inputFie
   }
 
   public Optional<String> emptyDraft() {
+    if (additional().isPresent()) return additional().map(AdditionalRecipeSchema::template);
     if (charger()) return Optional.of("{\"type\":\"ae2:charger\",\"result\":{}}");
     if (craftingUnitTransform()) return Optional.of("{\"type\":\"ae2:crafting_unit_transform\"}");
     if (inscriber()) return Optional.of("{\"type\":\"ae2:inscriber\",\"mode\":\"inscribe\",\"ingredients\":{},\"result\":{}}");
@@ -117,6 +122,7 @@ public record ModdedRecipeSchema(String type, String modVersion, String inputFie
   }
 
   public static Optional<String> neoForgeProjection(final String type) {
+    if (AdditionalRecipeSchema.find(type).isPresent()) return Optional.of("verified-special-1.21.1");
     return switch (type) {
       case CHARGER -> Optional.of("ae2-charger-neoforge-1.21.1");
       case CRAFTING_UNIT_TRANSFORM -> Optional.of("ae2-crafting-unit-transform-neoforge-1.21.1");
@@ -141,6 +147,8 @@ public record ModdedRecipeSchema(String type, String modVersion, String inputFie
   }
 
   public boolean matches(final JsonNode root) {
+    final var additional = additional();
+    if (additional.isPresent()) return additional.get().accepts(root, true);
     if (entropy()) return new EntropyRecipeSchema().complete(root, resultId);
     if (storageCellDisassembly()) return new StorageCellDisassemblySchema().complete(root);
     final var inputs = root.path(inputField);
@@ -282,12 +290,18 @@ public record ModdedRecipeSchema(String type, String modVersion, String inputFie
   }
 
   private boolean acceptsDraft(final JsonNode root) {
+    final var additional = additional();
+    if (additional.isPresent()) return additional.get().accepts(root, false);
     if (charger()) return chargerDraft(root);
     if (craftingUnitTransform()) return craftingUnitDraft(root);
     if (inscriber()) return inscriberDraft(root);
     if (entropy()) return new EntropyRecipeSchema().draft(root, resultId);
     if (storageCellDisassembly()) return new StorageCellDisassemblySchema().draft(root);
     return matches(root);
+  }
+
+  public Optional<AdditionalRecipeSchema> additional() {
+    return AdditionalRecipeSchema.find(type);
   }
 
   private ObjectNode object(final String raw) {

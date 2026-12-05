@@ -1,6 +1,7 @@
 package dev.recipeeditor.exporters;
 
 import dev.recipeeditor.integrations.ModdedRecipeSchema;
+import dev.recipeeditor.integrations.AdditionalRecipeSchema;
 import dev.recipeeditor.integrations.api.IntegrationContext;
 import dev.recipeeditor.recipeengine.RecipeDefinition;
 import dev.recipeeditor.recipeengine.editor.RecipeChange;
@@ -17,7 +18,8 @@ final class ModdedExportSupport {
   private boolean verifiedSource(final RecipeDefinition recipe) {
     if (recipe.source().type() != dev.recipeeditor.registry.SourceType.RUNTIME) return true;
     final String type = recipe.type().displayId();
+    final String runtimeType = AdditionalRecipeSchema.find(type).map(AdditionalRecipeSchema::runtimeType).orElse(type);
     return ModdedRecipeSchema.neoForgeProjection(type)
-        .filter(adapter -> new RuntimeRecipeBase().matches(recipe.source(), adapter, type, type)).isPresent();
+        .filter(adapter -> new RuntimeRecipeBase().matches(recipe.source(), adapter, runtimeType, type)).isPresent();
   }
 }

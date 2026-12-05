@@ -185,6 +185,47 @@ final class ModdedRuntimeReconciliationTest {
   }
 
   @Test
+  void projectsAQuartzCuttingSerializerWhoseRuntimeTypeIsCrafting() throws Exception {
+    final String serializer = "ae2:quartz_cutting";
+    final var id = ResourceLocation.parse("ae2:network/parts/cable_anchor");
+    final var properties = new JsonObject();
+    properties.add("codecPayload", JsonParser.parseString("""
+        {"type":"ae2:quartz_cutting","ingredients":[{"tag":"ae2:knife"},{"tag":"ae2:metal_ingots"}],
+         "result":{"id":"ae2:cable_anchor","count":4}}
+        """));
+    final var observation = new RuntimeData.Recipe(id.toString(), "minecraft:crafting", serializer,
+        "appeng.recipes.quartzcutting.QuartzCuttingRecipe", "neoforge-1.21.1-codec",
+        RuntimeData.Support.PARTIALLY_SUPPORTED, properties, "Runtime", List.of());
+    final var environment = new RuntimeData.Environment("test", game.toString(), "1.21.1", "NEOFORGE", "21.1.268",
+        "0.2.4", 1, Instant.EPOCH.toString());
+    final var snapshot = new RuntimeData.Snapshot(2, "test", true, environment, List.of(), List.of(),
+        List.of(observation), List.of(), List.of());
+    final var context = new IntegrationContext("1.21.1", ModLoaderType.NEOFORGE, Map.of("ae2", "19.2.20"), Map.of());
+    final var format = new dev.recipeeditor.integrations.Minecraft1211Integration();
+    final var neoValidator = new RecipeValidator(format.parsers(), new RegistryIndex(List.of()), format.layout());
+    final var originals = new RecipeIndex(List.of(), tags);
+    final var catalog = new RuntimeRecipeCatalog().prepare(new RecipeMergeService().merge(originals, snapshot), snapshot,
+        tags, neoValidator, context, new RecipeChangeSet(), originals, new ExportWorkspace());
+    final var recipe = catalog.authorable().findById(id).getFirst();
+    assertEquals(serializer, recipe.type().displayId());
+    assertTrue(new RuntimeRecipeBase().matches(recipe.source(), ModdedRecipeSchema.neoForgeProjection(serializer).orElseThrow(),
+        "minecraft:crafting", serializer));
+    final var schema = ModdedRecipeSchema.editable(recipe, context).orElseThrow();
+    final var layout = new RecipeLayoutResolver().resolve(recipe).orElseThrow();
+    FxLayoutTestSupport.run(() -> {
+      try (final var textures = new dev.recipeeditor.registry.TextureResourceService()) {
+        final var view = new RecipeLayoutRenderer(layout, FxLayoutTestSupport.discovery(), textures, 64,
+            "en_us", RecipeLayoutRenderer.Mode.VIEWER, null);
+        final var edits = new java.util.ArrayList<String>();
+        RecipeEditorSidebar.configureSchemaSlots(view, schema, (group, index) -> edits.add(group + ":" + index),
+            (group, index) -> fail("Unexpected clear"));
+        view.machineSlots((slot, address) -> slot.fire());
+        assertEquals(List.of("ingredients:0", "ingredients:1", "ingredients:2", "result:0"), edits);
+      }
+    });
+  }
+
+  @Test
   void theEmptyInscriberLayoutOpensThePickerForEachNamedSlot() throws Exception {
     final var context = new IntegrationContext("1.21.1", ModLoaderType.NEOFORGE, Map.of("ae2", "19.2.20"), Map.of());
     final var schema = ModdedRecipeSchema.available(context).stream().filter(ModdedRecipeSchema::inscriber).findFirst().orElseThrow();

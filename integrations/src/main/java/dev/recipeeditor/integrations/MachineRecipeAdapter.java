@@ -30,6 +30,10 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
   }
 
   public MachineRecipeAdapter() {
+    this(true);
+  }
+
+  MachineRecipeAdapter(final boolean legacyTransform) {
     final var nuclear = fields("input", "output", "inputFluids", "outputFluids", "");
     add("nuclearcraft", "accelerator_coolant alloy_smelter analyzer assembler centrifuge chemical_reactor crystallizer decay_hastener electrolyzer extractor fission_boiling fission_reactor_controller fluid_enricher fluid_infuser fuel_reprocessor fusion_coolant fusion_core gas_scrubber heat_exchanger_controller ingot_former irradiator isotope_separator kugelblitz_chamber leacher manufactory melter msr_controller nc_ore_veins nuclear_blast pressurizer pump rock_crusher steam_turbine subatomic_liquifier supercooler turbine_controller", nuclear);
     add("nuclearcraft", "target_chamber collision_chamber decay_chamber", nuclear);
@@ -44,7 +48,8 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
     add("ad_astra", "cryo_freezing", fields("ingredient", "", "", "result", ""));
     add("ad_astra", "oxygen_loading refining", fields("", "", "input", "result", ""));
     add("farmersdelight", "cooking cutting", fields("ingredients", "result", "", "", "tool"));
-    add("ae2", "charger transform", fields("ingredient ingredients", "result", "", "", ""));
+    add("ae2", "charger", fields("ingredient ingredients", "result", "", "", ""));
+    if (legacyTransform) add("ae2", "transform", fields("ingredient ingredients", "result", "", "", ""));
     add("ae2", "crafting_unit_transform", List.of(new Field(ModdedRecipeSchema.UPGRADE_ITEM, Direction.INPUT, SlotKind.ITEM),
         new Field(ModdedRecipeSchema.UPGRADED_BLOCK, Direction.OUTPUT, SlotKind.BLOCK)));
     add("ae2", "inscriber", fields("", "result", "", "", ""));
