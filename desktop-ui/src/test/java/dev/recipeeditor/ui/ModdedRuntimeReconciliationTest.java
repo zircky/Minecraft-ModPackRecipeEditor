@@ -75,6 +75,31 @@ final class ModdedRuntimeReconciliationTest {
   }
 
   @Test
+  void dynamicVisualSlotsKeepTheOriginAddressWhenAnUnrecognizedArrayEntryIsSkipped() throws Exception {
+    final var format = new dev.recipeeditor.integrations.Minecraft1211Integration();
+    final var neoValidator = new RecipeValidator(format.parsers(), new RegistryIndex(List.of()), format.layout());
+    final var source = new RuntimeRecipeBase().source(game, DynamicRecipeSource.ADAPTER, "fixture:mixing", "fixture:mixing");
+    final var recipe = neoValidator.validate(dev.recipeeditor.core.ResourceLocation.parse("fixture:mixed"), """
+        {"type":"fixture:mixing","inputs":[{"ambiguous":"minecraft:stone"},{"item":"minecraft:stick","count":2}],
+         "outputs":[{"fluid":"minecraft:water","amount":250}]}
+        """, source).recipe();
+    FxLayoutTestSupport.run(() -> {
+      try (final var textures = new dev.recipeeditor.registry.TextureResourceService()) {
+        final var editor = (javafx.scene.layout.VBox) new DynamicRecipeEditor().create(recipe,
+            FxLayoutTestSupport.discovery(), textures, 64, "en_us", change -> fail("Rendering cannot mutate the recipe"));
+        final var layout = editor.getChildren().stream().filter(RecipeLayoutRenderer.class::isInstance)
+            .map(RecipeLayoutRenderer.class::cast).findFirst().orElseThrow();
+        final var slots = new java.util.HashSet<String>();
+        layout.machineSlots((slot, address) -> {
+          assertNotNull(slot.getOnAction());
+          slots.add(address.group() + ":" + address.recipeIndex());
+        });
+        assertEquals(Set.of("inputs:1", "outputs:0"), slots);
+      }
+    });
+  }
+
+  @Test
   void entropyFromAnExistingSnapshotHasEditableStateSlotsAndAnExtraDropSlot() throws Exception {
     final var id = ResourceLocation.parse("ae2:entropy/cool/flowing_water_snowball");
     final var codec = JsonParser.parseString("""

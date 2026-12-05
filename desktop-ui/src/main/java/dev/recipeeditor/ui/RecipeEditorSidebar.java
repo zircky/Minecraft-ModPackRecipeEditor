@@ -370,8 +370,8 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       return;
     }
     if (dynamicSource.isDraft(session.source())) {
-      visual.getChildren().add(new DynamicRecipeEditor().create(value.type(), value.validation().recipe().rawJson(),
-          discovery, language, this::patch));
+      visual.getChildren().add(new DynamicRecipeEditor().create(value.validation().recipe(),
+          discovery, textures, slotSize, language, this::patch));
       return;
     }
     if (!value.visualSupported()) {

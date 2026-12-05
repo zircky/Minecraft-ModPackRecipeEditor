@@ -6,7 +6,11 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import dev.recipeeditor.core.ResourceLocation;
+import dev.recipeeditor.integrations.MachineRecipeAdapter;
 import dev.recipeeditor.recipeengine.DiscoveryResult;
+import dev.recipeeditor.recipeengine.RecipeDefinition;
+import dev.recipeeditor.recipeengine.RecipeSlotContent;
+import dev.recipeeditor.registry.TextureResourceService;
 import dev.recipeeditor.registry.ResourceKind;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
@@ -20,6 +24,7 @@ import javafx.scene.layout.VBox;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 
@@ -35,14 +40,53 @@ final class DynamicRecipeEditor {
     }
   }
 
-  Node create(final String serializer, final String json, final DiscoveryResult discovery, final String language,
-              final Consumer<UnaryOperator<String>> edit) {
-    final var root = JsonParser.parseString(json).getAsJsonObject();
-    final var content = new VBox(8, new Label(serializer), new Label("Fields observed in this recipe · Save checks the game serializer"));
+  Node create(final RecipeDefinition recipe, final DiscoveryResult discovery, final TextureResourceService textures,
+              final double slotSize, final String language, final Consumer<UnaryOperator<String>> edit) {
+    final var root = JsonParser.parseString(recipe.rawJson()).getAsJsonObject();
+    final var content = new VBox(8, new Label(recipe.type().displayId()),
+        new Label("Fields observed in this recipe · Save checks the game serializer"));
+    new MachineRecipeAdapter().generic(recipe.rawJson()).ifPresent(machine -> {
+      final var layout = new RecipeLayoutModel(recipe.type().displayId(), RecipeLayoutProvider.Kind.PROCESSING,
+          List.of(), RecipeSlotContent.parse(""), false, java.util.Map.of(), Optional.of(machine));
+      final var view = new RecipeLayoutRenderer(layout, discovery, textures, slotSize, language,
+          RecipeLayoutRenderer.Mode.VIEWER, null);
+      view.machineSlots((slot, address) -> resourcePath(root, address.group(), address.recipeIndex()).ifPresent(reference ->
+          slot.editable(() -> pickResource(slot, reference, discovery, language, edit), null)));
+      content.getChildren().add(view);
+    });
     root.entrySet().stream().filter(entry -> !entry.getKey().equals("type")).forEach(entry ->
         content.getChildren().add(field(entry.getKey(), entry.getValue(), List.of(new Field(entry.getKey(), -1)),
             discovery, language, edit)));
     return content;
+  }
+
+  private record ResourceReference(List<Field> path, ResourceKind kind, String original) {}
+
+  private Optional<ResourceReference> resourcePath(final JsonObject root, final String group, final int index) {
+    final var source = root.get(group);
+    if (source == null || index < 0) return Optional.empty();
+    final var groupPath = List.of(new Field(group, -1));
+    if (source instanceof JsonArray array && index < array.size() && array.get(index) instanceof JsonObject node)
+      return resourcePath(node, child(groupPath, new Field(null, index)));
+    return index == 0 && source instanceof JsonObject node ? resourcePath(node, groupPath) : Optional.empty();
+  }
+
+  private Optional<ResourceReference> resourcePath(final JsonObject node, final List<Field> path) {
+    final var item = node.get("item");
+    final var fluid = node.get("fluid");
+    if (item instanceof JsonPrimitive value && value.isString() && fluid == null)
+      return Optional.of(new ResourceReference(child(path, new Field("item", -1)), ResourceKind.ITEM, node.toString()));
+    if (fluid instanceof JsonPrimitive value && value.isString() && item == null)
+      return Optional.of(new ResourceReference(child(path, new Field("fluid", -1)), ResourceKind.FLUID, node.toString()));
+    return Optional.empty();
+  }
+
+  private void pickResource(final Node owner, final ResourceReference reference, final DiscoveryResult discovery,
+                            final String language, final Consumer<UnaryOperator<String>> edit) {
+    if (owner.getScene() == null) return;
+    new IngredientPicker(owner.getScene().getWindow(), discovery, reference.kind(), false, false,
+        reference.original(), language).showAndWait().ifPresent(choice ->
+            replace(edit, reference.path(), new JsonPrimitive(choice.id().toString())));
   }
 
   private Node field(final String label, final JsonElement value, final List<Field> path, final DiscoveryResult discovery,
