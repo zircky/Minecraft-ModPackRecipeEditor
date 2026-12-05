@@ -7,9 +7,10 @@ val identityDirectory = layout.buildDirectory.dir("generated/identity")
 val generateCompanionIdentity by tasks.registering {
     val companionVersion = providers.gradleProperty("companionVersion")
     inputs.property("companionVersion", companionVersion)
-    outputs.dir(identityDirectory)
+    val output = identityDirectory
+    outputs.dir(output)
     doLast {
-        val target = identityDirectory.get().file("dev/recipeeditor/companionprotocol/companion.properties").asFile
+        val target = output.get().file("dev/recipeeditor/companionprotocol/companion.properties").asFile
         target.parentFile.mkdirs()
         target.writeText("version=${companionVersion.get()}\n", Charsets.UTF_8)
     }

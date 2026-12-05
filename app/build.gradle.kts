@@ -42,9 +42,10 @@ val generateBuildInfo by tasks.registering {
         "developer" to "Zircky"
     )
     inputs.properties(metadata)
-    outputs.dir(buildInfoDirectory)
+    val output = buildInfoDirectory
+    outputs.dir(output)
     doLast {
-        val target = buildInfoDirectory.get().file("dev/recipeeditor/app/build-info.properties").asFile
+        val target = output.get().file("dev/recipeeditor/app/build-info.properties").asFile
         target.parentFile.mkdirs()
         target.writeText(metadata.entries.joinToString("\n", postfix = "\n") { "${it.key}=${it.value}" }, Charsets.UTF_8)
     }

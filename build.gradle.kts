@@ -64,14 +64,11 @@ subprojects {
         useJUnitPlatform { includeTags(tag) }
         if (tag == "integration") useJUnitPlatform { excludeTags("external", "performance") }
         shouldRunAfter(tasks.named("test"))
-        inputs.property("moduleTestOptions", providers.provider { tasks.named<Test>("test").get().systemProperties })
-        // Retain module-specific snapshot/session options without duplicating their lists.
-        doFirst {
-            val ordinary = tasks.named<Test>("test").get()
-            systemProperties(ordinary.systemProperties)
-            maxHeapSize = ordinary.maxHeapSize
-            if (tag == "performance") systemProperty("analyzerStress", "true")
-        }
+        // Retain module-specific snapshot/session options without referencing Project at execution time.
+        val ordinary = tasks.named<Test>("test").get()
+        systemProperties(ordinary.systemProperties)
+        maxHeapSize = ordinary.maxHeapSize
+        if (tag == "performance") systemProperty("analyzerStress", "true")
     }
     val integration = verificationSuite("integrationTest", "integration", "Runs reproducible, bounded integration tests without Minecraft.")
     verificationSuite("performanceTest", "performance", "Runs opt-in stress probes; not part of build/check.")
@@ -114,6 +111,7 @@ tasks.named("build") { dependsOn("testReport") }
 tasks.register("verifyArchitecture") {
     group = "verification"
     description = "Rejects production module cycles and forbidden layer dependencies."
+    notCompatibleWithConfigurationCache("Inspects the live Gradle project dependency graph")
     doLast {
         val production = setOf("api", "implementation", "compileOnly", "runtimeOnly", "annotationProcessor")
         val graph = subprojects.associate { module ->
