@@ -31,12 +31,14 @@ public final class GregTechPresentation {
   private final List<Tier> tiers;
   private final List<Coil> coils;
   private final int defaultChanceScale;
+  private final Map<String, String> metadata;
 
   public GregTechPresentation(final Map<String, String> metadata) {
     this(metadata, "UNKNOWN");
   }
 
   public GregTechPresentation(final Map<String, String> metadata, final String observedVersion) {
+    this.metadata = Map.copyOf(metadata);
     geometry = decode(metadata.get("gt.presentation.layout"), Geometry.class).or(() -> capacityLayout(metadata));
     icon = metadata.getOrDefault("gt.presentation.icon", "");
     tiers = list(metadata.get("gt.presentation.tiers"), new TypeToken<List<Tier>>() {
@@ -50,6 +52,25 @@ public final class GregTechPresentation {
 
   public Optional<Geometry> geometry() {
     return geometry;
+  }
+
+  public Optional<Geometry> geometry(final String recipeType) {
+    if (!recipeType.equals("gtceu:assembly_line") || !"OBSERVED".equals(metadata.get("gt.capabilityStatus"))) return geometry;
+    try {
+      final int items = Integer.parseInt(metadata.getOrDefault("gt.limit.inputs.item", "0"));
+      final int fluids = Integer.parseInt(metadata.getOrDefault("gt.limit.inputs.fluid", "0"));
+      if (items < 0 || items > 128 || fluids < 0 || fluids > 128) return geometry;
+      final int itemColumns = Math.min(items, 4);
+      final int fluidRows = Math.max(4, (items + 3) / 4);
+      final int arrow = itemColumns + (fluids + fluidRows - 1) / fluidRows;
+      final var slots = new ArrayList<Position>();
+      for (int i = 0; i < items; i++) slots.add(new Position("Item inputs", i, i % 4, i / 4));
+      for (int i = 0; i < fluids; i++) slots.add(new Position("Fluid inputs", i, itemColumns + i / fluidRows, i % fluidRows));
+      slots.addAll(capacitySlots(metadata, "outputs", arrow + 1));
+      return Optional.of(new Geometry(slots, arrow, 0, "Assembly Line"));
+    } catch (IllegalArgumentException invalid) {
+      return geometry;
+    }
   }
 
   int defaultChanceScale() {

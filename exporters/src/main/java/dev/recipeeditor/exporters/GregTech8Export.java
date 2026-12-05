@@ -83,6 +83,14 @@ final class GregTech8Export {
     if ("ABSENT".equals(context.gregTechSchemas().get(type.toString()))
         || !type.namespace().equals("gtceu") && !"OBSERVED".equals(context.gregTechSchemas().get(type.toString())))
       throw unsupported("schema", "GT8 KubeJS schema is not confirmed for " + type);
+    if (type.toString().equals("gtceu:scanner") || type.toString().equals("gtceu:research_station")
+        || type.toString().equals("gtceu:assembly_line") && java.util.stream.StreamSupport
+            .stream(root.path("recipeConditions").spliterator(), false)
+            .anyMatch(condition -> condition.path("type").asText().equals("gtceu:research"))) {
+      // A codec-backed registration preserves research components and never runs a generator for an already explicit linked recipe.
+      return (change.type() == RecipeChangeType.UPDATE ? removal : "") + "    event.custom("
+          + root + ").id(" + quote(recipeId.toString()) + ");\n";
+    }
     final String prefix = type.path() + "/";
     if (!recipeId.path().startsWith(prefix) || recipeId.path().length() <= prefix.length()
         || Set.of("kubejs", "minecraft").contains(recipeId.namespace()))

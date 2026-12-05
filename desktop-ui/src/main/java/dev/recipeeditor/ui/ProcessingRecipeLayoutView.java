@@ -75,6 +75,7 @@ final class ProcessingRecipeLayoutView extends VBox {
                           final double size, final String language) {
     final var geometry = model.geometry().orElseThrow();
     final var grid = new GridPane(4, 4);
+    final boolean assemblyLine = geometry.source().equals("Assembly Line");
     grid.setAlignment(Pos.CENTER);
     grid.getStyleClass().add("gregtech-native-layout");
     for (int column = 0; column < geometry.width(); column++)
@@ -98,9 +99,18 @@ final class ProcessingRecipeLayoutView extends VBox {
       final var node = slot(display, output, discovery, textures, size, language);
       addresses.put(node, address(position.group(), position.index(), display));
       grid.add(node, position.column(), position.row());
+      if (assemblyLine && output && geometry.slots().stream()
+          .filter(candidate -> directions.get(candidate.group()) == Direction.OUTPUT).count() == 1) {
+        GridPane.setRowSpan(node, geometry.height());
+        GridPane.setValignment(node, javafx.geometry.VPos.CENTER);
+      }
     }
     final var arrow = new RecipeArrowView();
     grid.add(arrow, geometry.arrowColumn(), geometry.arrowRow());
+    if (assemblyLine) {
+      GridPane.setRowSpan(arrow, geometry.height());
+      GridPane.setValignment(arrow, javafx.geometry.VPos.CENTER);
+    }
     GridPane.setHalignment(arrow, javafx.geometry.HPos.CENTER);
     final var scroll = new ScrollPane(grid);
     scroll.setFitToWidth(true);

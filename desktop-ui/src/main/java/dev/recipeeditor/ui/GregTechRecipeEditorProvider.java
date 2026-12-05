@@ -31,11 +31,23 @@ public final class GregTechRecipeEditorProvider implements RecipeEditorProvider 
 
   @Override
   public Node createEditor(final RecipeEditorContext context) {
+    return createEditor(context, null);
+  }
+
+  Node createEditor(final RecipeEditorContext context, final GregTechResearchEditor research) {
     final var recipe = new GregTechRecipeMapper().object(context.recipe().rawJson());
     final var box = new VBox(8, new Label("Recipe Conditions"));
     final var values = recipe.path("recipeConditions");
-    if (values.isArray()) for (int i = 0; i < values.size(); i++)
-      box.getChildren().add(conditionRow(values.get(i), i, context));
+    boolean hasResearch = false;
+    if (values.isArray()) for (int i = 0; i < values.size(); i++) {
+      final var value = values.get(i);
+      final String type = value.path("type").asText();
+      final boolean researchCondition = type.equals("research") || type.equals("gtceu:research");
+      hasResearch |= researchCondition;
+      box.getChildren().add(researchCondition && research != null ? research.condition(value, i) : conditionRow(value, i, context));
+    }
+    if (research != null && !hasResearch && context.recipe().type().displayId().equals("gtceu:assembly_line"))
+      box.getChildren().add(research.add());
     final var available = conditions.available(context.integration());
     if (!available.isEmpty()) {
       final var add = new Button("+ Add condition");

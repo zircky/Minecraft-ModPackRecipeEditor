@@ -185,6 +185,58 @@ final class GregTech8RecipeLifecycleTest {
     assertEquals(original, json.readTree(restored));
   }
 
+  @Test
+  void savesAndReexportsAnAssemblyResearchPairWithoutGeneratingDuplicates() throws Exception {
+    final var assemblyId = ResourceLocation.parse("test:assembly_line/conveyor");
+    final var scannerId = ResourceLocation.parse("test:scanner/mre_research/assembly_line/conveyor");
+    final var assembly = json.readTree("""
+        {"type":"gtceu:assembly_line","category":"gtceu:assembly_line","duration":100,
+         "inputs":{"gtceu:item":[{"content":{"ingredient":{"item":"minecraft:iron_ingot"},"count":1}}]},
+         "outputs":{"gtceu:item":[{"content":{"ingredient":{"item":"minecraft:iron_block"},"count":1}}]}}
+        """);
+    final var lifecycle = new Lifecycle(assemblyId.toString(), assembly);
+    final var parent = (com.fasterxml.jackson.databind.node.ObjectNode) assembly;
+    parent.set("recipeConditions", json.readTree("""
+        [{"type":"gtceu:research","research":[{"research_id":"mre_test",
+          "data_item":{"id":"gtceu:data_stick","count":1,"components":{
+            "gtceu:research_item":{"research_id":"mre_test","research_type":"gtceu:assembly_line"}}}}]}]
+        """));
+    final String scanner = """
+        {"type":"gtceu:scanner","category":"gtceu:scanner","duration":900,"data":{"scan_for_research":1},
+         "inputs":{"gtceu:item":[{"content":{"ingredient":{"item":"gtceu:data_stick"},"count":1}},
+                                {"content":{"ingredient":{"item":"minecraft:iron_ingot"},"count":1}}]},
+         "outputs":{"gtceu:item":[{"content":{"ingredient":{"type":"neoforge:components","items":"gtceu:data_stick",
+           "components":{"gtceu:research_item":{"research_id":"mre_test","research_type":"gtceu:assembly_line"}},
+           "strict":true},"count":1}}]},
+         "tickInputs":{"gtceu:eu":[{"content":1920}]}}
+        """;
+    final var edited = lifecycle.validator.validate(assemblyId, parent.toString(),
+        gt8.draftSource(assemblyId.toString(), "gtceu:assembly_line")).recipe();
+    final var research = lifecycle.validator.validate(scannerId, scanner,
+        gt8.draftSource(scannerId.toString(), "gtceu:scanner")).recipe();
+    lifecycle.editor.saveWithResearch(edited, research, "mre_test", false);
+    lifecycle.editor.undo();
+    assertTrue(lifecycle.editor.snapshot().changes().isEmpty());
+    lifecycle.editor.redo();
+    final var saved = lifecycle.reopen();
+    assertEquals(Set.of(assemblyId, scannerId), saved.changes().keySet());
+    final var incomplete = lifecycle.plan(saved, ExportFormat.KUBEJS_JAVASCRIPT, List.of());
+    assertFalse(incomplete.valid());
+    final var profile = incomplete.request().context().profile();
+    final var context = new ExportContext(lifecycle.pack, lifecycle.editor.originals(), saved, lifecycle.project, profile, List.of(), Set.of(), false);
+    final var request = new ExportRequest(context, saved.changes().keySet(), Map.of(), List.of());
+    final var first = lifecycle.planner().plan(request);
+    assertTrue(first.valid(), first.diagnostics().toString());
+    final var result = lifecycle.export(first);
+    final var repeatContext = new ExportContext(lifecycle.pack, lifecycle.editor.originals(), lifecycle.reopen(), lifecycle.project, profile,
+        result.manifests(), Set.of(), false);
+    final var repeated = lifecycle.planner().plan(new ExportRequest(repeatContext, saved.changes().keySet(), Map.of(), List.of()));
+    assertTrue(repeated.valid(), repeated.diagnostics().toString());
+    assertEquals(first.files(), repeated.files());
+    assertEquals(1, repeated.files().values().stream().flatMap(String::lines)
+        .filter(line -> line.contains(".id('test:scanner/mre_research/assembly_line/conveyor')")).count());
+  }
+
   private JsonNode battery() throws IOException {
     return (JsonNode) capturedRecipes().filter(args -> args.get()[0].equals(BATTERY)).findFirst().orElseThrow().get()[1];
   }

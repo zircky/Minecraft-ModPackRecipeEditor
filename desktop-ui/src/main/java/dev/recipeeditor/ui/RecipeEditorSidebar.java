@@ -38,6 +38,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
   private final NotificationBanner notifications = new NotificationBanner();
   private final Button saveButton = new Button("Save recipe");
   private final FlowPane actions = new FlowPane(8, 6);
+  private final java.util.Map<String, GregTechResearch.Link> researchDrafts = new java.util.HashMap<>();
   private final PauseTransition debounce = new PauseTransition(Duration.millis(300));
   private final boolean creating;
   private RecipeEditPreview preview;
@@ -337,8 +338,15 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
         visual.getChildren().add(new VBox(5, new Label("Target ID · namespace:" + selected.path() + "/name"), migrationId));
       }
       visual.getChildren().add(machineProperties(draft));
-      advanced.getChildren().add(modEditor.createEditor(new RecipeEditorContext(draft, integration, discovery, language,
-          this::changeCondition, target.map(GregTechMachineCatalog.Machine::metadata).orElse(Map.of()), worldRegistry)));
+      final var context = new RecipeEditorContext(draft, integration, discovery, language,
+          this::changeCondition, target.map(GregTechMachineCatalog.Machine::metadata).orElse(Map.of()), worldRegistry);
+      if (selected.toString().equals("gtceu:assembly_line")) {
+        final var research = new java.util.ArrayList<>(new GregTechResearch().links(editor.effective()));
+        research.removeIf(link -> researchDrafts.containsKey(link.key().id()));
+        research.addAll(researchDrafts.values());
+        advanced.getChildren().add(new GregTechRecipeEditorProvider().createEditor(context,
+            new GregTechResearchEditor(context, research, textures, machines, link -> researchDrafts.put(link.key().id(), link))));
+      } else advanced.getChildren().add(modEditor.createEditor(context));
       final var data = new GregTechRecipeMapper().object(draft.rawJson()).path("data");
       machineProperty(advanced, "Blast temperature (K)", "/data/ebf_temp", data.path("ebf_temp"));
       if (selected.namespace().equals("gtceu") && selected.path().equals("fusion_reactor"))
@@ -782,6 +790,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     if (saving || saveButton.isDisabled() || migrationSaved || preview == null || !canAuthor(preview.validation().recipe()) || !preview.validation().valid() || !pendingAdvanced.isEmpty())
       return;
     final String text = raw.getText(), target = migrationId.getText();
+    final var pendingResearch = java.util.Map.copyOf(researchDrafts);
     saving = true;
     saveButton.setDisable(true);
     final var catalog = machines;
@@ -791,7 +800,17 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       final var valid = editor.validator().validate(migration.target(), text, session.source());
       if (!valid.valid()) throw new IllegalArgumentException(valid.issues().toString());
       final boolean moved = !session.id().equals(migration.target());
-      if (moved && (!creating || editor.status(session.id()) == RecipeModificationStatus.CREATED))
+      final var linked = new GregTechRecipeMapper().object(text).path("recipeConditions");
+      GregTechResearch.Link research = null;
+      for (final var condition : linked) for (final var entry : condition.path("research")) {
+        final String id = entry.path("research_id").asText(entry.path("researchId").asText());
+        if (pendingResearch.containsKey(id)) research = pendingResearch.get(id);
+      }
+      if (research != null) {
+        if (moved) throw new IllegalArgumentException("Save the research before changing the recipe ID");
+        editor.saveWithResearch(valid.recipe(), research.recipe(), research.key().id(),
+            creating && editor.effective().findById(session.id()).isEmpty());
+      } else if (moved && (!creating || editor.status(session.id()) == RecipeModificationStatus.CREATED))
         editor.migrate(session.id(), valid.recipe());
       else if (creating && editor.effective().findById(session.id()).isEmpty()) editor.create(valid.recipe());
       else editor.update(session.id(), valid.recipe());

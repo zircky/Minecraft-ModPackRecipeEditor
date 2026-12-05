@@ -121,7 +121,7 @@ public final class GregTechRecipeVisualization {
       if (payload.has(key) || captured.has(key)) note(diagnostics, source, key + " preserved in Raw JSON");
     if (groups.isEmpty() && properties.isEmpty() && diagnostics.isEmpty()) return Optional.empty();
     final var layout = new RecipeMachineLayout(Style.BATCH, List.copyOf(groups.values()), properties,
-        Optional.empty(), presentation.geometry(), icons, colors);
+        Optional.empty(), presentation.geometry(type), icons, colors);
     final var fields = properties.entrySet().stream().map(entry -> new RecipeProperty(entry.getKey(), entry.getValue())).toList();
     return Optional.of(new RecipeDefinition(id, new RecipeTypeDefinition(type), inputs, outputs,
         new RecipeLayout(List.of(), Map.of(), Optional.of(layout)), fields, source, state.toString(), RecipeParseStatus.PARTIALLY_PARSED, diagnostics));

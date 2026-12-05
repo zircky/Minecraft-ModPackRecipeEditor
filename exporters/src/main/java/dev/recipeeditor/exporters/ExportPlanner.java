@@ -67,6 +67,16 @@ public final class ExportPlanner {
       diagnostics.add(error(ExportDiagnostic.Code.EXPORT_INVALID_RECIPE, "Select both changes in the machine replacement together", context));
       return new ExportPlan(request, planned, Map.of(), Map.of(), Set.of(), diagnostics);
     }
+    Set<ResourceLocation> exported = null;
+    for (final var change : changes.values()) {
+      final String linked = change.metadata().get("mre.research.recipe");
+      if (linked == null) continue;
+      final var research = ResourceLocation.parse(linked);
+      if (changes.containsKey(research)) continue;
+      if (exported == null) exported = acknowledged(request);
+      if (!exported.contains(research))
+        diagnostics.add(error(ExportDiagnostic.Code.EXPORT_INVALID_RECIPE, "Also select the linked research recipe " + research, context));
+    }
     for (final var change : changes.values()) {
       SafeFiles.checkCancelled();
       if (!context.blockedIds().contains(change.id()))
