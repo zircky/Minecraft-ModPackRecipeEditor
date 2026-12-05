@@ -72,6 +72,7 @@ public final class MainWindow {
   private boolean authoringSupported;
   private final MinecraftCompatibilityRegistry compatibility = new MinecraftCompatibilityRegistry();
   private Stage stage;
+  private UpdateCenter updates;
   private boolean closed, busy;
   private long generation;
   private final java.util.prefs.Preferences directoryPreferences = java.util.prefs.Preferences.userNodeForPackage(MainWindow.class);
@@ -109,8 +110,14 @@ public final class MainWindow {
 
   public void show(final Stage stage, final List<Button> headerActions) {
     this.stage = stage;
+    updates = new UpdateCenter(info.version(), continuation -> {
+      if (!projectSaving && !busy) confirmLeave(continuation);
+      else status.setText("Wait for the current operation before installing the update");
+    }, () -> projectFile, runtime::onlineReleases);
+    runtime.checkOnlineUpdates(updates::check);
     stage.setOnHidden(e -> {
       closed = true;
+      updates.close();
       runtime.close();
       cancel();
       if (resources != null) resources.deactivate();
@@ -176,6 +183,12 @@ public final class MainWindow {
     }
     final var header = new HBox(title, new Separator(Orientation.VERTICAL), breadcrumb,
         diagnosticsButton, capabilities, spacer, openProjectButton, saveProjectButton, exportButton, more, version);
+    final var update = updates.offer();
+    update.setMaxWidth(145);
+    update.visibleProperty().addListener((observable, before, visible) -> {
+      if (visible) header.getChildren().add(header.getChildren().indexOf(version), update);
+      else header.getChildren().remove(update);
+    });
     header.getStyleClass().add("application-header");
     return header;
   }
@@ -281,6 +294,10 @@ public final class MainWindow {
     breadcrumb.setText(section.title());
     if (section == NavigationSection.RUNTIME) {
       workspace.setCenter(runtime);
+      return;
+    }
+    if (section == NavigationSection.SETTINGS) {
+      workspace.setCenter(updates.settings());
       return;
     }
     if (imported != null && (section == NavigationSection.PROJECTS || section == NavigationSection.MODS)) {

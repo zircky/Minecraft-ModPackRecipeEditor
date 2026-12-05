@@ -17,9 +17,9 @@ public final class RecipeIndex {
   private final TagIndex tags;
 
   public RecipeIndex(final List<RecipeDefinition> recipes, final TagIndex tags) {
-    this.recipes = List.copyOf(recipes);
+    this.recipes = recipes.stream().filter(recipe -> RecipeTypeDefinition.isRecipe(recipe.type().displayId())).toList();
     this.tags = tags;
-    for (final var recipe : recipes) {
+    for (final var recipe : this.recipes) {
       dev.recipeeditor.core.io.SafeFiles.checkCancelled();
       add(byId, recipe.id(), recipe);
       add(byNamespace, recipe.id().namespace(), recipe);

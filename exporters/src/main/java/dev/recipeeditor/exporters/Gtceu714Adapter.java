@@ -15,14 +15,23 @@ import java.util.Set;
 public final class Gtceu714Adapter {
   private final org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(Gtceu714Adapter.class);
   private final GregTechNativeJavaScript nativeBuilder = new GregTechNativeJavaScript();
+  private final GregTech8Export gt8 = new GregTech8Export();
 
   public boolean recognizes(final RecipeChange change, final ExportContext context) {
-    return context.definitions(change).stream().anyMatch(r -> r.type().location().map(id -> id.namespace().equals("gtceu")
+    return gt8.recognizes(change, context) || context.definitions(change).stream().anyMatch(r -> r.type().location().map(id -> id.namespace().equals("gtceu")
         || context.gregTechSchemas().containsKey(id.toString())).orElse(false)
         || new dev.recipeeditor.integrations.gregtech.GregTechRecipeParser().verifiedRuntime(r.source(), r.type()));
   }
 
   public ExportCapability check(final RecipeChange change, final ExportContext context) {
+    if (gt8.recognizes(change, context)) {
+      try {
+        gt8.script(change, context);
+        return ExportCapability.supported("GT8 native builder; runtime verification is a separate operation.");
+      } catch (IllegalArgumentException invalid) {
+        return ExportCapability.unsupported(invalid.getMessage());
+      }
+    }
     if (nativeBuilder.applies(context)) return checkNative(change, context);
     final boolean legacy = context.modVersion("gtceu").equals("7.1.4") && context.kubeJsVersion().equals("2001.6.4-build.120");
     final boolean modern = modernSchema(context);
@@ -71,10 +80,11 @@ public final class Gtceu714Adapter {
   }
 
   boolean isNative(final ExportContext context) {
-    return nativeBuilder.applies(context);
+    return nativeBuilder.applies(context) || gt8.applies(context);
   }
 
   String generate(final RecipeChange change, final ExportContext context) {
+    if (gt8.recognizes(change, context)) return gt8.script(change, context);
     if (nativeBuilder.applies(context)) {
       final var definition = context.definitions(change).getFirst();
       final String result = nativeBuilder.generate(definition, change.id(), change.type(), context);

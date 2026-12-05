@@ -118,7 +118,6 @@ public final class ExportWizard {
   private SuggestionsKey requestedFolders;
   private final ExportTargetPreview targetPreview;
   private final Label destination = new Label();
-  private final Label targetReason = new Label();
   private final Button resolveSource = new Button("Resolve source conflict");
   private Map<ResourceLocation, SourceConflict> sourceConflicts = Map.of();
   private Consumer<ResourceLocation> reviewSource = id -> {
@@ -253,9 +252,6 @@ public final class ExportWizard {
     scriptMode.setValue(ScriptWriteMode.PROFILE_DEFAULT);
     scriptMode.valueProperty().addListener((o, a, b) -> invalidate());
     adoptScript.selectedProperty().addListener((o, a, b) -> invalidate());
-    targetReason.setWrapText(true);
-    targetReason.managedProperty().bind(targetReason.visibleProperty());
-    targetReason.setVisible(false);
     resolveSource.managedProperty().bind(resolveSource.visibleProperty());
     resolveSource.setVisible(false);
     resolveSource.setOnAction(event -> {
@@ -268,7 +264,7 @@ public final class ExportWizard {
     settings.getChildren().addAll(new HBox(8, new Label("Profile"), profiles, fresh, duplicateProfile, removeProfile, new Label("Name"), name),
         new HBox(8, new Label("Root folder"), target, browse),
         new FlowPane(8, 6, new Label("Export format"), format, new Label("Overwrite"), overwrite),
-        mixedTargets, datapackDestinationRow, targetFields, scriptSettings, migrateDatapack, targetPreview, targetReason, resolveSource, destination, sourceConsent, stageKubeJs, advanced);
+        mixedTargets, datapackDestinationRow, targetFields, scriptSettings, migrateDatapack, targetPreview, resolveSource, destination, sourceConsent, stageKubeJs, advanced);
     name.textProperty().addListener((o, a, b) -> invalidate());
     target.textProperty().addListener((o, a, b) -> {
       invalidate();
@@ -430,7 +426,7 @@ public final class ExportWizard {
     type.getSelectionModel().selectFirst();
     final Runnable filter = () -> {
       visible.setPredicate(c -> (showDismissed.isSelected() || !dismissed(c))
-          && (showExported.isSelected() || !acknowledged.contains(c.id()) || showDismissed.isSelected() && dismissed(c))
+          && (showExported.isSelected() || !acknowledged.contains(c.id()))
           && (mod.getSelectionModel().getSelectedIndex() <= 0 || (mode.getValue() == RecipeFilterMode.RECIPE_NAMESPACE ? c.id().namespace().equals(mod.getValue()) : mods(c).contains(mod.getValue()) || (mod.getValue().equals("UNKNOWN") && mods(c).isEmpty()))) && (type.getSelectionModel().getSelectedIndex() == 0 || definitions(c).stream().anyMatch(r -> r.type().displayId().equals(type.getValue()))));
     };
     filterChanges = filter;
@@ -1030,7 +1026,6 @@ public final class ExportWizard {
 
   private void showTarget() {
     resolveSource.setVisible(selectedConflict() != null);
-    targetReason.setVisible(false);
     final var plannedSelection = planned.getSelectionModel().getSelectedItem();
     final var selected = changes.getSelectionModel().getSelectedItem();
     final var row = tabs.getSelectionModel().getSelectedIndex() == 1 ? plannedSelection :
@@ -1039,34 +1034,18 @@ public final class ExportWizard {
     updateDefaultHints(targetFields, targetKind.getValue(), id);
     if (plan == null) return;
     if (row == null) {
-      final var reason = plan.diagnostics().stream().filter(d -> d.level() == ExportDiagnostic.Level.ERROR).findFirst();
-      targetPreview.show(reason.isPresent() ? "BLOCKED" : "UNKNOWN",
-          reason.map(ExportDiagnostic::message).orElse("Select a recipe to see its target."));
+      final boolean blockedPlan = plan.diagnostics().stream().anyMatch(d -> d.level() == ExportDiagnostic.Level.ERROR);
+      targetPreview.show(blockedPlan ? "BLOCKED" : "UNKNOWN",
+          blockedPlan ? "Target file unavailable" : "Select a recipe to see its target.");
       return;
     }
     final String state = rowStatus(row);
     if (row.targetFiles().isEmpty()) {
-      final var issues = recipeDiagnostics.getOrDefault(row.change().id(), List.of());
-      final var conflict = sourceConflicts.get(row.change().id());
-      final String reason = conflict != null ? conflict.message() : issues.isEmpty() ? row.capability().reason() : issues.getFirst().message();
       targetPreview.show("BLOCKED", "Target file unavailable");
-      targetReason.setText(reason);
-      targetReason.setVisible(true);
       return;
     }
     final var path = plan.request().context().profile().targetDirectory().resolve(row.targetFiles().getFirst()).normalize();
     targetPreview.show(state, path.toString());
-    if (state.equals("BLOCKED") || state.equals("CONFLICT") || state.equals("FILE_EXISTS")) {
-      targetReason.setText(state.equals("FILE_EXISTS") ? "Existing file · " + plan.request().context().profile().overwritePolicy() : firstError(row));
-      targetReason.setVisible(true);
-    }
-  }
-
-  private String firstError(final PlannedRecipe row) {
-    return java.util.stream.Stream.concat(recipeDiagnostics.getOrDefault(row.change().id(), List.of()).stream(),
-            plan.diagnostics().stream().filter(d -> d.recipeIds().isEmpty()))
-        .filter(d -> d.level() == ExportDiagnostic.Level.ERROR).map(ExportDiagnostic::message).findFirst()
-        .orElse(row.capability().reason());
   }
 
   private void updateDefaultHints(final ExportTargetFields fields, final TargetKind kind, final ResourceLocation id) {

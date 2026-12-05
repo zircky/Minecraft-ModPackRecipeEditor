@@ -76,6 +76,8 @@ public final class RecipeLayoutRenderer extends VBox {
       case "ad_astra:compressing" -> "ad_astra:compressor";
       case "ad_astra:alloying" -> "ad_astra:etrionic_blast_furnace";
       case "ae2:charger" -> "ae2:charger";
+      case "ae2:inscriber" -> "ae2:inscriber";
+      case "ae2:entropy" -> "ae2:entropy_manipulator";
       default -> null;
     });
     if (icon != null) discovery.registry().find(dev.recipeeditor.core.ResourceLocation.parse(icon)).stream()

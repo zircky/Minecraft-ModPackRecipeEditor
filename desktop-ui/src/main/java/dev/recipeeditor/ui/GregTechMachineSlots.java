@@ -1,6 +1,7 @@
 package dev.recipeeditor.ui;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import dev.recipeeditor.integrations.gregtech.GregTech8Profile;
 import dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog.Machine;
 import dev.recipeeditor.recipeengine.RecipeMachineLayout;
 import dev.recipeeditor.recipeengine.RecipeMachineLayout.*;
@@ -28,35 +29,87 @@ final class GregTechMachineSlots {
     }
 
     Integer limit(final Machine machine) {
-      final Integer limit = machine.limits().get(role + "." + capability);
-      return limit == null || "UNKNOWN".equals(machine.metadata().get("gt.capabilityStatus")) ? null : limit;
+      return "UNKNOWN".equals(machine.metadata().get("gt.capabilityStatus"))
+          ? null : machine.limits().get(role + "." + capability);
+    }
+
+    String role(final boolean perTick) {
+      return perTick ? (direction == Direction.INPUT ? "tickInputs" : "tickOutputs") : role;
+    }
+
+    JsonNode entries(final JsonNode recipe, final Machine machine, final boolean perTick) {
+      return recipe.path(role(perTick)).path((gt8(machine) ? "gtceu:" : "") + capability);
     }
 
     JsonNode entries(final JsonNode recipe) {
       return recipe.path(role).path(capability);
     }
+
+    boolean gt8(final Machine machine) {
+      return GregTech8Profile.VERSION.equals(machine.observedVersion());
+    }
+
+    Integer tickLimit(final Machine machine) {
+      return machine.limits().get(role(true) + "." + capability);
+    }
+
+    boolean supportsTick(final Machine machine) {
+      // GT 7.5.3 and this GT8 codec use the same machine handlers for both timing modes.
+      // A captured timing-specific restriction still takes precedence within that shared capacity.
+      final var limit = limit(machine);
+      final var separate = tickLimit(machine);
+      return limit != null && limit > 0 && (separate == null || separate > 0)
+          && (gt8(machine) || "7.5.3".equals(machine.observedVersion()));
+    }
   }
+
+  record EditAddress(int index, boolean perTick, boolean occupied) {}
 
   Optional<Category> category(final String group) {
     return Arrays.stream(Category.values()).filter(category -> category.label.equals(group)).findFirst();
   }
 
   OptionalInt editIndex(final Category category, final Machine machine, final JsonNode raw, final int displayed) {
+    final var address = address(category, machine, raw, displayed);
+    return address.isPresent() ? OptionalInt.of(address.get().index()) : OptionalInt.empty();
+  }
+
+  Optional<EditAddress> address(final Category category, final Machine machine, final JsonNode raw, final int displayed) {
     final var limit = category.limit(machine);
-    final var entries = category.entries(raw);
-    if (displayed < 0 || limit == null || displayed >= limit || !(entries.isMissingNode() || entries.isArray()))
-      return OptionalInt.empty();
-    // GT codecs store dense arrays. Clicking any empty cell appends one real entry, with no dummy ingredients.
-    return OptionalInt.of(Math.min(displayed, entries.size()));
+    final var normal = category.entries(raw, machine, false);
+    final var tick = category.entries(raw, machine, true);
+    if (displayed < 0 || limit == null || displayed >= limit || !validArray(normal) || !validArray(tick))
+      return Optional.empty();
+    if (displayed < normal.size()) return Optional.of(new EditAddress(displayed, false, true));
+    final int tickIndex = displayed - normal.size();
+    if (tickIndex < tick.size()) return Optional.of(new EditAddress(tickIndex, true, true));
+    if (normal.size() + tick.size() >= limit) return Optional.empty();
+    // Empty cells append to one dense codec array. There are no placeholder ingredients.
+    return Optional.of(new EditAddress(normal.size(), false, false));
+  }
+
+  private boolean validArray(final JsonNode entries) {
+    return entries.isArray() || entries.isMissingNode();
+  }
+
+  boolean canSwitchTiming(final Category category, final Machine machine, final JsonNode raw, final EditAddress address) {
+    if (address.perTick()) return category.limit(machine) != null;
+    if (!category.supportsTick(machine)) return false;
+    final var tickLimit = category.tickLimit(machine);
+    return tickLimit == null || category.entries(raw, machine, true).size() < tickLimit;
   }
 
   List<String> violations(final Machine machine, final JsonNode raw) {
     final var errors = new ArrayList<String>();
     for (final var category : Category.values()) {
       final var limit = category.limit(machine);
-      final var entries = category.entries(raw);
-      if (limit != null && entries.isArray() && entries.size() > limit)
-        errors.add(category.label + " capacity exceeded. Used: " + entries.size() + ", maximum: " + limit);
+      final int tick = category.entries(raw, machine, true).size();
+      final int used = category.entries(raw, machine, false).size() + tick;
+      if (limit != null && used > limit)
+        errors.add(category.label + " capacity exceeded. Used: " + used + ", maximum: " + limit);
+      final var tickLimit = category.tickLimit(machine);
+      if (tickLimit != null && tick > tickLimit)
+        errors.add(category.label + " per-tick capacity exceeded. Used: " + tick + ", maximum: " + tickLimit);
     }
     return List.copyOf(errors);
   }

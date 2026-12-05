@@ -1,11 +1,12 @@
 # Отчёты разработки
 
-[Основной README](../../README.md) · [Тестирование](../../TESTING.md) · [Упаковка Windows](../../WINDOWS_PACKAGING.md)
+[Основной README](../../README.md) · [Тестирование](TESTING.md) · [Упаковка Windows](WINDOWS_PACKAGING.md) · [Готовность релиза](RELEASE_READINESS.md)
 
 Пути в исторических перечнях файлов указаны относительно корня проекта.
 
 ## Отчёты фаз и аудиты
 
+- [PHASE1.md](PHASE1.md)
 - [PHASE2_REPORT.md](PHASE2_REPORT.md)
 - [PHASE3_REPORT.md](PHASE3_REPORT.md)
 - [PHASE4_REPORT.md](PHASE4_REPORT.md)

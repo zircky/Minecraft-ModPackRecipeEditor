@@ -2,7 +2,7 @@
 ServerEvents.recipes(event => {
 
     event.remove({id: 'gtceu:assembler/assemble_steel_frame'});
-    event.recipes.gtceu.assembler('gtceu:assemble_steel_frame')
+    event.recipes.gtceu.assembler('assemble_steel_frame')
         .itemInputs('5x #forge:rods/steel')
         .circuit(4)
         .itemOutputs('gtceu:steel_frame')

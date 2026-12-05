@@ -1,5 +1,7 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.integrations.StorageCellDisassemblySchema;
+import dev.recipeeditor.integrations.ModdedRecipeSchema;
 import dev.recipeeditor.recipeengine.RecipeSlotContent;
 import dev.recipeeditor.recipeengine.RecipeSlotState;
 
@@ -20,7 +22,7 @@ import java.util.*;
  * Variable machine sections reuse slot textures/tooltips without pretending to be crafting grids.
  */
 final class ProcessingRecipeLayoutView extends VBox {
-  record SlotAddress(String group, int index) {
+  record SlotAddress(String group, int index, int recipeIndex, boolean perTick) {
   }
 
   private final Map<RecipeSlotView, SlotAddress> addresses = new LinkedHashMap<>();
@@ -34,6 +36,10 @@ final class ProcessingRecipeLayoutView extends VBox {
     setSpacing(14);
     setAlignment(Pos.TOP_CENTER);
     getStyleClass().add("processing-recipe-layout");
+    if (model.groups().isEmpty() && model.brew().isEmpty()) {
+      properties(model, discovery, textures);
+      return;
+    }
     if (model.geometry().isPresent()) {
       nativeGrid(model, discovery, textures, size, language);
       properties(model, discovery, textures);
@@ -75,6 +81,7 @@ final class ProcessingRecipeLayoutView extends VBox {
                           final double size, final String language) {
     final var geometry = model.geometry().orElseThrow();
     final var grid = new GridPane(4, 4);
+    final boolean assemblyLine = geometry.source().equals("Assembly Line");
     grid.setAlignment(Pos.CENTER);
     grid.getStyleClass().add("gregtech-native-layout");
     for (int column = 0; column < geometry.width(); column++)
@@ -96,11 +103,20 @@ final class ProcessingRecipeLayoutView extends VBox {
       final var kind = position.group().startsWith("Fluid ") ? SlotKind.FLUID : SlotKind.ITEM;
       final var display = value == null ? new Slot(kind, position.group() + " #" + (position.index() + 1), "") : value;
       final var node = slot(display, output, discovery, textures, size, language);
-      addresses.put(node, new SlotAddress(position.group(), position.index()));
+      addresses.put(node, address(position.group(), position.index(), display));
       grid.add(node, position.column(), position.row());
+      if (assemblyLine && output && geometry.slots().stream()
+          .filter(candidate -> directions.get(candidate.group()) == Direction.OUTPUT).count() == 1) {
+        GridPane.setRowSpan(node, geometry.height());
+        GridPane.setValignment(node, javafx.geometry.VPos.CENTER);
+      }
     }
     final var arrow = new RecipeArrowView();
     grid.add(arrow, geometry.arrowColumn(), geometry.arrowRow());
+    if (assemblyLine) {
+      GridPane.setRowSpan(arrow, geometry.height());
+      GridPane.setValignment(arrow, javafx.geometry.VPos.CENTER);
+    }
     GridPane.setHalignment(arrow, javafx.geometry.HPos.CENTER);
     final var scroll = new ScrollPane(grid);
     scroll.setFitToWidth(true);
@@ -167,12 +183,23 @@ final class ProcessingRecipeLayoutView extends VBox {
     slots.setMaxWidth((size + 6) * 4);
     for (final var value : group.slots()) {
       final var node = slot(value, group.direction() == Direction.OUTPUT, discovery, textures, size, language);
-      addresses.put(node, new SlotAddress(group.label(), value.contentIndex()));
+      addresses.put(node, address(group.label(), value.contentIndex(), value));
       slots.getChildren().add(node);
     }
-    final var box = new VBox(8, new Label(group.label()), slots);
+    final String label = switch (group.label()) {
+      case StorageCellDisassemblySchema.CELL -> language.equals("ru_ru") ? "Ячейка" : "Storage cell";
+      case StorageCellDisassemblySchema.OUTPUTS -> language.equals("ru_ru") ? "Возвращаемые предметы" : "Recovered items";
+      case ModdedRecipeSchema.UPGRADE_ITEM -> language.equals("ru_ru") ? "Предмет улучшения" : "Upgrade item";
+      case ModdedRecipeSchema.UPGRADED_BLOCK -> language.equals("ru_ru") ? "Улучшенный блок" : "Upgraded block";
+      default -> group.label().replace('_', ' ');
+    };
+    final var box = new VBox(8, new Label(label), slots);
     box.setAlignment(Pos.CENTER);
     return box;
+  }
+
+  private SlotAddress address(final String group, final int index, final Slot slot) {
+    return new SlotAddress(group, index, slot.rawJson().isBlank() ? -1 : slot.recipeIndex(), slot.perTick());
   }
 
   private RecipeSlotView slot(final Slot value, final boolean output, final DiscoveryResult discovery,
@@ -182,7 +209,7 @@ final class ProcessingRecipeLayoutView extends VBox {
     final var kind = value.kind() == SlotKind.FLUID ? ResourceKind.FLUID : value.kind() == SlotKind.BLOCK ? ResourceKind.BLOCK : ResourceKind.ITEM;
     if (value.kind() == SlotKind.CHEMICAL && content.kind() == RecipeSlotContent.Kind.TAG)
       content = new RecipeSlotContent(RecipeSlotContent.Kind.CHEMICAL, content.id(), content.amount(), List.of(), RecipeSlotState.UNKNOWN);
-    final var slot = new RecipeSlotView(content, discovery, textures, size, language, kind);
+    final var slot = new RecipeSlotView(content, discovery, textures, size, language, kind, value.perTick());
     slot.setOnAction(event -> slot.setSelected(false));
     slot.getStyleClass().add(output ? "recipe-output-slot" : "recipe-input-slot");
     if (kind == ResourceKind.FLUID) slot.getStyleClass().add("recipe-fluid-tank");

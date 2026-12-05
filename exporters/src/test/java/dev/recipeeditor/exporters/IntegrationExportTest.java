@@ -42,6 +42,21 @@ final class IntegrationExportTest {
   }
 
   @Test
+  void legacyBuilderUsesTheNestedNameAndRemovesTheFullGregTechId() throws Exception {
+    final var fixtures = new ExportFixtures(root);
+    final var original = fixtures.original("gtceu:assembler/boats/acacia_boat", json);
+    final var update = fixtures.change(original, RecipeChangeType.UPDATE, json.replace("\"duration\":100", "\"duration\":101"));
+    final var context = fixtures.context(List.of(update), List.of(original), ExportFormat.KUBEJS_JAVASCRIPT,
+        Map.of("gtceu", "7.1.4", "kubejs", "2001.6.4-build.120"), List.of(), OverwritePolicy.REFUSE);
+    final var plan = fixtures.planner.plan(fixtures.request(context));
+
+    assertTrue(plan.valid(), plan.diagnostics().toString());
+    final String script = plan.files().get(ExportTargetResolver.DEFAULT_SCRIPT);
+    assertTrue(script.contains("event.remove({id: \"gtceu:assembler/boats/acacia_boat\"});"), script);
+    assertTrue(script.contains("event.recipes.gtceu.assembler(\"boats/acacia_boat\")"), script);
+  }
+
+  @Test
   void idRewriteIsRejectedAndEnergyUsesPinnedKubeJsObjectEncoding() throws Exception {
     final var mapper = new dev.recipeeditor.integrations.gregtech.GregTechRecipeMapper();
     final var exporter = new dev.recipeeditor.integrations.gregtech.GregTechRecipeExporter();

@@ -18,7 +18,9 @@ public final class DatapackRecipeExporter implements RecipeExporter {
   public ExportCapability checkCapability(final RecipeChange change, final ExportContext context) {
     if (change.type() == RecipeChangeType.DELETE)
       return ExportCapability.unsupported("An ordinary datapack cannot universally delete recipes. Select a compatible script exporter.");
-    final String error = new ModdedExportSupport().supports(change, context) ? "" : new VanillaExportSupport().check(change, context);
+    final var gt8 = new GregTech8Export();
+    final String error = gt8.recognizes(change, context) ? gt8.checkJson(change, context)
+        : new ModdedExportSupport().supports(change, context) ? "" : new VanillaExportSupport().check(change, context);
     return error.isEmpty() ? new ExportCapability(ExportSupportStatus.SUPPORTED, "JSON override by recipe ID; pack load priority still matters", Set.of(RecipeChangeType.CREATE, RecipeChangeType.UPDATE), Map.of()) : ExportCapability.unsupported(error);
   }
 

@@ -1,5 +1,52 @@
 # Changelog
 
+## 1.20.0-alpha — Unreleased
+
+### Added
+
+- Check GitHub Releases automatically or on demand, with Stable and Preview channels and verified Windows downloads.
+- Download compatible Companion updates independently and install them after Minecraft closes.
+- Update the Windows portable package through an external helper that retains and can restore the previous application.
+- Generate a versioned update manifest and build release artifacts through a manually dispatched Windows workflow.
+
+## 1.19.0-alpha — Unreleased
+
+### Added
+
+- Edit Assembly Line Scanner and Research Station research from the recipe sidebar, with linked recipe saving and Undo/Redo.
+- Create and edit AE2 Charger, Crafting Unit Transform and Storage Cell Disassembly recipes on supported installations.
+- Create and edit additional AE2, vanilla, Sophisticated Backpacks/Core and Twilight Forest recipes on verified Minecraft 1.21.1 installations.
+
+### Changed
+
+- Display Assembly Line item inputs in a 4×4 grid with fluid inputs alongside and the output centered.
+- Preserve linked research definitions in repeated KubeJS exports.
+- Show Storage Cell Disassembly variants together in the grouped recipe browser.
+
+### Removed
+
+- Hide AE2 Facade, Add Item Upgrade and Remove Item Upgrade from the recipe browser and creation picker.
+
+## 1.18.1-alpha — Unreleased
+
+### Fixed
+
+- Merge GregTech per-tick item and fluid slots into the ordinary input and output grids.
+- Edit ingredient timing in the resource picker while retaining the original codec content and machine limits.
+- Preserve per-tick recipe data in JSON and use scoped per-tick builder calls in native GT8 KubeJS export.
+
+## 1.18.0-alpha — Unreleased
+
+### Added
+
+- Enable recipe creation and slot editing for captured GregTech 8 machines on Minecraft 1.21.1 NeoForge with GTCEu build `d49b430`.
+- Support exact resources, tags, circuits, slot chances, uniform quantity ranges and simple data-component predicates in the machine editor.
+- Export GT8 codec JSON to datapacks and KubeJS data packs, and generate native KubeJS scripts for mapped fields.
+
+### Fixed
+
+- Preserve unedited GT8 recipe fields, original recipe IDs and managed script revisions across project saves and repeated exports.
+
 ## 1.17.2-alpha — Unreleased
 
 ### Fixed

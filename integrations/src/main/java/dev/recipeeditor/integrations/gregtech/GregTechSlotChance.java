@@ -21,7 +21,7 @@ public record GregTechSlotChance(boolean input, int chance, int maximum, int boo
   }
 
   public static Optional<GregTechSlotChance> inspect(final String version, final boolean input, final JsonNode wrapper) {
-    if (!"7.1.4".equals(version) && !"7.5.3".equals(version)) return Optional.empty();
+    if (!"7.1.4".equals(version) && !"7.5.3".equals(version) && !GregTech8Profile.VERSION.equals(version)) return Optional.empty();
     if (!wrapper.isMissingNode() && (!wrapper.isObject() || !wrapper.has("content"))) return Optional.empty();
     final int maximum = number(wrapper, "maxChance", DEFAULT_MAXIMUM);
     final int chance = number(wrapper, "chance", maximum);

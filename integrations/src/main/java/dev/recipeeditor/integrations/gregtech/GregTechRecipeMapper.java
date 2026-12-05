@@ -65,13 +65,14 @@ public final class GregTechRecipeMapper implements RecipeMapper<GregTechRecipeDe
   private GregTechContent content(final String role, final String capability, final JsonNode node) {
     if (!node.isObject() || !node.has("content")) throw new IllegalArgumentException("GT content object required");
     final var value = node.get("content");
-    final var ingredient = capability.equals("item") ? item(value) : capability.equals("fluid") ? fluid(value) : new IngredientDefinition.Custom(capability, value.toString());
+    final String kind = capability.startsWith("gtceu:") ? capability.substring(6) : capability;
+    final var ingredient = kind.equals("item") ? item(value) : kind.equals("fluid") ? fluid(value) : new IngredientDefinition.Custom(kind, value.toString());
     OptionalLong amount = OptionalLong.empty();
     if (value.isObject()) {
       final var count = value.has("amount") ? value.get("amount") : value.get("count");
       amount = number(count);
     }
-    return new GregTechContent(role, capability, ingredient, amount, integer(node.get("chance")), integer(node.get("maxChance")), integer(node.get("tierChanceBoost")), node.toString());
+    return new GregTechContent(role, kind, ingredient, amount, integer(node.get("chance")), integer(node.get("maxChance")), integer(node.get("tierChanceBoost")), node.toString());
   }
 
   private IngredientDefinition item(final JsonNode value) {
@@ -80,7 +81,7 @@ public final class GregTechRecipeMapper implements RecipeMapper<GregTechRecipeDe
       value.forEach(v -> choices.add(item(v)));
       return new IngredientDefinition.Alternatives(choices);
     }
-    if (value.path("type").asText().equals("gtceu:sized")) {
+    if (value.path("type").asText().equals("gtceu:sized") || !value.has("type") && value.has("ingredient") && value.has("count")) {
       final var amount = number(value.get("count"));
       if (amount.isEmpty()) throw new IllegalArgumentException("Sized count must be integral");
       return new IngredientDefinition.Sized(item(value.path("ingredient")), amount.getAsLong(), value.toString());
@@ -101,7 +102,7 @@ public final class GregTechRecipeMapper implements RecipeMapper<GregTechRecipeDe
     if (value.has("count_provider") && value.path("inner").isObject())
       return new IngredientDefinition.Custom("gregtech:ranged_fluid", value.toString());
     final var amount = number(value.get("amount"));
-    final var references = value.path("value");
+    final var references = value.path(value.has("ingredient") ? "ingredient" : "value");
     if (amount.isEmpty() || amount.getAsLong() < 1)
       throw new IllegalArgumentException("Positive fluid amount required");
     final var entries = new ArrayList<IngredientDefinition>();
@@ -119,7 +120,8 @@ public final class GregTechRecipeMapper implements RecipeMapper<GregTechRecipeDe
   }
 
   private OptionalLong energy(final JsonNode root, final String role) {
-    final var values = root.path(role).path("eu");
+    final var group = root.path(role);
+    final var values = group.path(group.has("gtceu:eu") ? "gtceu:eu" : "eu");
     if (!values.isArray() || values.size() != 1) return OptionalLong.empty();
     final var content = values.get(0).path("content");
     if (content.isIntegralNumber()) return number(content);

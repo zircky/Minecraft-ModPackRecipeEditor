@@ -23,15 +23,20 @@ public final class KubeJsDataExporter implements RecipeExporter {
     if (!version.isEmpty()) return ExportCapability.unsupported(version);
     if (change.type() == RecipeChangeType.DELETE)
       return ExportCapability.unsupported("KUBEJS_DATA cannot delete recipes with ordinary JSON. Choose JAVASCRIPT, or explicitly select AUTO/COMBINED.");
-    final String error = new ModdedExportSupport().supports(change, context) ? "" : new VanillaExportSupport().checkKubeJs(change, context);
-    if (!error.isEmpty())
-      return ExportCapability.unsupported(error + "; KUBEJS_DATA supports only checked Vanilla JSON serializers, not programmatic/custom GT recipes");
+    final var gt8 = new GregTech8Export();
+    final boolean gt8Definition = gt8.recognizes(change, context);
+    final String error = gt8Definition ? gt8.checkJson(change, context)
+        : new ModdedExportSupport().supports(change, context) ? "" : new VanillaExportSupport().checkKubeJs(change, context);
+    if (!error.isEmpty()) return ExportCapability.unsupported(error);
     try {
       targetFile(change, context);
     } catch (IllegalArgumentException invalid) {
       return ExportCapability.unsupported(invalid.getMessage());
     }
-    return new ExportCapability(ExportSupportStatus.SUPPORTED, "KUBEJS_DATA: original JSON, exact ID path. Known Vanilla semantics checked; ordinary unknown root fields retained but ignored by Vanilla; other scripts and pack priorities may override this file.", Set.of(RecipeChangeType.CREATE, RecipeChangeType.UPDATE), Map.of());
+    return new ExportCapability(ExportSupportStatus.SUPPORTED,
+        gt8Definition ? "GT8 codec JSON, exact ID path. Pack priority and other scripts may override this file."
+            : "KUBEJS_DATA: original JSON, exact ID path. Known Vanilla semantics checked; ordinary unknown root fields retained but ignored by Vanilla; other scripts and pack priorities may override this file.",
+        Set.of(RecipeChangeType.CREATE, RecipeChangeType.UPDATE), Map.of());
   }
 
   public String targetFile(final RecipeChange change, final ExportContext context) {

@@ -67,6 +67,16 @@ public final class ExportPlanner {
       diagnostics.add(error(ExportDiagnostic.Code.EXPORT_INVALID_RECIPE, "Select both changes in the machine replacement together", context));
       return new ExportPlan(request, planned, Map.of(), Map.of(), Set.of(), diagnostics);
     }
+    Set<ResourceLocation> exported = null;
+    for (final var change : changes.values()) {
+      final String linked = change.metadata().get("mre.research.recipe");
+      if (linked == null) continue;
+      final var research = ResourceLocation.parse(linked);
+      if (changes.containsKey(research)) continue;
+      if (exported == null) exported = acknowledged(request);
+      if (!exported.contains(research))
+        diagnostics.add(error(ExportDiagnostic.Code.EXPORT_INVALID_RECIPE, "Also select the linked research recipe " + research, context));
+    }
     for (final var change : changes.values()) {
       SafeFiles.checkCancelled();
       if (!context.blockedIds().contains(change.id()))
@@ -383,27 +393,26 @@ public final class ExportPlanner {
 
   Set<dev.recipeeditor.core.ResourceLocation> acknowledged(final ExportRequest request) {
     final var context = request.context();
-    final var checked = new java.util.HashMap<String, Boolean>();
-    final var result = new java.util.HashSet<dev.recipeeditor.core.ResourceLocation>();
+    final var result = new HashSet<ResourceLocation>();
     try {
       final var root = context.profile().targetDirectory().toRealPath();
       final var previous = context.previousManifest(root).orElse(null);
       if (previous == null) return Set.of();
-      final var legacy = new java.util.HashMap<String, Map<String, String>>();
-      for (final var change : context.savedChanges().changes().values()) {
-        final String id = change.id().toString();
-        if (context.blockedIds().contains(change.id())
-            || previous.revisions().values().stream().noneMatch(rows -> rows.containsKey(id))) continue;
-        final var target = inspectTarget(request, change);
-        if (target.state() != ExportTargetResolver.State.FILE_EXISTS || target.path() == null) continue;
-        final var absolute = target.path().toAbsolutePath().normalize();
-        final var configuredRoot = context.profile().targetDirectory().toAbsolutePath().normalize();
-        if (!absolute.startsWith(configuredRoot)) continue;
-        final String path = configuredRoot.relativize(absolute).toString().replace('\\', '/');
-        if (!ExportManifest.revision(change).equals(previous.revisions().getOrDefault(path, Map.of()).get(id))) continue;
-        if (checked.computeIfAbsent(path, key -> matchesExportFile(root, key, previous.fileHashes().get(key)))
-            || path.endsWith(".js") && legacy.computeIfAbsent(path, key -> verifiedLegacy(root, previous, key)).containsKey(id))
-          result.add(change.id());
+      for (final var file : previous.revisions().entrySet()) {
+        final String path = file.getKey();
+        final var matching = new ArrayList<ResourceLocation>();
+        file.getValue().forEach((id, revision) -> {
+          final var recipeId = ResourceLocation.parse(id);
+          final var change = context.savedChanges().changes().get(recipeId);
+          if (change != null && !context.blockedIds().contains(recipeId) && revision.equals(ExportManifest.revision(change)))
+            matching.add(recipeId);
+        });
+        if (matching.isEmpty()) continue;
+        if (matchesExportFile(root, path, previous.fileHashes().get(path))) result.addAll(matching);
+        else if (path.endsWith(".js")) {
+          final var legacy = verifiedLegacy(root, previous, path);
+          matching.stream().filter(id -> legacy.containsKey(id.toString())).forEach(result::add);
+        }
       }
     } catch (java.io.IOException | IllegalArgumentException failure) {
       logger.debug("Export remains pending: {}", failure.getMessage());

@@ -1,6 +1,7 @@
 package dev.recipeeditor.integrations.gregtech;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.integrations.api.IntegrationRecipeExporter;
 import dev.recipeeditor.recipeengine.editor.ValidationIssue;
 
@@ -80,9 +81,9 @@ public final class GregTechRecipeExporter implements IntegrationRecipeExporter<G
   public String generate(final GregTechRecipeDefinition recipe, final String id, final boolean replace, final boolean modernSchema) {
     final var errors = unsupported(recipe, modernSchema);
     if (!errors.isEmpty()) throw new IllegalArgumentException(errors.toString());
-    final var target = dev.recipeeditor.core.ResourceLocation.parse(id);
+    final var target = ResourceLocation.parse(id);
     if (!target.equals(recipe.id())) throw new IllegalArgumentException("Model/target ID mismatch");
-    final String builderId = target.namespace() + ":" + target.path().substring(recipe.recipeType().path().length() + 1);
+    final String builderId = builderArgument(recipe.recipeType(), target);
     final var encoded = new GregTechRecipeMapper().object(recipe.rawJson()).deepCopy();
     // 7.1.4 EnergyStack(long) means (voltage, amperage=1). Its codec can emit a long,
     // whereas the pinned KubeJS component's legacy reader expects an object.
@@ -103,6 +104,13 @@ public final class GregTechRecipeExporter implements IntegrationRecipeExporter<G
     } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
       throw new IllegalArgumentException(error);
     }
+  }
+
+  /** Formats an ID whose recipe-type prefix has already been validated. */
+  public static String builderArgument(final ResourceLocation type, final ResourceLocation recipeId) {
+    final String name = recipeId.path().substring(type.path().length() + 1);
+    if (type.namespace().equals("gtceu") && recipeId.namespace().equals("gtceu")) return name;
+    return recipeId.namespace() + ":" + name;
   }
 
   private void item(final JsonNode value, final List<String> errors) {

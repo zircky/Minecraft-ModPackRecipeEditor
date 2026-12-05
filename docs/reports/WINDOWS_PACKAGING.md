@@ -1,4 +1,4 @@
-> Historical Phase 10 notes. Current commands, paths and version: [docs/WINDOWS_BUILD.md](docs/WINDOWS_BUILD.md).
+> Historical Phase 10 notes. Current commands, paths and version: [docs/WINDOWS_BUILD.md](../WINDOWS_BUILD.md).
 
 # Windows alpha packaging — Phase 10 Step 1–2
 
@@ -79,4 +79,4 @@ For developer smoke tests only, an absolute `MRE_DATA_HOME` overrides data roots
 
 `dependencyNotices` extracts real license/notice resources from runtime dependency JARs. `packaging/licenses` adds missing upstream texts, including actual OpenJFX 21.0.6 module legal files; provenance and checksums are in SOURCES.md. The Java runtime's legal directory is retained. `DISTRIBUTION-NOTICE.txt` explicitly marks evaluation status. The owner's desktop distribution license, source availability/notice obligations and a final dependency/security review remain public-release gates. No Minecraft/GT/KubeJS modpack is bundled.
 
-Final results, artifact sizes/checksums, smoke-test limitations and component readiness are in [PHASE10_REPORT.md](docs/reports/PHASE10_REPORT.md) and RELEASE_READINESS.md. App-image launch with Java removed from the child environment is a useful bundled-runtime check; it is not a claim that the machine had no JDK installed.
+Final results, artifact sizes/checksums, smoke-test limitations and component readiness are in [PHASE10_REPORT.md](PHASE10_REPORT.md) and [RELEASE_READINESS.md](RELEASE_READINESS.md). App-image launch with Java removed from the child environment is a useful bundled-runtime check; it is not a claim that the machine had no JDK installed.

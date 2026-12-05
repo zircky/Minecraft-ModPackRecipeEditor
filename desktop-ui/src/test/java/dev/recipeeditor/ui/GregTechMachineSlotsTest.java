@@ -56,4 +56,26 @@ final class GregTechMachineSlotsTest {
   private GregTechMachineCatalog.Machine machine(final Map<String, Integer> limits) {
     return new GregTechMachineCatalog.Machine(ResourceLocation.parse("addon:fixture"), "Fixture", "addon", "7.5.3", limits);
   }
+
+  @Test
+  void resolvesBothTimingsInOneGridAndHonorsSpecificTickLimits() {
+    final var capacities = new GregTechMachineSlots();
+    final var machine = new GregTechMachineCatalog.Machine(ResourceLocation.parse("addon:machine"), "Addon", "addon",
+        GregTech8Profile.VERSION, Map.of("inputs.fluid", 3, "tickInputs.fluid", 1));
+    final var mixed = new GregTechRecipeMapper().object("""
+        {"inputs":{"gtceu:fluid":[{"content":{"ingredient":{"fluid":"minecraft:water"},"amount":50}}]},
+         "tickInputs":{"gtceu:fluid":[{"content":{"ingredient":{"tag":"c:nitrogen"},"amount":10}}]}}
+        """);
+    final var regular = capacities.address(FLUID_INPUT, machine, mixed, 0).orElseThrow();
+    final var tick = capacities.address(FLUID_INPUT, machine, mixed, 1).orElseThrow();
+    final var empty = capacities.address(FLUID_INPUT, machine, mixed, 2).orElseThrow();
+    assertEquals(new GregTechMachineSlots.EditAddress(0, false, true), regular);
+    assertEquals(new GregTechMachineSlots.EditAddress(0, true, true), tick);
+    assertEquals(new GregTechMachineSlots.EditAddress(1, false, false), empty);
+    assertFalse(capacities.canSwitchTiming(FLUID_INPUT, machine, mixed, regular));
+    assertFalse(capacities.canSwitchTiming(FLUID_INPUT, machine, mixed, empty));
+    assertTrue(capacities.canSwitchTiming(FLUID_INPUT, machine, mixed, tick));
+    assertEquals(List.of(), capacities.violations(machine, mixed));
+    assertTrue(capacities.address(FLUID_INPUT, machine, mixed, 3).isEmpty());
+  }
 }

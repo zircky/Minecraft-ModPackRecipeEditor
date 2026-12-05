@@ -2,6 +2,7 @@ package dev.recipeeditor.exporters;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import dev.recipeeditor.core.ResourceLocation;
+import dev.recipeeditor.integrations.gregtech.GregTechRecipeExporter;
 import dev.recipeeditor.recipeengine.RecipeDefinition;
 import dev.recipeeditor.recipeengine.editor.RecipeChangeType;
 
@@ -38,11 +39,10 @@ final class GregTechNativeJavaScript {
     if (!id.equals(definition.id()) || id.namespace().equals("minecraft") || !id.path().startsWith(prefix)
         || id.path().length() == prefix.length())
       throw unsupported("id", "the schema must recreate the exact recipe ID " + id + " with prefix " + prefix);
-    final String argument = id.namespace() + ":" + id.path().substring(prefix.length());
     fields(recipe, FIELDS, "recipe");
     if (recipe.has("groupColor")) integer(recipe.get("groupColor"), -1, -1, "groupColor");
     final var builder = new GregTechBuilder();
-    builder.start(type, argument);
+    builder.start(type, GregTechRecipeExporter.builderArgument(type, id));
     final var ingredients = new GregTechIngredientEmitter(builder);
     ingredients.emit(recipe.path("inputs"), "inputs", true, false);
     final boolean output = ingredients.emit(recipe.path("outputs"), "outputs", false, false);

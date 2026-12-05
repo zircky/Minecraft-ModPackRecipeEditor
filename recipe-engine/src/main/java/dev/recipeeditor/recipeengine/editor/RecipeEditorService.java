@@ -226,7 +226,57 @@ public final class RecipeEditorService {
         && !baseline.getFirst().type().equals(valid.type())
         && !new VanillaRecipeConversion().targets(baseline.getFirst().type().displayId()).contains(valid.type().displayId()))
       throw new IllegalArgumentException("Changing this runtime serializer requires a verified recipe migration");
-    change(id, new RecipeChange(id, type, bases, List.of(valid), Instant.now(), runtimeMetadata(id)));
+    final var metadata = new HashMap<>(runtimeMetadata(id));
+    if (old != null) {
+      final String researchKey = old.metadata().get("mre.research.key");
+      if (researchKey != null && valid.rawJson().contains("\"" + researchKey + "\"")) {
+        metadata.put("mre.research.key", researchKey);
+        metadata.put("mre.research.recipe", old.metadata().get("mre.research.recipe"));
+      }
+      if (old.metadata().containsKey("mre.research.owner"))
+        metadata.put("mre.research.owner", old.metadata().get("mre.research.owner"));
+    }
+    change(id, new RecipeChange(id, type, bases, List.of(valid), Instant.now(), metadata));
+  }
+
+  /** Saves the assembly draft and its private research recipe as one undoable operation. */
+  public synchronized void saveWithResearch(final RecipeDefinition assembly, final RecipeDefinition research, final String researchKey,
+                                            final boolean creating) {
+    final var assemblyId = assembly.id();
+    final var researchId = research.id();
+    if (assemblyId.equals(researchId)) throw new IllegalArgumentException("Research requires a separate recipe ID");
+    final var beforeAssembly = changes.get(assemblyId);
+    final var beforeResearch = changes.get(researchId);
+    if (beforeResearch == null) requireAvailableId(researchId);
+    else if (beforeResearch.type() != RecipeChangeType.CREATE
+        || !assemblyId.toString().equals(beforeResearch.metadata().get("mre.research.owner")))
+      throw new IllegalArgumentException("The research recipe ID is already in use");
+    if (creating) requireAvailableId(assemblyId);
+    else {
+      requireNoConflict(assemblyId);
+      requireUnlinked(assemblyId);
+      if (!canChange(assemblyId)) throw new IllegalArgumentException("No verified active base for this recipe");
+    }
+    final var validAssembly = validated(assembly);
+    final var validResearch = validated(research);
+    final var metadata = new HashMap<>(runtimeMetadata(assemblyId));
+    metadata.put("mre.research.key", researchKey);
+    metadata.put("mre.research.recipe", researchId.toString());
+    final boolean newAssembly = creating || beforeAssembly != null && beforeAssembly.type() == RecipeChangeType.CREATE;
+    final var afterAssembly = new RecipeChange(assemblyId, newAssembly ? RecipeChangeType.CREATE : RecipeChangeType.UPDATE,
+        newAssembly ? List.of() : references(assemblyId), List.of(validAssembly), Instant.now(), metadata);
+    final var afterResearch = new RecipeChange(researchId, RecipeChangeType.CREATE, List.of(), List.of(validResearch), Instant.now(),
+        Map.of("mre.research.owner", assemblyId.toString()));
+    history.execute(new RecipeCommand() {
+      @Override public void execute() { applyPair(assemblyId, afterAssembly, researchId, afterResearch); }
+      @Override public void undo() { applyPair(assemblyId, beforeAssembly, researchId, beforeResearch); }
+      @Override public long retainedBytes() { return 2L * (assembly.rawJson().length() + research.rawJson().length()); }
+    });
+  }
+
+  private void requireAvailableId(final ResourceLocation id) {
+    if (runtimeIds.contains(id) || !originals.findById(id).isEmpty() || changes.containsKey(id) || conflicts.containsKey(id))
+      throw new IllegalArgumentException("Recipe ID already exists; use Edit or Reset");
   }
 
   private RecipeDefinition validated(final RecipeDefinition recipe) {

@@ -8,6 +8,8 @@ import dev.recipeeditor.recipeengine.editor.RecipeChangeType;
 import dev.recipeeditor.recipeengine.editor.RuntimeRecipeBase;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mozilla.javascript.Context;
 
 import java.nio.charset.StandardCharsets;
@@ -26,6 +28,34 @@ final class GregTechNativeJavaScriptExporterTest {
   private static final String ASSEMBLER = "gtceu:assembler/assemble_steel_frame";
   private static final String ADDON = "gtna:godforge_molten/godforge_molten/gtceu/soda_ash_from_calcite";
   @TempDir Path root;
+
+  @ParameterizedTest
+  @CsvSource({
+      "assembler, acacia_boat",
+      "macerator, ores/iron/assembler/crushed",
+      "custom_machine, materials/alloys/plate"
+  })
+  void passesTheRecipeNameToTheBuilderAndKeepsTheOriginalIdForRemoval(
+      final String machine, final String name) throws Exception {
+    final var files = new ExportFixtures(root);
+    final String fullId = "gtceu:" + machine + "/" + name;
+    final String originalJson = """
+        {"type":"gtceu:%s","duration":20,"inputs":{"item":[{"content":{"item":"minecraft:oak_planks"}}]},
+         "outputs":{"item":[{"content":{"item":"minecraft:acacia_boat"}}]}}
+        """.formatted(machine);
+    final var original = files.original(fullId, originalJson);
+    final var change = files.change(original, RecipeChangeType.UPDATE, originalJson.replace("\"duration\":20", "\"duration\":25"));
+    final var plan = files.planner.plan(files.request(context(files, List.of(change), List.of(original), List.of(), Map.of())));
+
+    assertTrue(plan.valid(), plan.diagnostics().toString());
+    final String script = plan.files().get(ExportTargetResolver.DEFAULT_SCRIPT);
+    assertTrue(script.contains("event.recipes.gtceu." + machine + "('" + name + "')"), script);
+    assertTrue(script.contains("event.remove({id: '" + fullId + "'});"), script);
+    assertTrue(script.contains(".duration(25)"), script);
+    final var operations = new ScriptRecipeIndex(script).operations;
+    assertEquals(List.of(true, false), operations.stream().map(ScriptRecipeIndex.Operation::removal).toList());
+    assertEquals(List.of(original.id(), original.id()), operations.stream().map(ScriptRecipeIndex.Operation::id).toList());
+  }
 
   @Test
   void nestedStrictNbtRetainsTheOuterQuantityAndExactTag() {

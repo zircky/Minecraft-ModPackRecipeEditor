@@ -1,0 +1,481 @@
+{
+  "gtceu:alloy_blast_smelter/battery_alloy": {
+    "category": "gtceu:alloy_blast_smelter",
+    "duration": 187,
+    "data": {
+      "ebf_temp": 660
+    },
+    "type": "gtceu:alloy_blast_smelter",
+    "inputs": {
+      "gtceu:item": [
+        {
+          "content": {
+            "ingredient": {
+              "tag": "c:dusts/lead"
+            },
+            "count": 4
+          }
+        },
+        {
+          "content": {
+            "ingredient": {
+              "tag": "c:dusts/antimony"
+            },
+            "count": 1
+          }
+        },
+        {
+          "content": {
+            "ingredient": {
+              "configuration": 5,
+              "type": "gtceu:circuit"
+            },
+            "count": 1
+          },
+          "chance": 0
+        }
+      ]
+    },
+    "outputs": {
+      "gtceu:fluid": [
+        {
+          "content": {
+            "ingredient": {
+              "fluid": "gtceu:battery_alloy"
+            },
+            "amount": 720
+          }
+        }
+      ]
+    },
+    "tickInputs": {
+      "gtceu:eu": [
+        {
+          "content": 16
+        }
+      ]
+    }
+  },
+  "gtceu:assembler/basic_data_access_hatch": {
+    "category": "gtceu:assembler",
+    "duration": 200,
+    "recipeConditions": [
+      {
+        "cleanroom": "cleanroom",
+        "type": "gtceu:cleanroom"
+      }
+    ],
+    "type": "gtceu:assembler",
+    "inputs": {
+      "gtceu:item": [
+        {
+          "content": {
+            "ingredient": {
+              "item": "gtceu:hv_input_bus"
+            },
+            "count": 1
+          }
+        },
+        {
+          "content": {
+            "ingredient": {
+              "item": "gtceu:data_stick"
+            },
+            "count": 4
+          }
+        },
+        {
+          "content": {
+            "ingredient": {
+              "tag": "gtceu:circuits/hv"
+            },
+            "count": 4
+          }
+        }
+      ],
+      "gtceu:fluid": [
+        {
+          "content": {
+            "ingredient": {
+              "tag": "c:polyethylene"
+            },
+            "amount": 288
+          }
+        }
+      ]
+    },
+    "outputs": {
+      "gtceu:item": [
+        {
+          "content": {
+            "ingredient": {
+              "item": "gtceu:basic_data_access_hatch"
+            },
+            "count": 1
+          }
+        }
+      ]
+    },
+    "tickInputs": {
+      "gtceu:eu": [
+        {
+          "content": 480
+        }
+      ]
+    }
+  },
+  "gtceu:autoclave/agar": {
+    "category": "gtceu:autoclave",
+    "duration": 600,
+    "recipeConditions": [
+      {
+        "cleanroom": "sterile_cleanroom",
+        "type": "gtceu:cleanroom"
+      }
+    ],
+    "type": "gtceu:autoclave",
+    "inputs": {
+      "gtceu:item": [
+        {
+          "content": {
+            "ingredient": {
+              "tag": "c:dusts/gelatin"
+            },
+            "count": 1
+          }
+        }
+      ],
+      "gtceu:fluid": [
+        {
+          "content": {
+            "ingredient": {
+              "tag": "c:distilled_water"
+            },
+            "amount": 1000
+          }
+        }
+      ]
+    },
+    "outputs": {
+      "gtceu:item": [
+        {
+          "content": {
+            "ingredient": {
+              "item": "gtceu:agar_dust"
+            },
+            "count": 1
+          }
+        }
+      ]
+    },
+    "tickInputs": {
+      "gtceu:eu": [
+        {
+          "content": 480
+        }
+      ]
+    }
+  },
+  "gtceu:macerator/bio_chaff": {
+    "category": "gtceu:macerator",
+    "duration": 200,
+    "type": "gtceu:macerator",
+    "inputs": {
+      "gtceu:item": [
+        {
+          "content": {
+            "ingredient": {
+              "item": "gtceu:plant_ball"
+            },
+            "count": 2
+          }
+        }
+      ]
+    },
+    "outputs": {
+      "gtceu:item": [
+        {
+          "content": {
+            "ingredient": {
+              "item": "gtceu:bio_chaff"
+            },
+            "count": 1
+          }
+        },
+        {
+          "content": {
+            "ingredient": {
+              "item": "gtceu:bio_chaff"
+            },
+            "count": 1
+          }
+        },
+        {
+          "content": {
+            "ingredient": {
+              "item": "gtceu:bio_chaff"
+            },
+            "count": 1
+          },
+          "chance": 5000
+        },
+        {
+          "content": {
+            "ingredient": {
+              "item": "gtceu:bio_chaff"
+            },
+            "count": 1
+          },
+          "chance": 2500
+        }
+      ]
+    },
+    "tickInputs": {
+      "gtceu:eu": [
+        {
+          "content": 4
+        }
+      ]
+    }
+  },
+  "gtceu:distillation_tower/acidic_osmium_solution_separation": {
+    "category": "gtceu:distillation_tower",
+    "duration": 400,
+    "type": "gtceu:distillation_tower",
+    "inputs": {
+      "gtceu:fluid": [
+        {
+          "content": {
+            "ingredient": {
+              "tag": "c:acidic_osmium_solution"
+            },
+            "amount": 2000
+          }
+        }
+      ]
+    },
+    "outputs": {
+      "gtceu:item": [
+        {
+          "content": {
+            "ingredient": {
+              "item": "gtceu:osmium_tetroxide_dust"
+            },
+            "count": 5
+          }
+        }
+      ],
+      "gtceu:fluid": [
+        {
+          "content": {
+            "ingredient": {
+              "fluid": "gtceu:hydrochloric_acid"
+            },
+            "amount": 1000
+          }
+        },
+        {
+          "content": {
+            "ingredient": {
+              "fluid": "minecraft:water"
+            },
+            "amount": 1000
+          }
+        }
+      ]
+    },
+    "tickInputs": {
+      "gtceu:eu": [
+        {
+          "content": 120
+        }
+      ]
+    }
+  },
+  "gtceu:electric_blast_furnace/aluminium_from_green_sapphire_dust": {
+    "category": "gtceu:electric_blast_furnace",
+    "duration": 400,
+    "data": {
+      "ebf_temp": 1200
+    },
+    "type": "gtceu:electric_blast_furnace",
+    "inputs": {
+      "gtceu:item": [
+        {
+          "content": {
+            "ingredient": {
+              "tag": "c:dusts/green_sapphire"
+            },
+            "count": 1
+          }
+        }
+      ]
+    },
+    "outputs": {
+      "gtceu:item": [
+        {
+          "content": {
+            "ingredient": {
+              "item": "gtceu:aluminium_nugget"
+            },
+            "count": 3
+          }
+        },
+        {
+          "content": {
+            "ingredient": {
+              "item": "gtceu:ash_dust"
+            },
+            "count": 1
+          },
+          "chance": 1111,
+          "maxChance": 9999
+        }
+      ]
+    },
+    "tickInputs": {
+      "gtceu:eu": [
+        {
+          "content": 100
+        }
+      ]
+    }
+  },
+  "gtceu:assembly_line/advanced_data_access_hatch": {
+    "category": "gtceu:assembly_line",
+    "duration": 400,
+    "recipeConditions": [
+      {
+        "research": [
+          {
+            "research_id": "1x_gtceu_data_bank",
+            "data_item": {
+              "id": "gtceu:data_orb",
+              "count": 1,
+              "components": {
+                "gtceu:research_item": {
+                  "research_id": "1x_gtceu_data_bank",
+                  "research_type": "gtceu:assembly_line"
+                }
+              }
+            }
+          }
+        ],
+        "type": "gtceu:research"
+      }
+    ],
+    "type": "gtceu:assembly_line",
+    "inputs": {
+      "gtceu:item": [
+        {
+          "content": {
+            "ingredient": {
+              "item": "gtceu:luv_input_bus"
+            },
+            "count": 1
+          }
+        },
+        {
+          "content": {
+            "ingredient": {
+              "item": "gtceu:data_orb"
+            },
+            "count": 4
+          }
+        },
+        {
+          "content": {
+            "ingredient": {
+              "tag": "gtceu:circuits/zpm"
+            },
+            "count": 4
+          }
+        }
+      ],
+      "gtceu:fluid": [
+        {
+          "content": {
+            "ingredient": {
+              "tag": "c:soldering_alloy"
+            },
+            "amount": 576
+          }
+        },
+        {
+          "content": {
+            "ingredient": {
+              "tag": "c:polybenzimidazole"
+            },
+            "amount": 576
+          }
+        }
+      ]
+    },
+    "outputs": {
+      "gtceu:item": [
+        {
+          "content": {
+            "ingredient": {
+              "item": "gtceu:advanced_data_access_hatch"
+            },
+            "count": 1
+          }
+        }
+      ]
+    },
+    "tickInputs": {
+      "gtceu:eu": [
+        {
+          "content": 6000
+        }
+      ]
+    }
+  },
+  "gtceu:fusion_reactor/americium_and_naquadria_to_neutronium_plasma": {
+    "category": "gtceu:fusion_reactor",
+    "duration": 200,
+    "data": {
+      "eu_to_start": 600000000
+    },
+    "type": "gtceu:fusion_reactor",
+    "inputs": {
+      "gtceu:fluid": [
+        {
+          "content": {
+            "ingredient": {
+              "tag": "c:americium"
+            },
+            "amount": 128
+          }
+        },
+        {
+          "content": {
+            "ingredient": {
+              "tag": "c:naquadria"
+            },
+            "amount": 128
+          }
+        }
+      ]
+    },
+    "outputs": {
+      "gtceu:fluid": [
+        {
+          "content": {
+            "ingredient": {
+              "fluid": "gtceu:neutronium"
+            },
+            "amount": 32
+          }
+        }
+      ]
+    },
+    "tickInputs": {
+      "gtceu:eu": [
+        {
+          "content": 98304
+        }
+      ]
+    }
+  }
+}

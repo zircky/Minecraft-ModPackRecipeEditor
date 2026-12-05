@@ -15,7 +15,12 @@ public record RecipeMachineLayout(Style style, List<Group> groups, Map<String, S
   public enum SlotKind {ITEM, BLOCK, FLUID, CHEMICAL}
 
   public record Slot(SlotKind kind, String role, String rawJson, int contentIndex, String annotation, String badge,
-                     String chanceOverlay) {
+                     String chanceOverlay, boolean perTick, int recipeIndex) {
+    public Slot(final SlotKind kind, final String role, final String rawJson, final int contentIndex,
+                final String annotation, final String badge, final String chanceOverlay) {
+      this(kind, role, rawJson, contentIndex, annotation, badge, chanceOverlay, false, contentIndex);
+    }
+
     public Slot(final SlotKind kind, final String role, final String rawJson) {
       this(kind, role, rawJson, -1, "", "");
     }

@@ -68,7 +68,7 @@ public final class CompanionInstallation {
     return new Status(version == 0 ? State.UP_TO_DATE : version < 0 ? State.UPDATE_AVAILABLE : State.NEWER_VERSION_INSTALLED, entries);
   }
 
-  void verifyArtifact(final ModpackDefinition pack, final CompanionArtifacts.Artifact artifact) throws IOException {
+  public void verifyArtifact(final ModpackDefinition pack, final CompanionArtifacts.Artifact artifact) throws IOException {
     final var details = evidence(artifact.jar().getParent(), artifact.jar());
     if (details.mods().size() != 1 || !details.mods().getFirst().version().equals(artifact.companionVersion())
         || !incompatibility(pack, details.mods().getFirst(), details.protocol()).isEmpty())

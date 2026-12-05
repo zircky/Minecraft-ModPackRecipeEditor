@@ -4,6 +4,8 @@ import dev.recipeeditor.companionclient.*;
 import dev.recipeeditor.companionprotocol.RuntimeData;
 import dev.recipeeditor.core.ApplicationDirectories;
 import dev.recipeeditor.core.importing.ModpackDefinition;
+import dev.recipeeditor.companionclient.update.GitHubUpdates;
+import dev.recipeeditor.companionclient.update.SemanticVersion;
 import dev.recipeeditor.ui.rendering.InventoryPreviewProvider;
 import javafx.application.Platform;
 import javafx.beans.property.ReadOnlyStringWrapper;
@@ -67,6 +69,14 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   private final Button offline = new Button("Open Cached Snapshot");
   private final Button refreshGregTech = new Button("Refresh GregTech Data");
   private final Button installCompanion = new Button("Install Companion");
+  private final Button remoteCompanion = new Button("Companion Unavailable");
+  private final Button fetchReleases = new Button("Check Companion updates");
+  private final Label remoteVersion = new Label("Available Companion: —");
+  private GitHubUpdates updateService;
+  private List<GitHubUpdates.Release> onlineReleases = List.of();
+  private GitHubUpdates.Artifact remoteArtifact;
+  private CompanionArtifacts.Artifact stagedCompanion;
+  private String remoteFailure = "";
   private final Label bundledCompanion = new Label("Import a project to select a Companion.");
   private final CompanionArtifacts artifacts = new CompanionArtifacts();
   private final CompanionInstallation installation = new CompanionInstallation();
@@ -156,9 +166,12 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     visibleProperty().addListener((obs, before, visible) -> monitorInstallation());
     sceneProperty().addListener((obs, before, scene) -> monitorInstallation());
     installCompanion.setOnAction(event -> installBundledCompanion());
+    remoteCompanion.setOnAction(event -> downloadCompanion());
     final var actions = new FlowPane(installCompanion, connect, disconnect, sync, refreshGregTech, cancel, load, offline, view);
     actions.getStyleClass().add("filter-row");
-    final var top = new VBox(new Label("Runtime connection · read only / localhost"), bundledCompanion, new HBox(10, session, browse), status, snapshotStatus, previewAvailability, environment, actions, progress, counts, lastSync);
+    final var top = new VBox(new Label("Runtime connection · read only / localhost"), bundledCompanion,
+        new HBox(8, remoteVersion, fetchReleases, remoteCompanion), new HBox(10, session, browse),
+        status, snapshotStatus, previewAvailability, environment, actions, progress, counts, lastSync);
     top.getStyleClass().add("view-header");
     setTop(top);
     snapshotStatus.setWrapText(true);
@@ -508,6 +521,9 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     progress.setProgress(0);
     busy = false;
     pack = selected;
+    stagedCompanion = null;
+    remoteFailure = "";
+    selectRemoteCompanion();
     selectedArtifact = null;
     installationStatus = null;
     installationFailure = "";
@@ -580,7 +596,11 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         .map(CompanionInstallation.Installed::version).distinct().collect(java.util.stream.Collectors.joining(", "));
     final boolean needRestart = restartRequired && state == CompanionInstallation.State.UP_TO_DATE
         || !active.isBlank() && !connected.isBlank() && !active.equals(connected);
-    if (!active.isBlank() && active.equals(connected)) restartRequired = false;
+    if (!active.isBlank() && active.equals(connected)) {
+      restartRequired = false;
+      if (remoteFailure.equals("Restart required")) remoteFailure = "";
+    }
+    updateRemoteButton(active);
     final String label = installingCompanion
         ? state == CompanionInstallation.State.UPDATE_AVAILABLE ? "Updating Companion…" : "Installing Companion…"
         : needRestart && !active.equals(connected) ? "Restart Minecraft"
@@ -609,14 +629,76 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   }
 
   private void installBundledCompanion() {
-    final var selected = pack;
-    final var artifact = selectedArtifact;
     final var current = installationStatus;
-    if (selected == null || artifact == null || current == null || !(current.writable() || current.canReplace())) return;
-    final String replacementReason = current.canReplace() ? current.entries().stream()
-        .filter(row -> !row.disabled()).findFirst().orElseThrow().incompatibility() + ". " : "";
+    if (current == null || !(current.writable() || current.canReplace())) return;
+    installCompanionArtifact(selectedArtifact);
+  }
+
+  void checkOnlineUpdates(final Runnable check) { fetchReleases.setOnAction(event -> check.run()); }
+
+  void onlineReleases(final GitHubUpdates service, final List<GitHubUpdates.Release> releases) {
+    updateService = service;
+    onlineReleases = releases;
+    selectRemoteCompanion();
+    buttons();
+  }
+
+  private void selectRemoteCompanion() {
+    remoteArtifact = pack == null || updateService == null ? null : updateService.companion(onlineReleases, pack, 1,
+        pack.loader().type().name().equals("FORGE") ? Set.of("materials-v1", "resource-visuals-v1")
+            : Set.of("snapshot-v1", "registries-v1", "recipes-v1")).orElse(null);
+    if (stagedCompanion != null && (remoteArtifact == null || !remoteArtifact.sha256().equals(stagedCompanion.sha256())))
+      stagedCompanion = null;
+  }
+
+  private void updateRemoteButton(final String installed) {
+    final boolean connected = connection.status() != CompanionConnectionStatus.DISCONNECTED;
+    final boolean current;
+    try {
+      current = remoteArtifact != null && !installed.isBlank() && new SemanticVersion(installed)
+          .compareTo(new SemanticVersion(remoteArtifact.version())) >= 0;
+    } catch (IllegalArgumentException ambiguous) {
+      remoteCompanion.setText("Check installed Companion");
+      remoteCompanion.setDisable(true);
+      return;
+    }
+    remoteVersion.setText("Available Companion: " + (remoteArtifact == null ? "—" : remoteArtifact.version()
+        + " · Protocol " + remoteArtifact.minProtocol() + "–" + remoteArtifact.maxProtocol())
+        + (remoteFailure.isBlank() ? "" : " · " + remoteFailure));
+    remoteCompanion.setText(remoteArtifact == null ? "Unavailable" : current ? "Up to date"
+        : stagedCompanion != null ? connected ? "Restart required" : "Install downloaded Companion"
+        : !remoteFailure.isBlank() ? "Retry" : installed.isBlank() ? "Install Companion" : "Update Companion");
+    remoteCompanion.setDisable(busy || installingCompanion || installationStatus == null || remoteArtifact == null || current
+        || stagedCompanion != null && connected);
+  }
+
+  private void downloadCompanion() {
+    if (stagedCompanion != null) {
+      installCompanionArtifact(stagedCompanion);
+      return;
+    }
+    final var offered = remoteArtifact;
+    final var selected = pack;
+    if (offered == null || selected == null) return;
+    remoteFailure = "";
+    final var owner = getScene().getWindow();
+    UpdateCenter.download(owner, updateService, offered, file -> {
+      if (closed || pack == null || !pack.gameDirectory().equals(selected.gameDirectory()) || remoteArtifact != offered) return;
+      stagedCompanion = new CompanionArtifacts.Artifact(offered.version(), file, offered.sha256());
+      remoteFailure = "Download verified. Close Minecraft before replacing the JAR.";
+      buttons();
+    }, error -> {
+      remoteFailure = error.getMessage();
+      buttons();
+      UpdateCenter.showError(owner, error);
+    });
+  }
+
+  private void installCompanionArtifact(final CompanionArtifacts.Artifact artifact) {
+    final var selected = pack;
+    if (selected == null || artifact == null || connection.status() != CompanionConnectionStatus.DISCONNECTED) return;
     final var confirmation = new Alert(Alert.AlertType.CONFIRMATION,
-        replacementReason + "Install " + artifact.jar().getFileName() + " into " + selected.gameDirectory().resolve("mods")
+        "Install " + artifact.jar().getFileName() + " into " + selected.gameDirectory().resolve("mods")
             + "? Close Minecraft before installing. The previous Companion will be backed up outside mods.",
         ButtonType.OK, ButtonType.CANCEL);
     confirmation.setHeaderText("Confirm Minecraft is closed");
@@ -633,7 +715,8 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         } catch (IOException unavailable) {
           logger.warn("Legacy snapshot migration skipped; original cache retained", unavailable);
         }
-        return artifacts.install(selected, artifact, current.canReplace());
+        final var state = installation.inspect(selected, artifact);
+        return artifacts.install(selected, artifact, state.canReplace());
       } catch (IOException failure) {
         throw new CompletionException(failure);
       }
@@ -643,7 +726,11 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
       if (failure != null) {
         installationFailure = failure.getCause().getMessage();
         logger.warn("Companion installation failed for {}", selected.gameDirectory(), failure);
-      } else restartRequired = true;
+      } else {
+        restartRequired = true;
+        remoteFailure = "Restart required";
+        stagedCompanion = null;
+      }
       busy(false);
       refreshInstallation(true);
     }));

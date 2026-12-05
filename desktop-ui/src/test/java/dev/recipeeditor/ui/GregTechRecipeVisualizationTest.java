@@ -58,8 +58,14 @@ final class GregTechRecipeVisualizationTest {
         """);
     final var recipe = catalog.visible().recipes().getFirst();
     final var layout = new RecipeLayoutResolver().resolve(recipe).orElseThrow().machine().orElseThrow();
-    assertEquals(Set.of("Item inputs", "Item Tick inputs", "Fluid outputs"),
+    assertEquals(Set.of("Item inputs", "Fluid outputs"),
         new HashSet<>(layout.groups().stream().map(RecipeMachineLayout.Group::label).toList()));
+    final var combined = layout.groups().stream().filter(group -> group.label().equals("Item inputs")).findFirst().orElseThrow();
+    assertEquals(2, combined.slots().size());
+    assertFalse(combined.slots().getFirst().perTick());
+    assertTrue(combined.slots().getLast().perTick());
+    assertEquals(1, combined.slots().getLast().contentIndex());
+    assertEquals(0, combined.slots().getLast().recipeIndex());
     assertEquals("6 s", layout.properties().get("Duration"));
     assertEquals("64 EU/t", layout.properties().get("Energy usage"));
     assertTrue(layout.groups().stream().flatMap(group -> group.slots().stream()).anyMatch(slot -> slot.annotation().contains("Non-consumable")));
