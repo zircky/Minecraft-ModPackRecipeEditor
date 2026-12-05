@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.20.0-alpha — Unreleased
+
+### Added
+
+- Check GitHub Releases automatically or on demand, with Stable and Preview channels and verified Windows downloads.
+- Download compatible Companion updates independently and install them after Minecraft closes.
+- Update the Windows portable package through an external helper that retains and can restore the previous application.
+- Generate a versioned update manifest and build release artifacts through a manually dispatched Windows workflow.
+
 ## 1.19.0-alpha — Unreleased
 
 ### Added
