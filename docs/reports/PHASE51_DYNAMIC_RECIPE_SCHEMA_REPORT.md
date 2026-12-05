@@ -41,13 +41,14 @@ The structured editor supports primitives, nested objects and arrays. It reuses 
 - A headless NeoForge GameTest loaded Twilight Forest 4.8.3345 and called the Companion validation provider on an actual registered serializer. It accepted an uncrafting payload with `cost: 1`, rejected `"invalid"`, and checked that the candidate ID remained absent from the running recipe manager.
 - The desktop project service saved and reopened the validated recipe in project format 1. Export generated `custom_recipes/data/phase51/recipe/new_uncrafting.json` and `pack.mcmeta`.
 - A second NeoForge GameTest loaded the exported JSON as `phase51:new_uncrafting`, confirmed `cost: 1` and the original ingredient mapping, accepted a second draft with `cost: 2` and rejected an invalid string. The tests used the actual Twilight Forest JAR. Packaged worlds outside the test copy were untouched.
+- A final GameTest used an authenticated Companion listener against the running server. Desktop synchronized 3,715 registry records, 1,028 tags and 1,832 recipes in 9,170 ms. It found 38 registry descriptors and 14 dynamic codec example serializers. The live socket accepted `phase51:uncrafting/test_copy` with `cost: 2`, rejected the string value, and produced the second datapack export. The GameTest and Desktop client both exited successfully.
 
 | Capability | Evidence |
 | --- | --- |
 | View | 122 discovered descriptors. A descriptor may represent an empty registration. |
 | Edit | 75 dynamic draft bases covering the 15 template serializers in the offline run. |
 | Create | 15 dynamic serializers exposed as template candidates in the offline run. |
-| Validate | The test transport and actual NeoForge serializer accepted/rejected inputs as expected. Live Forge validation remains open. |
+| Validate | The authenticated live Companion connection and actual NeoForge serializer accepted/rejected inputs as expected. Live Forge validation remains open. |
 | Export | Datapack fixture passed and Minecraft loaded the exported Twilight Forest recipe. Live KubeJS loading remains open. |
 
 ## Verification and limits
