@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.19.0-alpha — Unreleased
+
+### Added
+
+- Edit Assembly Line Scanner and Research Station research from the recipe sidebar, with linked recipe saving and Undo/Redo.
+
+### Changed
+
+- Display Assembly Line item inputs in a 4×4 grid with fluid inputs alongside and the output centered.
+- Preserve linked research definitions in repeated KubeJS exports.
+
 ## 1.18.1-alpha — Unreleased
 
 ### Fixed
