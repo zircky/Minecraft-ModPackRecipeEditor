@@ -5,7 +5,8 @@ import java.util.zip.ZipFile
 
 val applicationName = "MinecraftRecipeEditor"
 val fullVersion = project.version.toString()
-val nativeVersion = fullVersion.substringBefore('-').substringBefore('+')
+val nativeVersion = providers.gradleProperty("windowsNativeVersion")
+    .getOrElse(fullVersion.substringBefore('-').substringBefore('+'))
 val windowsRoot = layout.buildDirectory.dir("windows")
 val inputDirectory = windowsRoot.map { it.dir("input") }
 val runtimeDirectory = windowsRoot.map { it.dir("runtime") }
@@ -43,7 +44,8 @@ fun requireWindows() {
     check(System.getProperty("os.name").startsWith("Windows") && System.getProperty("os.arch") in setOf("amd64", "x86_64")) {
         "Windows x64 is required; jpackage cannot cross-build Windows installers."
     }
-    check(nativeVersion.split('.').map(String::toLong).let { it[0] <= 255 && it[1] <= 255 && it[2] <= 65535 }) {
+    check(nativeVersion.matches(Regex("(0|[1-9][0-9]{0,2})\\.(0|[1-9][0-9]{0,2})\\.(0|[1-9][0-9]{0,4})"))
+        && nativeVersion.split('.').map(String::toLong).let { it[0] <= 255 && it[1] <= 255 && it[2] <= 65535 }) {
         "Windows MSI version requires major/minor <=255 and patch <=65535"
     }
 }
@@ -146,6 +148,7 @@ val packageWindows by tasks.registering(Exec::class) {
     dependsOn(rootProject.tasks.named("build"), verifyWindowsInputs, runtimeImage)
     inputs.dir(inputDirectory); inputs.dir(runtimeDirectory); inputs.file(icon)
     inputs.property("version", fullVersion)
+    inputs.property("nativeVersion", nativeVersion)
     outputs.dir(imageDirectory)
     doFirst {
         requireWindows()
@@ -156,6 +159,9 @@ val packageWindows by tasks.registering(Exec::class) {
             "--main-jar", mainJar.get().archiveFileName.get(), "--main-class", "dev.recipeeditor.app.Launcher",
             "--runtime-image", runtimeDirectory.get().asFile.absolutePath, "--icon", icon.asFile.absolutePath,
             "--java-options", "-Xmx2g", "--java-options", "-Dfile.encoding=UTF-8", "--dest", output.absolutePath)
+    }
+    doLast {
+        imageDirectory.get().file("$applicationName/app/.mre-windows-version").asFile.writeText(nativeVersion + "\n")
     }
 }
 
@@ -270,6 +276,7 @@ val createInstaller = installer("createInstaller", "exe").apply {
 val imageZip by tasks.registering(Zip::class) {
     dependsOn(packageWindows)
     from(imageDirectory)
+    from(rootProject.file("packaging/windows/.mre-portable")) { into(applicationName) }
     from(releaseDocs) { into(applicationName) }
     from(rootProject.file("packaging/DISTRIBUTION-NOTICE.txt")) { into(applicationName) }
     destinationDirectory.set(windowsRoot.map { it.dir("archives") })
@@ -356,6 +363,7 @@ val stageFullWindowsRelease by tasks.registering(Sync::class) {
     from(setupFile) { into("installers"); rename { setupName } }
     from(msiFile) { into("installers"); rename { msiName } }
     from(imageDirectory) { into("portable") }
+    from(rootProject.file("packaging/windows/.mre-portable")) { into("portable/$applicationName") }
     from(desktopReleaseJar) { into("java") }
     from(runtimeClasspath) { into("java/lib") }
     from(stagedCompanions) { into("java/companions") }
@@ -429,7 +437,8 @@ tasks.register<Sync>("releaseManifest") {
         check(File(root, setupName).inputStream().use { it.readNBytes(2).contentEquals(byteArrayOf(77, 90)) })
         check(File(root, msiName).inputStream().use { it.readNBytes(8).contentEquals(
             byteArrayOf(0xd0.toByte(), 0xcf.toByte(), 0x11, 0xe0.toByte(), 0xa1.toByte(), 0xb1.toByte(), 0x1a, 0xe1.toByte())) })
-        verifyArchive("$releaseStem-Portable.zip", listOf("$applicationName/$applicationName.exe", "$applicationName/runtime/release"),
+        verifyArchive("$releaseStem-Portable.zip", listOf("$applicationName/$applicationName.exe", "$applicationName/runtime/release",
+            "$applicationName/.mre-portable", "$applicationName/app/.mre-windows-version"),
             listOf("$applicationName/app/$companionPath/$companionName", "$applicationName/app/$neoCompanionPath/$neoCompanionName"))
         verifyArchive("$releaseStem.jar", listOf("META-INF/MANIFEST.MF", "dev/recipeeditor/app/Launcher.class"),
             listOf("$companionPath/$companionName", "$neoCompanionPath/$neoCompanionName"))

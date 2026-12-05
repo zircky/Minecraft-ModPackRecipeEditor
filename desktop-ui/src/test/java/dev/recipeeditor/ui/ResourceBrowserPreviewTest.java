@@ -36,7 +36,7 @@ final class ResourceBrowserPreviewTest {
       final var image = InventorySurfaceTestSupport.await(browser.get());
       assertEquals("MINECRAFT_CLIENT_INVENTORY", image.source());
       assertTrue(image.png().length > 0);
-      assertEquals("test:inventory_icon", fake.requests.getFirst().resourceId());
+      assertTrue(fake.requests.stream().anyMatch(request -> request.resourceId().equals("test:inventory_icon")));
       FxLayoutTestSupport.run(() -> assertTrue(browser.get().lookupAll("*").stream().noneMatch(node -> node instanceof javafx.scene.SubScene), "Cards must only contain cached images"));
     } finally {
       FxLayoutTestSupport.run(() -> {

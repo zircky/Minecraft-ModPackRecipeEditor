@@ -59,4 +59,5 @@ Visual editing, export, and material support vary by Minecraft version, loader, 
 - [Development reports](docs/reports/README.md) and [archived project documentation](docs/reports/PHASE1.md)
 - [Testing](docs/reports/TESTING.md)
 - [Windows build guide](docs/WINDOWS_BUILD.md) and [historical packaging notes](docs/reports/WINDOWS_PACKAGING.md)
+- [Application and Companion updates](docs/UPDATES.md)
 - [Release readiness archive](docs/reports/RELEASE_READINESS.md)
