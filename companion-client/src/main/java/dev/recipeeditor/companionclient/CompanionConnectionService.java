@@ -464,6 +464,29 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
     return result.orTimeout(8, TimeUnit.SECONDS);
   }
 
+  public CompletableFuture<String> validateRecipe(final Snapshot snapshot, final String id, final String json) {
+    final long revision = connectionRevision.get();
+    return CompletableFuture.supplyAsync(() -> {
+      if (revision != connectionRevision.get() || status != CompanionConnectionStatus.CONNECTED
+          || !capabilityIds.contains("recipe-validation-v1"))
+        return "Connect and synchronize with a Companion that supports recipe validation";
+      try {
+        if (!Path.of(snapshot.environment().sourceInstance()).toRealPath().equals(previewInstance))
+          return "The connected instance differs from the project snapshot";
+        final var payload = new JsonObject();
+        payload.addProperty("generation", snapshot.environment().generation());
+        payload.addProperty("snapshotId", snapshot.snapshotId());
+        payload.addProperty("id", id);
+        payload.add("recipe", com.google.gson.JsonParser.parseString(json).getAsJsonObject());
+        final var response = request(MessageType.VALIDATE_RECIPE, payload, MessageType.RECIPE_VALIDATION);
+        return response.get("valid").getAsBoolean() ? "" : response.get("diagnostic").getAsString();
+      } catch (IOException failed) {
+        fail(failed);
+        throw new AssertionError("unreachable");
+      }
+    }, worker);
+  }
+
   public CompletableFuture<Snapshot> synchronize(final Consumer<String> progress) {
     return CompletableFuture.supplyAsync(() -> {
       final long started = System.nanoTime();

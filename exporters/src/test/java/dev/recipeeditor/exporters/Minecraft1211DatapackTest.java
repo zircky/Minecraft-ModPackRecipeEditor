@@ -71,6 +71,38 @@ final class Minecraft1211DatapackTest {
   }
 
   @Test
+  void dynamicExportRequiresValidationOfTheExactPayloadInTheSameInstance() throws Exception {
+    final var f = new ExportFixtures(root);
+    final var pack = new ModpackDefinition(f.source, f.source, "Prism", new MinecraftVersion("1.21.1", List.of()),
+        new ModLoaderDefinition(ModLoaderType.NEOFORGE, "21.1.268", List.of()), List.of());
+    final var profile = new ExportProfile("dynamictest", "Dynamic", f.target, ExportFormat.DATAPACK,
+        OverwritePolicy.REFUSE, true, "1.21.1", "NEOFORGE");
+    final var context = new ExportContext(pack, new RecipeIndex(List.of(), new TagIndex(List.of())),
+        new RecipeChangeSet(), f.project, profile, List.of(), Set.of(), false);
+    final var format = new Minecraft1211Integration();
+    final var validator = new RecipeValidator(format.parsers(), new RegistryIndex(List.of()), format.layout());
+    final var id = dev.recipeeditor.core.ResourceLocation.parse("test:dynamic/fixture");
+    final String json = """
+        {"type":"fixture:press","result":{"id":"minecraft:stick","components":{"minecraft:custom_data":{"key":[1,2]}}},
+         "opaque":{"values":[{"mode":"custom"}]}}
+        """.strip();
+    final var dynamic = new DynamicRecipeSource();
+    final var draft = dynamic.draft(pack, id);
+    final var validated = dynamic.validated(draft, id, json);
+    final var exporter = new DatapackRecipeExporter();
+    final var change = new RecipeChange(id, RecipeChangeType.CREATE, List.of(),
+        List.of(validator.validate(id, json, validated).recipe()), Instant.EPOCH, Map.of());
+    assertTrue(exporter.checkCapability(change, context).supported());
+    assertEquals(json + "\n", exporter.generate(List.of(change), context).get("custom_recipes/data/test/recipe/dynamic/fixture.json"));
+
+    final var altered = new RecipeChange(id, RecipeChangeType.CREATE, List.of(),
+        List.of(validator.validate(id, json.replace("custom", "changed"), validated).recipe()), Instant.EPOCH, Map.of());
+    assertFalse(exporter.checkCapability(altered, context).supported());
+    assertFalse(dynamic.verified(validated, new ModpackDefinition(root, root, "Prism", pack.minecraftVersion(),
+        pack.loader(), List.of()), id, json));
+  }
+
+  @Test
   void preservesComponentsAndWritesSingularRecipePath() throws Exception {
     final var f = new ExportFixtures(root);
     final var format = new Minecraft1211Integration();

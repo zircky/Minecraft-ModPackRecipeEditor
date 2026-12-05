@@ -38,7 +38,30 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
 
   @Override
   public List<String> datasetCapabilities() {
-    return List.of("snapshot-v1", "registries-v1", "recipes-v1", "recipe-types-v1", "tags-v1");
+    return List.of("snapshot-v1", "registries-v1", "recipes-v1", "recipe-types-v1", "tags-v1", "recipe-validation-v1");
+  }
+
+  @Override
+  public CompletableFuture<String> validateRecipe(final long expectedGeneration, final String id, final com.google.gson.JsonObject recipe) {
+    final var current = server;
+    if (current == null) return CompletableFuture.completedFuture("Open a world before validating recipes");
+    final var result = new CompletableFuture<String>();
+    current.execute(() -> {
+      if (result.isDone()) return;
+      if (current != server || expectedGeneration != generation) {
+        result.complete("World or datapacks changed; collect a new runtime snapshot");
+        return;
+      }
+      try {
+        final var ops = net.minecraft.resources.RegistryOps.create(com.mojang.serialization.JsonOps.INSTANCE,
+            current.registryAccess());
+        final var decoded = net.minecraft.world.item.crafting.Recipe.CODEC.parse(ops, recipe);
+        result.complete(decoded.error().map(error -> error.message()).orElse(""));
+      } catch (RuntimeException | LinkageError failed) {
+        result.complete("Game serializer failed: " + failed.getClass().getSimpleName());
+      }
+    });
+    return result;
   }
 
   void start(final MinecraftServer value) {

@@ -45,6 +45,36 @@ final class ModdedRuntimeReconciliationTest {
       Map.of("ad_astra", "1.15.21"), Map.of());
 
   @Test
+  void unknownSerializerUsesItsOwnCodecPayloadWithoutInferringTheManagerType() {
+    final var id = ResourceLocation.parse("fixture:machine/recipe");
+    final String serializer = "fixture:compact";
+    final var payload = JsonParser.parseString("""
+        {"type":"fixture:compact","input":{"item":"minecraft:stick"},
+         "result":{"id":"minecraft:torch","count":2,"components":{"minecraft:custom_data":{"opaque":[1,2]}}},
+         "constraints":{"opaque":{"mode":"keep"}}}
+        """).getAsJsonObject();
+    final var properties = new JsonObject();
+    properties.add("codecPayload", payload);
+    final var result = new RuntimeData.Recipe(id.toString(), "minecraft:crafting", serializer, "fixture.CustomRecipe",
+        "neoforge-1.21.1-codec", RuntimeData.Support.PARTIALLY_SUPPORTED, properties, "UNKNOWN", List.of());
+    final var environment = new RuntimeData.Environment("test", game.toString(), "1.21.1", "NEOFORGE", "21.1.268",
+        "0.3.0", 1, Instant.EPOCH.toString());
+    final var snapshot = new RuntimeData.Snapshot(2, "test", true, environment, List.of(), List.of(), List.of(result),
+        List.of(), List.of());
+    final var originals = new RecipeIndex(List.of(), tags);
+    final var context = new IntegrationContext("1.21.1", ModLoaderType.NEOFORGE, Map.of("fixture", "1"), Map.of());
+    final var format = new dev.recipeeditor.integrations.Minecraft1211Integration();
+    final var neoValidator = new RecipeValidator(format.parsers(), new RegistryIndex(List.of()), format.layout());
+    final var catalog = new RuntimeRecipeCatalog().prepare(new RecipeMergeService().merge(originals, snapshot), snapshot,
+        tags, neoValidator, context, new RecipeChangeSet(), originals, new ExportWorkspace());
+    final var base = catalog.authorable().findById(id).getFirst();
+    assertTrue(new DynamicRecipeSource().isBase(base.source(), serializer));
+    assertEquals(serializer, base.type().displayId());
+    assertEquals(payload, JsonParser.parseString(base.rawJson()));
+    assertNotEquals(dev.recipeeditor.recipeengine.RecipeParseStatus.PARSED, base.status());
+  }
+
+  @Test
   void entropyFromAnExistingSnapshotHasEditableStateSlotsAndAnExtraDropSlot() throws Exception {
     final var id = ResourceLocation.parse("ae2:entropy/cool/flowing_water_snowball");
     final var codec = JsonParser.parseString("""

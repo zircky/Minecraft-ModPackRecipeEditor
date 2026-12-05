@@ -37,7 +37,7 @@ final class RuntimeRecipeCatalog {
 
   record Catalog(RecipeIndex visible, RecipeIndex authorable, Map<ResourceLocation, RecipeMergeService.Entry> evidence,
                  Set<ResourceLocation> incompatible, Set<ResourceLocation> externalRuntimeIds,
-                 String minecraftVersion, String snapshotId, String gtVersion) {
+                 String minecraftVersion, String snapshotId, String gtVersion, Map<String, DynamicRecipeSchemas.Example> dynamicSchemas) {
   }
 
   Catalog prepare(final RecipeMergeService.Result merge, final RuntimeData.Snapshot snapshot, final TagIndex tags,
@@ -89,8 +89,9 @@ final class RuntimeRecipeCatalog {
       final var state = observed.properties();
       final String moddedPayload = verifiedModdedPayload(observed, integration);
       final var ae2Projection = ModdedRecipeSchema.neoForgeProjection(observed.serializer());
-      final var projected = verified(entry.id(), observed, instance, validator, gtEditing, verified753, verifiedGt8,
+      final var specialized = verified(entry.id(), observed, instance, validator, gtEditing, verified753, verifiedGt8,
           ae2Projection.isPresent() ? moddedPayload : "");
+      final var projected = specialized.or(() -> dynamicProjection(entry, observed, state, instance, validator));
       final String raw = projected.map(RecipeDefinition::rawJson).orElseGet(() ->
           moddedPayload.isEmpty() ? nativeBuilderPayload(observed) : moddedPayload);
       final var change = saved.changes().get(entry.id());
@@ -111,7 +112,8 @@ final class RuntimeRecipeCatalog {
         incompatible.add(entry.id());
       final var metadata = presentation.getOrDefault(observed.type(), genericPresentation);
       final boolean singleStatic = entry.staticDefinitions().size() == 1 && !incompatible.contains(entry.id())
-          && !state.has("runtimeVariants") && compatibleStatic(entry, observed, state);
+          && !state.has("runtimeVariants") && (specialized.isEmpty() && projected.isPresent()
+            ? codecMatchesStatic(entry, state) : compatibleStatic(entry, observed, state));
       if (projected.isPresent()) {
         final var verified = projected.get();
         final var visual = gregTech.project(entry.id(), observed, state, verified.source(), metadata);
@@ -159,8 +161,9 @@ final class RuntimeRecipeCatalog {
     logger.info("Prepared runtime recipe catalog: Minecraft {}, loader {}, GTCEu {}, observed={}, authoring definitions={}, incompatible={}, machine types={}",
         snapshot.environment().minecraftVersion(), snapshot.environment().loader(), gtVersion, evidence.size(), bases.size(),
         incompatible.size(), presentation.size());
-    return new Catalog(new RecipeIndex(visible, tags), new RecipeIndex(bases, tags), Collections.unmodifiableMap(evidence),
-        Set.copyOf(incompatible), Set.copyOf(externalIds), snapshot.environment().minecraftVersion(), snapshot.snapshotId(), gtVersion);
+    final var visibleIndex = new RecipeIndex(visible, tags);
+    return new Catalog(visibleIndex, new RecipeIndex(bases, tags), Collections.unmodifiableMap(evidence),
+        Set.copyOf(incompatible), Set.copyOf(externalIds), snapshot.environment().minecraftVersion(), snapshot.snapshotId(), gtVersion, new DynamicRecipeSchemas().discover(visibleIndex, snapshot));
   }
 
   private String verifiedModdedPayload(final RuntimeData.Recipe observed, final IntegrationContext integration) {
@@ -271,11 +274,35 @@ final class RuntimeRecipeCatalog {
   private boolean compatibleStatic(final RecipeMergeService.Entry entry, final RuntimeData.Recipe observed, final JsonObject state) {
     if (!observed.adapter().equals("gtceu-runtime-codec")
         && !observed.runtimeClass().equals("com.gregtechceu.gtceu.api.recipe.GTRecipe")) return true;
+    return codecMatchesStatic(entry, state);
+  }
+
+  private boolean codecMatchesStatic(final RecipeMergeService.Entry entry, final JsonObject state) {
     try {
       final var codec = state.get("codecPayload");
       return codec != null && codec.equals(com.google.gson.JsonParser.parseString(entry.staticDefinitions().getFirst().rawJson()));
     } catch (com.google.gson.JsonParseException invalid) {
       return false;
+    }
+  }
+
+  private Optional<RecipeDefinition> dynamicProjection(final RecipeMergeService.Entry entry,
+      final RuntimeData.Recipe observed, final JsonObject state, final Path instance, final RecipeValidator validator) {
+    if (!observed.adapter().equals("neoforge-1.21.1-codec")
+        || observed.type().equals("UNKNOWN") || observed.serializer().equals("UNKNOWN")
+        || observed.serializer().startsWith("gtceu:") || observed.type().startsWith("gtceu:")
+        || ModdedRecipeSchema.declared(observed.serializer())
+        || !observed.diagnostics().isEmpty() || state.has("runtimeVariants")) return Optional.empty();
+    final var payload = state.get("codecPayload");
+    if (!(payload instanceof JsonObject json)
+        || !new com.google.gson.JsonPrimitive(observed.serializer()).equals(json.get("type"))) return Optional.empty();
+    final var source = new RuntimeRecipeBase().source(instance,
+        dev.recipeeditor.recipeengine.editor.DynamicRecipeSource.ADAPTER, observed.type(), observed.serializer());
+    try {
+      final var result = validator.validate(entry.id(), json.toString(), source);
+      return result.valid() ? Optional.of(observedOutput(result.recipe(), state)) : Optional.empty();
+    } catch (IllegalArgumentException invalid) {
+      return Optional.empty();
     }
   }
 

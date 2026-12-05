@@ -280,6 +280,9 @@ public final class RecipeEditorService {
   }
 
   private RecipeDefinition validated(final RecipeDefinition recipe) {
+    final var dynamic = new DynamicRecipeSource();
+    if (dynamic.isDraft(recipe.source()) && !dynamic.hasValidation(recipe.source(), recipe.id(), recipe.rawJson()))
+      throw new IllegalArgumentException("Dynamic recipe must pass runtime serializer validation before saving");
     final var validation = validator.validate(recipe.id(), recipe.rawJson(), recipe.source());
     if (!validation.valid()) throw new IllegalArgumentException(validation.issues().toString());
     return validation.recipe();

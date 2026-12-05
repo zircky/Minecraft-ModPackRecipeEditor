@@ -33,6 +33,44 @@ public final class ForgeSnapshotProvider implements SnapshotProvider {
 
   private CollectionJob active;
 
+  @Override
+  public List<String> datasetCapabilities() {
+    final var capabilities = new ArrayList<>(SnapshotProvider.super.datasetCapabilities());
+    capabilities.add("recipe-validation-v1");
+    return List.copyOf(capabilities);
+  }
+
+  @Override
+  public CompletableFuture<String> validateRecipe(final long expectedGeneration, final String id, final com.google.gson.JsonObject recipe) {
+    final var current = server;
+    if (current == null) return CompletableFuture.completedFuture("Open a world before validating recipes");
+    final var result = new CompletableFuture<String>();
+    current.execute(() -> {
+      if (result.isDone()) return;
+      if (current != server || expectedGeneration != generation) {
+        result.complete("World or datapacks changed; collect a new runtime snapshot");
+        return;
+      }
+      try {
+        final var key = net.minecraft.resources.ResourceLocation.tryParse(recipe.get("type").getAsString());
+        if (key == null) {
+          result.complete("Invalid recipe serializer ID");
+          return;
+        }
+        final var serializer = net.minecraftforge.registries.ForgeRegistries.RECIPE_SERIALIZERS.getValue(key);
+        if (serializer == null) {
+          result.complete("Recipe serializer is not registered: " + key);
+          return;
+        }
+        final var decoded = serializer.fromJson(new net.minecraft.resources.ResourceLocation(id), recipe);
+        result.complete(decoded != null && decoded.getSerializer() == serializer ? "" : "Serializer did not return its own recipe");
+      } catch (RuntimeException | LinkageError failed) {
+        result.complete(Objects.toString(failed.getMessage(), failed.getClass().getSimpleName()));
+      }
+    });
+    return result;
+  }
+
   public void start(final MinecraftServer server) {
     this.server = server;
     generation++;

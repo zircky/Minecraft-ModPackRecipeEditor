@@ -90,6 +90,35 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
           cancelled.set(true);
           break;
         }
+        if (request.messageType() == MessageType.VALIDATE_RECIPE) {
+          final var result = new JsonObject();
+          try {
+            if (!provider.datasetCapabilities().contains("recipe-validation-v1"))
+              throw new IllegalStateException("Installed Companion does not offer recipe validation");
+            if (inFlight.get() != null)
+              throw new IllegalStateException("Another runtime operation is in progress");
+            final var payload = request.payload();
+            final var draft = payload.getAsJsonObject("recipe");
+            if (draft == null || draft.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 65536)
+              throw new IllegalArgumentException("Expected a recipe JSON object of at most 64 KiB");
+            final var current = snapshot.get();
+            if (current == null || current.environment().generation() != payload.get("generation").getAsLong()
+                || !current.snapshotId().equals(payload.get("snapshotId").getAsString()))
+              throw new IllegalStateException("Synchronize the current world before validating recipes");
+            final String id = ProtocolCodec.required(payload, "id");
+            if (id.length() > 512 || !id.matches("[a-z0-9_.-]+:[a-z0-9_./-]+"))
+              throw new IllegalArgumentException("Expected a namespaced recipe ID");
+            final var validation = provider.validateRecipe(current.environment().generation(), id, draft);
+            final String diagnostic = validation.orTimeout(2, TimeUnit.SECONDS).join();
+            result.addProperty("valid", diagnostic.isEmpty());
+            result.addProperty("diagnostic", diagnostic);
+          } catch (RuntimeException failed) {
+            result.addProperty("valid", false);
+            result.addProperty("diagnostic", safeMessage(failed));
+          }
+          codec.write(output, new ProtocolMessage(MessageType.RECIPE_VALIDATION, request.requestId(), result));
+          continue;
+        }
         if (request.messageType() == MessageType.ITEM_PREVIEW_REQUEST) {
           if (!previews.available()) {
             error(codec, output, request, previews.rendererState(), "Client renderer unavailable");

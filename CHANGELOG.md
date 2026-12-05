@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Open structured drafts from observed NeoForge recipe payloads and create recipes from compatible observed examples.
+- Validate drafts through the installed Forge or NeoForge serializer before saving and offer validated JSON to compatible export formats.
+- Collect NeoForge codec key hints for registered serializers when available.
+
+### Fixed
+
+- Generate the Companion identity resources without retaining a Gradle script reference in the task action.
+
 ## 1.20.0-alpha — Unreleased
 
 ### Added

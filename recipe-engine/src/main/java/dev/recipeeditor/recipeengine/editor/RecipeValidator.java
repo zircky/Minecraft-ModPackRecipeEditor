@@ -41,7 +41,11 @@ public final class RecipeValidator {
     final var parsed = scanner.scan(List.of(new ResourceDocument(resource, raw)), new ArrayList<>());
     if (parsed.isEmpty()) throw new IllegalArgumentException("Invalid recipe path");
     final var original = parsed.getFirst();
-    final var recipe = new RecipeDefinition(id, original.type(), original.inputs(), original.outputs(), original.layout(), original.properties(), source, raw, original.status(), original.diagnostics());
+    final var dynamic = new DynamicRecipeSource();
+    final boolean observedJson = original.status() == RecipeParseStatus.UNSUPPORTED
+        && (dynamic.isDraft(source) || dynamic.isBase(source, original.type().displayId()));
+    final var recipe = new RecipeDefinition(id, original.type(), original.inputs(), original.outputs(), original.layout(), original.properties(), source, raw,
+        observedJson ? RecipeParseStatus.PARTIALLY_PARSED : original.status(), original.diagnostics());
     final var issues = new ArrayList<ValidationIssue>();
     recipe.diagnostics().forEach(d -> issues.add(new ValidationIssue(recipe.status() == RecipeParseStatus.INVALID ? ValidationIssue.Severity.ERROR : ValidationIssue.Severity.WARNING, "JSON", d.message())));
     if (recipe.type().location().isEmpty())

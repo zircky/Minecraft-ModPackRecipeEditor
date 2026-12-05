@@ -5,6 +5,7 @@ import dev.recipeeditor.integrations.gregtech.GregTechPresentation;
 
 import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.recipeengine.*;
+import dev.recipeeditor.recipeengine.editor.DynamicRecipeSource;
 import dev.recipeeditor.recipeengine.editor.*;
 import dev.recipeeditor.registry.SourceType;
 import javafx.application.Platform;
@@ -357,6 +358,19 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   private WorldRegistryIndex worldRegistry = WorldRegistryIndex.empty();
   private List<dev.recipeeditor.companionclient.RecipeTypeRegistry.Descriptor> registeredTypes = List.of();
   private dev.recipeeditor.core.importing.ModpackDefinition creationPack;
+  private java.util.function.BiFunction<String, String, java.util.concurrent.CompletableFuture<String>> dynamicValidation;
+  private Map<String, DynamicRecipeSchemas.Example> dynamicTemplates = Map.of();
+
+  void dynamicValidation(final java.util.function.BiFunction<String, String, java.util.concurrent.CompletableFuture<String>> validation) {
+    dynamicValidation = validation;
+  }
+
+  private boolean dynamicRecipe(final RecipeDefinition recipe) {
+    final var source = new DynamicRecipeSource();
+    return source.isBase(recipe.source(), recipe.type().displayId()) || source.isDraft(recipe.source())
+        || runtime != null && runtime.visible().findById(recipe.id()).stream()
+            .anyMatch(base -> source.isBase(base.source(), recipe.type().displayId()));
+  }
 
   void creationPack(final dev.recipeeditor.core.importing.ModpackDefinition pack) {
     creationPack = pack;
@@ -380,6 +394,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
                final RecipeDisplayNameResolver preparedNames) {
     closeStaticDraft();
     runtime = catalog;
+    dynamicTemplates = catalog.dynamicSchemas();
     editorDiscovery = unified;
     displayNames = preparedNames;
     displayCache.clear();
@@ -472,6 +487,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
                          final java.util.function.Consumer<RecipeEditorSidebar> action) {
     if (closed || runtimePreparing || !allowLeaveDraft()) return;
     final var next = new RecipeEditorSidebar(editorDiscovery, editor, tasks, session, creating, integration);
+    next.dynamicValidation(dynamicValidation);
     next.machines(machines);
     next.worldRegistry(worldRegistry);
     next.language(language.getValue());
@@ -1192,7 +1208,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final var originals = editor.originals().recipes();
     final var nativeBases = editor.authoringBases().recipes();
     final var evidence = registeredTypes;
-    tasks.submit(() -> creationTypes(candidates, originals, nativeBases, evidence), options -> {
+    final var dynamic = dynamicTemplates;
+    tasks.submit(() -> creationTypes(candidates, originals, nativeBases, evidence, dynamic), options -> {
       if (closed || !dialog.isShowing()) return;
       entries.setAll(options);
       options.stream().map(CreationType::source).distinct().sorted().forEach(source.getItems()::add);
@@ -1204,7 +1221,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
 
   private List<CreationType> creationTypes(final List<RecipeDefinition> recipes, final List<RecipeDefinition> staticRecipes,
       final List<RecipeDefinition> nativeBases,
-      final List<dev.recipeeditor.companionclient.RecipeTypeRegistry.Descriptor> evidence) {
+      final List<dev.recipeeditor.companionclient.RecipeTypeRegistry.Descriptor> evidence,
+      final Map<String, DynamicRecipeSchemas.Example> dynamic) {
     final var result = new TreeMap<String, CreationType>();
     final var forms = new RecipeFormService(new dev.recipeeditor.integrations.MinecraftCompatibilityRegistry()
         .find(integration.minecraftVersion()).orElseThrow().vanillaSchema());
@@ -1232,6 +1250,10 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
           + ". Review inputs, outputs and all copied conditions before saving."));
       else result.putIfAbsent(id, new CreationType(id, source, "", "No verified template for this recipe type."));
     }
+    dynamic.forEach((serializer, example) -> result.compute(serializer, (id, current) ->
+        current != null && current.supported() ? current : new CreationType(id, "Runtime", example.json(),
+            "Template: " + example.recipeId() + ". " + example.evidence()
+                + " Review copied fields. Save requires validation in the synchronized game.")));
     addNativeGregTechTemplates(result, nativeBases);
     final var gt8 = new dev.recipeeditor.integrations.gregtech.GregTech8Profile();
     if (gt8.matches(integration)) machines.stream().filter(this::supportsGt8Machine).forEach(machine -> {
@@ -1308,6 +1330,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   }
 
   private RecipeSource draftSource(final ResourceLocation id, final String type, final String description) {
+    if (creationPack != null && dynamicTemplates.containsKey(type)
+        && !new RecipeFormService().types().contains(type)) return new DynamicRecipeSource().draft(creationPack, id);
     if (isGt8Machine(type)) return new dev.recipeeditor.integrations.gregtech.GregTech8Profile().draftSource(id.toString(), type);
     return new RecipeSource(SourceType.LOCAL_RESOURCE, List.of(), java.nio.file.Path.of("unsaved-project.json"),
         "changes/" + id, description);
@@ -1315,6 +1339,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
 
   private boolean readOnlyModRecipe(final RecipeDefinition recipe) {
     if (!authoringSupported) return true;
+    if (dynamicRecipe(recipe)) return creationPack == null;
     if (recipe.status() == RecipeParseStatus.UNSUPPORTED && !recipe.type().displayId().startsWith("gtceu:"))
       return true;
     if (recipe.type().displayId().startsWith("gtceu:") &&
@@ -1340,7 +1365,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final boolean runtimeBase = editor.authoringBases().findById(recipe.id()).stream().anyMatch(base -> base.source().type() == SourceType.RUNTIME);
     if (!runtimeBase) return !readOnlyModRecipe(recipe);
     final String kubejs = integration.mods().getOrDefault("kubejs", "");
-    return Set.of("2001.6.4-build.120", "2001.6.5-build.26").contains(kubejs);
+    return !dynamicRecipe(recipe) && Set.of("2001.6.4-build.120", "2001.6.5-build.26").contains(kubejs);
   }
 
   private void edit(final RecipeDefinition recipe) {
@@ -1797,11 +1822,11 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     }
     final var saveRecipe = new Button("Save recipe");
     availability(saveRecipe, false, "Select a slot to edit this recipe");
-    final var settings = new Button("Edit recipe settings");
+    final var settings = new Button(dynamicRecipe(recipe) ? "Edit recipe" : "Edit recipe settings");
     settings.setOnAction(event -> edit(recipe));
-    final boolean hasSettings = canEdit(recipe)
-        && dev.recipeeditor.integrations.AdditionalRecipeSchema.find(recipe.type().displayId())
-            .filter(schema -> !schema.properties().isEmpty()).isPresent();
+    final boolean hasSettings = canEdit(recipe) && (dynamicRecipe(recipe)
+        || dev.recipeeditor.integrations.AdditionalRecipeSchema.find(recipe.type().displayId())
+            .filter(schema -> !schema.properties().isEmpty()).isPresent());
     final var copyAction = new Button("Duplicate");
     availability(copyAction, canDuplicate(recipe), "No verified copy adapter");
     copyAction.setOnAction(event -> duplicate(recipe));

@@ -63,7 +63,19 @@ final class RegistryCollector {
       final var extras = gregTech.recognizes(type) ? gregTech.describe(type) : Map.<String, String>of();
       row(output, Map.of(), Kind.RECIPE_TYPE, recipeTypes, type, gregTech.displayName(id, extras), extras, Map.of());
     }));
-    metadata(BuiltInRegistries.RECIPE_SERIALIZER, Kind.RECIPE_SERIALIZER, jobs, output);
+    final var serializers = BuiltInRegistries.RECIPE_SERIALIZER;
+    serializers.forEach(serializer -> jobs.add(() -> {
+      final var details = new java.util.HashMap<String, String>();
+      details.put("format", "json-codec");
+      try (var keys = serializer.codec().keys(com.mojang.serialization.JsonOps.INSTANCE)) {
+        final var hints = keys.limit(64).filter(value -> value.isJsonPrimitive() && value.getAsJsonPrimitive().isString())
+            .map(com.google.gson.JsonElement::getAsString).distinct().sorted().toList();
+        details.put("codecKeyHints", dev.recipeeditor.companionprotocol.ProtocolCodec.GSON.toJson(hints));
+      } catch (RuntimeException | LinkageError unavailable) {
+        details.put("codecKeyDiagnostic", unavailable.getClass().getSimpleName());
+      }
+      row(output, Map.of(), Kind.RECIPE_SERIALIZER, serializers, serializer, serializers.getKey(serializer).toString(), details, Map.of());
+    }));
     tags(items, Kind.ITEM, jobs, tags);
     tags(blocks, Kind.BLOCK, jobs, tags);
     tags(fluids, Kind.FLUID, jobs, tags);
@@ -93,12 +105,6 @@ final class RegistryCollector {
     final var display = data.getOrDefault("name." + data.getOrDefault("runtimeNameLanguage", ""), name);
     output.accept(new dev.recipeeditor.companionprotocol.RuntimeData.Registry(kind, id.toString(),
         display, value.getClass().getName(), data, states));
-  }
-
-  private <T> void metadata(final Registry<T> registry, final Kind kind, final List<Runnable> jobs,
-                            final Consumer<dev.recipeeditor.companionprotocol.RuntimeData.Registry> output) {
-    registry.forEach(value -> jobs.add(() -> row(output, Map.of(), kind, registry, value,
-        registry.getKey(value).toString(), Map.of(), Map.of())));
   }
 
   private <T> void tags(final Registry<T> registry, final Kind kind, final List<Runnable> jobs,

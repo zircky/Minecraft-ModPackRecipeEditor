@@ -57,7 +57,14 @@ final class CompanionConnectionServiceTest {
       }
 
       public java.util.List<String> datasetCapabilities() {
-        return java.util.List.of("recipes-v1", "tags-v1");
+        return java.util.List.of("recipes-v1", "tags-v1", "recipe-validation-v1");
+      }
+
+      @Override
+      public CompletableFuture<String> validateRecipe(final long generation, final String id, final com.google.gson.JsonObject draft) {
+        assertEquals(1L, generation);
+        assertEquals("example:copy", id);
+        return CompletableFuture.completedFuture(output.equals(draft) ? "" : "Invalid serializer payload");
       }
 
       public CompletableFuture<RuntimeData.Snapshot> capture(final String session, final java.util.function.BooleanSupplier cancel,
@@ -81,6 +88,9 @@ final class CompanionConnectionServiceTest {
       assertFalse(client.gregTechRefreshAvailable());
       final var snapshot = client.synchronize(ignored -> {
       }).get(5, TimeUnit.SECONDS);
+      assertEquals("", client.validateRecipe(snapshot, "example:copy", output.toString()).get(5, TimeUnit.SECONDS));
+      assertEquals("Invalid serializer payload", client.validateRecipe(snapshot, "example:copy", "{}").get(5, TimeUnit.SECONDS));
+      assertTrue(client.validateRecipe(snapshot, "bad id", output.toString()).get(5, TimeUnit.SECONDS).contains("namespaced"));
       final var store = new RuntimeSnapshotService();
       final var target = source.resolve("modern.mresnapshot");
       store.save(target, snapshot);

@@ -12,7 +12,9 @@ final class ModdedExportSupport {
     final var definitions = context.definitions(change);
     final var integration = IntegrationContext.from(context.modpack());
     return !definitions.isEmpty() && definitions.stream().allMatch(recipe ->
-        ModdedRecipeSchema.find(recipe.type().displayId(), recipe.rawJson(), integration).isPresent() && verifiedSource(recipe));
+        new dev.recipeeditor.recipeengine.editor.DynamicRecipeSource()
+            .verified(recipe.source(), context.modpack(), recipe.id(), recipe.rawJson())
+        || ModdedRecipeSchema.find(recipe.type().displayId(), recipe.rawJson(), integration).isPresent() && verifiedSource(recipe));
   }
 
   private boolean verifiedSource(final RecipeDefinition recipe) {

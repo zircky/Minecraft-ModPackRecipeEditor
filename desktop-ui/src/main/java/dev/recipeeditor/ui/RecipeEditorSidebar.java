@@ -24,6 +24,13 @@ import java.util.*;
 
 final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
   private final RecipeEditorService editor;
+  private final dev.recipeeditor.recipeengine.editor.DynamicRecipeSource dynamicSource =
+      new dev.recipeeditor.recipeengine.editor.DynamicRecipeSource();
+  private java.util.function.BiFunction<String, String, java.util.concurrent.CompletableFuture<String>> dynamicValidation;
+
+  void dynamicValidation(final java.util.function.BiFunction<String, String, java.util.concurrent.CompletableFuture<String>> validation) {
+    dynamicValidation = validation;
+  }
   private final dev.recipeeditor.integrations.api.IntegrationContext integration;
   private final RecipeEditorProvider modEditor = new GregTechRecipeEditorProvider();
   private final DiscoveryResult discovery;
@@ -360,6 +367,11 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     final var schema = dev.recipeeditor.integrations.ModdedRecipeSchema.editable(value.validation().recipe(), integration);
     if (schema.isPresent()) {
       renderModdedRecipe(value.validation().recipe(), schema.get());
+      return;
+    }
+    if (dynamicSource.isDraft(session.source())) {
+      visual.getChildren().add(new DynamicRecipeEditor().create(value.type(), value.validation().recipe().rawJson(),
+          discovery, language, this::patch));
       return;
     }
     if (!value.visualSupported()) {
@@ -932,6 +944,8 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
 
   private boolean canAuthor(final RecipeDefinition recipe) {
     if (recipe == null) return true;
+    if (dynamicSource.isDraft(session.source()))
+      return forms.type(session.originalJson()).equals(recipe.type().displayId());
     if (recipe.type().displayId().startsWith("gtceu:"))
       return new GregTechIntegration().capabilities(integration).enabled("Visual Editing");
     if (dev.recipeeditor.integrations.ModdedRecipeSchema.declared(recipe.type().displayId()))
@@ -954,7 +968,21 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     tasks.submit(() -> {
       final var migration = checkMigration(text, target, catalog);
       if (!migration.issues().isEmpty()) throw new IllegalArgumentException(String.join("\n", migration.issues()));
-      final var valid = editor.validator().validate(migration.target(), text, session.source());
+      final var source = session.source();
+      final var valid = editor.validator().validate(migration.target(), text, source);
+      if (dynamicSource.isDraft(source)) {
+        if (dynamicValidation == null) throw new IllegalStateException("Connect and synchronize to validate this recipe");
+        if (!valid.valid()) throw new IllegalArgumentException(valid.issues().toString());
+        if (!forms.type(session.originalJson()).equals(valid.recipe().type().displayId()))
+          throw new IllegalArgumentException("Changing the serializer requires a new recipe");
+        final String diagnostic = dynamicValidation.apply(session.id().toString(), text).orTimeout(12, java.util.concurrent.TimeUnit.SECONDS).join();
+        if (!diagnostic.isEmpty()) throw new IllegalArgumentException(diagnostic);
+        final var verified = editor.validator().validate(migration.target(), text, dynamicSource.validated(source, migration.target(), text));
+        if (!verified.valid()) throw new IllegalArgumentException(verified.issues().toString());
+        if (creating && editor.effective().findById(session.id()).isEmpty()) editor.create(verified.recipe());
+        else editor.update(session.id(), verified.recipe());
+        return false;
+      }
       if (!valid.valid()) throw new IllegalArgumentException(valid.issues().toString());
       checkUniqueDisassemblyCell(valid.recipe());
       final boolean moved = !session.id().equals(migration.target());

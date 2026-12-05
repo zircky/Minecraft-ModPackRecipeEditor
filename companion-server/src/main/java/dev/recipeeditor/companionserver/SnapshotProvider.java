@@ -26,6 +26,10 @@ public interface SnapshotProvider {
     return CompletableFuture.failedFuture(new UnsupportedOperationException("Scoped GTCEu refresh unavailable"));
   }
 
+  default CompletableFuture<String> validateRecipe(final long generation, final String id, final com.google.gson.JsonObject recipe) {
+    return CompletableFuture.failedFuture(new UnsupportedOperationException("Recipe validation unavailable"));
+  }
+
   long generation();
 
   boolean ready();
