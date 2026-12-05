@@ -51,6 +51,17 @@ public final class DynamicRecipeSource {
         && source.discoveryMethod().endsWith(" | " + digest(id + "\n" + json));
   }
 
+  RecipeSource pendingCopy(final RecipeSource source, final ResourceLocation target) {
+    final String method = source.discoveryMethod();
+    final String scope = isPending(source) ? method.substring(DRAFT.length())
+        : method.substring(VALIDATED.length(), method.lastIndexOf(" | "));
+    return new RecipeSource(source.type(), source.modIds(), source.archivePath(), "changes/" + target, DRAFT + scope);
+  }
+
+  public boolean isPending(final RecipeSource source) {
+    return source.type() == SourceType.LOCAL_RESOURCE && source.discoveryMethod().startsWith(DRAFT);
+  }
+
   public boolean isDraft(final RecipeSource source) {
     return source.discoveryMethod().startsWith(DRAFT) || source.discoveryMethod().startsWith(VALIDATED);
   }

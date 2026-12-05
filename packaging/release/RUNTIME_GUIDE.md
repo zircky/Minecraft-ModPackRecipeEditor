@@ -15,5 +15,6 @@ The minimum Minecraft version for importing is 1.16. Runtime requires a matching
 Open **Recipes**, select a recipe marked as editable, and choose **Edit recipe**.
 Use **+ Create** to copy an available recipe template to a new ID. Review its fields and conditions before saving.
 Save checks the draft with the serializer in the synchronized Minecraft instance. After **Save Project**, the export wizard can use the validated JSON in supported formats.
-Cached snapshots preserve observed fields and examples for offline browsing and drafting. A changed dynamic draft requires a live validation before it can be saved.
+Cached snapshots preserve observed fields and examples for offline editing. Choose **Save draft without export**, then **Save Project** to keep the draft offline.
+Reopen the recipe and choose **Save recipe** while connected to the synchronized Minecraft instance to validate the saved draft and enable export.
 An observed field or a codec key hint does not describe all valid values or the full behavior of a recipe.

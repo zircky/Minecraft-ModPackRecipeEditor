@@ -16,6 +16,8 @@ public final class DatapackRecipeExporter implements RecipeExporter {
 
   @Override
   public ExportCapability checkCapability(final RecipeChange change, final ExportContext context) {
+    if (new ModdedExportSupport().requiresRuntimeValidation(change, context))
+      return ExportCapability.unsupported("Validate this dynamic recipe revision in the current Minecraft instance before export.");
     if (change.type() == RecipeChangeType.DELETE)
       return ExportCapability.unsupported("An ordinary datapack cannot universally delete recipes. Select a compatible script exporter.");
     final var gt8 = new GregTech8Export();

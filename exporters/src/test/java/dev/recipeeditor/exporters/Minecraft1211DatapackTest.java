@@ -73,8 +73,12 @@ final class Minecraft1211DatapackTest {
   @Test
   void dynamicExportRequiresValidationOfTheExactPayloadInTheSameInstance() throws Exception {
     final var f = new ExportFixtures(root);
+    final var jar = f.source.resolve("kubejs.jar");
+    final var kubejs = new ModMetadata("kubejs", "KubeJS", "2101.7.2-build.381", "", List.of(), List.of(),
+        ModLoaderType.NEOFORGE, "fixture", "");
+    final var scan = new ModScanResult(jar, List.of(new ModDefinition(kubejs, jar, ScanStatus.OK, List.of())), ScanStatus.OK, List.of());
     final var pack = new ModpackDefinition(f.source, f.source, "Prism", new MinecraftVersion("1.21.1", List.of()),
-        new ModLoaderDefinition(ModLoaderType.NEOFORGE, "21.1.268", List.of()), List.of());
+        new ModLoaderDefinition(ModLoaderType.NEOFORGE, "21.1.268", List.of()), List.of(scan));
     final var profile = new ExportProfile("dynamictest", "Dynamic", f.target, ExportFormat.DATAPACK,
         OverwritePolicy.REFUSE, true, "1.21.1", "NEOFORGE");
     final var context = new ExportContext(pack, new RecipeIndex(List.of(), new TagIndex(List.of())),
@@ -90,8 +94,31 @@ final class Minecraft1211DatapackTest {
     final var draft = dynamic.draft(pack, id);
     final var validated = dynamic.validated(draft, id, json);
     final var exporter = new DatapackRecipeExporter();
-    final var change = new RecipeChange(id, RecipeChangeType.CREATE, List.of(),
-        List.of(validator.validate(id, json, validated).recipe()), Instant.EPOCH, Map.of());
+    final var project = new RecipeEditorService(context.originals(), validator);
+    project.create(validator.validate(id, json, draft).recipe());
+    final var document = ProjectDocument.capture(pack.gameDirectory(), project.snapshot());
+    project.restore(document.materialize(validator, f.project));
+    final var pending = project.snapshot().changes().get(id);
+    assertTrue(dynamic.isPending(pending.replacement().getFirst().source()));
+    assertEquals(json, pending.replacement().getFirst().rawJson());
+    final var kubeData = new KubeJsDataExporter();
+    final var kubeScript = new KubeJsJavaScriptExporter();
+    for (final RecipeExporter formatExporter : List.of(exporter, kubeData, kubeScript)) {
+      final var result = formatExporter.checkCapability(pending, context);
+      assertFalse(result.supported());
+      assertTrue(result.reason().contains("Validate this dynamic recipe revision"));
+    }
+    project.update(id, validator.validate(id, json, validated).recipe());
+    final var change = project.snapshot().changes().get(id);
+    final var copyId = dev.recipeeditor.core.ResourceLocation.parse("test:dynamic/copy");
+    final var copy = project.duplicate(change.replacement().getFirst(), copyId);
+    assertTrue(dynamic.isPending(copy.source()));
+    assertEquals("changes/" + copyId, copy.source().internalPath());
+    assertEquals(json, copy.rawJson());
+    assertTrue(kubeData.checkCapability(change, context).supported());
+    assertTrue(kubeScript.checkCapability(change, context).supported());
+    assertTrue(kubeScript.generate(List.of(change), context).values().stream()
+        .anyMatch(script -> script.contains("event.custom(") && script.contains("opaque")));
     assertTrue(exporter.checkCapability(change, context).supported());
     assertEquals(json + "\n", exporter.generate(List.of(change), context).get("custom_recipes/data/test/recipe/dynamic/fixture.json"));
 

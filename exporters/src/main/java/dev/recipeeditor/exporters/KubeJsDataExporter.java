@@ -19,6 +19,8 @@ public final class KubeJsDataExporter implements RecipeExporter {
 
   @Override
   public ExportCapability checkCapability(final RecipeChange change, final ExportContext context) {
+    if (new ModdedExportSupport().requiresRuntimeValidation(change, context))
+      return ExportCapability.unsupported("Validate this dynamic recipe revision in the current Minecraft instance before export.");
     final String version = KubeJsCompatibility.check(context);
     if (!version.isEmpty()) return ExportCapability.unsupported(version);
     if (change.type() == RecipeChangeType.DELETE)

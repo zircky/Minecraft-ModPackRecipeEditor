@@ -281,8 +281,9 @@ public final class RecipeEditorService {
 
   private RecipeDefinition validated(final RecipeDefinition recipe) {
     final var dynamic = new DynamicRecipeSource();
-    if (dynamic.isDraft(recipe.source()) && !dynamic.hasValidation(recipe.source(), recipe.id(), recipe.rawJson()))
-      throw new IllegalArgumentException("Dynamic recipe must pass runtime serializer validation before saving");
+    if (dynamic.isDraft(recipe.source()) && !dynamic.isPending(recipe.source())
+        && !dynamic.hasValidation(recipe.source(), recipe.id(), recipe.rawJson()))
+      throw new IllegalArgumentException("Runtime validation belongs to another recipe revision");
     final var validation = validator.validate(recipe.id(), recipe.rawJson(), recipe.source());
     if (!validation.valid()) throw new IllegalArgumentException(validation.issues().toString());
     return validation.recipe();
@@ -302,7 +303,10 @@ public final class RecipeEditorService {
   public synchronized RecipeDefinition duplicate(final RecipeDefinition source, final ResourceLocation target) {
     if (hasConflict(source.id()) || effective.findById(source.id()).stream().noneMatch(r -> r.equals(source)))
       throw new IllegalArgumentException("Source is not an active effective definition");
-    final var clone = new RecipeDefinition(target, source.type(), source.inputs(), source.outputs(), source.layout(), source.properties(), source.source(), source.rawJson(), source.status(), source.diagnostics());
+    final var dynamic = new DynamicRecipeSource();
+    final var provenance = dynamic.isDraft(source.source()) ? dynamic.pendingCopy(source.source(), target) : source.source();
+    final var clone = new RecipeDefinition(target, source.type(), source.inputs(), source.outputs(), source.layout(),
+        source.properties(), provenance, source.rawJson(), source.status(), source.diagnostics());
     create(clone);
     return effective.findById(target).getFirst();
   }

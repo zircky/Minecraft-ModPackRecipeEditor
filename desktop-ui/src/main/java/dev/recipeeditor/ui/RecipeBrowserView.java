@@ -1389,14 +1389,18 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     if (bases.size() > 1 && new UiTheme().apply(new Alert(Alert.AlertType.CONFIRMATION, "This ID has " + bases.size() + " original sources. Saving creates one project override for all candidates; the runtime winner is unknown. Continue?", ButtonType.YES, ButtonType.NO)).showAndWait().orElse(ButtonType.NO) != ButtonType.YES)
       return;
     final String baseline = bases.isEmpty() ? editable.rawJson() : bases.stream().filter(base -> base.source().equals(editable.source())).findFirst().orElse(bases.getFirst()).rawJson();
-    final var source = draftSource(recipe.id(), recipe.type().displayId(), "Unsaved project overlay (logical path)");
+    final var source = dynamicRecipe(editable) && creationPack != null
+        ? new DynamicRecipeSource().draft(creationPack, recipe.id())
+        : draftSource(recipe.id(), recipe.type().displayId(), "Unsaved project overlay (logical path)");
     showDraft(new RecipeEditSession(recipe.id(), source, editable.rawJson(), baseline), false, canDelete(recipe) ? () -> delete(recipe) : null, action);
   }
 
   private void duplicate(final RecipeDefinition recipe) {
     if (!canDuplicate(recipe)) return;
     newId("Duplicate Recipe").ifPresent(id -> {
-      final var source = draftSource(id, recipe.type().displayId(), "Project copy of " + recipe.id());
+      final var source = dynamicRecipe(recipe) && creationPack != null
+          ? new DynamicRecipeSource().draft(creationPack, id)
+          : draftSource(id, recipe.type().displayId(), "Project copy of " + recipe.id());
       showDraft(new RecipeEditSession(id, source, recipe.rawJson()), true, null);
     });
   }

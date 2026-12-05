@@ -8,6 +8,14 @@ import dev.recipeeditor.recipeengine.editor.RecipeChange;
 import dev.recipeeditor.recipeengine.editor.RuntimeRecipeBase;
 
 final class ModdedExportSupport {
+  private final dev.recipeeditor.recipeengine.editor.DynamicRecipeSource dynamic =
+      new dev.recipeeditor.recipeengine.editor.DynamicRecipeSource();
+
+  boolean requiresRuntimeValidation(final RecipeChange change, final ExportContext context) {
+    return change.replacement().stream().anyMatch(recipe -> dynamic.isDraft(recipe.source())
+        && !dynamic.verified(recipe.source(), context.modpack(), recipe.id(), recipe.rawJson()));
+  }
+
   boolean supports(final RecipeChange change, final ExportContext context) {
     final var definitions = context.definitions(change);
     final var integration = IntegrationContext.from(context.modpack());

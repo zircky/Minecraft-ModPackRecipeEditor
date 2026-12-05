@@ -48,6 +48,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
   private final Label identity = new Label();
   private final NotificationBanner notifications = new NotificationBanner();
   private final Button saveButton = new Button("Save recipe");
+  private final Button savePendingButton = new Button("Save draft without export");
   private final FlowPane actions = new FlowPane(8, 6);
   private final java.util.Map<String, GregTechResearch.Link> researchDrafts = new java.util.HashMap<>();
   private final PauseTransition debounce = new PauseTransition(Duration.millis(300));
@@ -145,6 +146,11 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     });
     saveButton.setOnAction(event -> save());
     actions.getChildren().addAll(saveButton, resetDraft, undoDraft, redoDraft);
+    if (dynamicSource.isPending(session.source())) {
+      savePendingButton.disableProperty().bind(saveButton.disableProperty());
+      savePendingButton.setOnAction(event -> save(saved, false));
+      actions.getChildren().add(1, savePendingButton);
+    }
     identity.setWrapText(true);
     identity.setText("Recipe ID: " + session.id());
     final var header = new VBox(8, identity, notifications, state);
@@ -266,7 +272,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       final var value = checked.preview();
       preview = value;
       issues.setText((new RecipeValidationPresenter().format(value) + "\n" + String.join("\n", checked.migration().issues())).strip());
-      saveButton.setDisable(saving || migrationSaved || !creating && !session.dirty() || !canAuthor(value.validation().recipe()) || !value.validation().valid()
+      saveButton.setDisable(saving || migrationSaved || !creating && !session.dirty() && !savedPending() || !canAuthor(value.validation().recipe()) || !value.validation().valid()
           || !pendingAdvanced.isEmpty() || !checked.migration().issues().isEmpty());
       raw.setEditable(!migrationSaved && canAuthor(value.validation().recipe()));
       state.setText(!pendingAdvanced.isEmpty() ? "Unapplied Advanced fields: " + pendingAdvanced.keySet() + ". Apply them or Reset draft before Save." : session.dirty() ? "Unsaved editor changes" : "Draft matches last Apply/Save · project file may still need Save Project");
@@ -957,7 +963,16 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     save(saved);
   }
 
+  private boolean savedPending() {
+    return dynamicSource.isPending(session.source()) && editor.effective().findById(session.id()).stream()
+        .anyMatch(recipe -> dynamicSource.isPending(recipe.source()));
+  }
+
   private void save(final Runnable afterSave) {
+    save(afterSave, true);
+  }
+
+  private void save(final Runnable afterSave, final boolean validateRuntime) {
     if (saving || saveButton.isDisabled() || migrationSaved || preview == null || !canAuthor(preview.validation().recipe()) || !preview.validation().valid() || !pendingAdvanced.isEmpty())
       return;
     final String text = raw.getText(), target = migrationId.getText();
@@ -971,16 +986,20 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       final var source = session.source();
       final var valid = editor.validator().validate(migration.target(), text, source);
       if (dynamicSource.isDraft(source)) {
-        if (dynamicValidation == null) throw new IllegalStateException("Connect and synchronize to validate this recipe");
         if (!valid.valid()) throw new IllegalArgumentException(valid.issues().toString());
         if (!forms.type(session.originalJson()).equals(valid.recipe().type().displayId()))
           throw new IllegalArgumentException("Changing the serializer requires a new recipe");
-        final String diagnostic = dynamicValidation.apply(session.id().toString(), text).orTimeout(12, java.util.concurrent.TimeUnit.SECONDS).join();
-        if (!diagnostic.isEmpty()) throw new IllegalArgumentException(diagnostic);
-        final var verified = editor.validator().validate(migration.target(), text, dynamicSource.validated(source, migration.target(), text));
-        if (!verified.valid()) throw new IllegalArgumentException(verified.issues().toString());
-        if (creating && editor.effective().findById(session.id()).isEmpty()) editor.create(verified.recipe());
-        else editor.update(session.id(), verified.recipe());
+        var replacement = valid.recipe();
+        if (validateRuntime) {
+          if (dynamicValidation == null) throw new IllegalStateException("Connect and synchronize to validate this recipe");
+          final String diagnostic = dynamicValidation.apply(migration.target().toString(), text)
+              .orTimeout(12, java.util.concurrent.TimeUnit.SECONDS).join();
+          if (!diagnostic.isEmpty()) throw new IllegalArgumentException(diagnostic);
+          replacement = editor.validator().validate(migration.target(), text,
+              dynamicSource.validated(source, migration.target(), text)).recipe();
+        }
+        if (creating && editor.effective().findById(session.id()).isEmpty()) editor.create(replacement);
+        else editor.update(session.id(), replacement);
         return false;
       }
       if (!valid.valid()) throw new IllegalArgumentException(valid.issues().toString());
@@ -1006,7 +1025,9 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       migrationSaved = moved;
       session.markSaved(text);
       logger.debug("Recipe draft saved: {}", session.id());
-      notifications.show(NotificationBanner.Kind.SUCCESS, "Recipe saved to project memory. Use Save Project to persist it to disk.");
+      notifications.show(NotificationBanner.Kind.SUCCESS, validateRuntime
+          ? "Recipe saved to project memory. Use Save Project to persist it to disk."
+          : "Draft saved to project memory. Use Save Project to keep it and validate in Minecraft before export.");
       afterSave.run();
       if (alive) validateDraft();
     }, error -> {

@@ -7,6 +7,7 @@
 - Open structured drafts from observed NeoForge recipe payloads and create recipes from compatible observed examples.
 - Validate drafts through the installed Forge or NeoForge serializer before saving and offer validated JSON to compatible export formats.
 - Collect NeoForge codec key hints for registered serializers when available.
+- Save and reopen dynamic recipe drafts offline. Validate the exact draft in Minecraft to enable export.
 
 ### Fixed
 
