@@ -111,13 +111,23 @@ tasks.named("build") { dependsOn("testReport") }
 tasks.register("verifyArchitecture") {
     group = "verification"
     description = "Rejects production module cycles and forbidden layer dependencies."
-    notCompatibleWithConfigurationCache("Inspects the live Gradle project dependency graph")
+    val production = setOf("api", "implementation", "compileOnly", "runtimeOnly", "annotationProcessor")
+    val graph = subprojects.associate { module ->
+        module.path to module.configurations.filter { it.name in production }
+            .flatMap { it.dependencies.withType<ProjectDependency>().map { dependency -> dependency.path } }.toSet()
+    }
+    val business = setOf(":core", ":registry", ":recipe-engine", ":modpack-parser", ":integrations", ":exporters", ":recipe-analyzer", ":companion-protocol", ":companion-server", ":companion-client")
+    val forbiddenDependencies = business.associateWith { module ->
+        project(module).configurations.filter { it.name in production }
+            .flatMap { it.dependencies.withType<ExternalModuleDependency>() }
+            .filter { dependency ->
+                listOf("org.openjfx", "net.minecraft", "net.minecraftforge", "net.neoforged").any { group ->
+                    dependency.group == group || dependency.group?.startsWith("$group.") == true
+                }
+            }
+            .map { dependency -> "${dependency.group}:${dependency.name}" }
+    }
     doLast {
-        val production = setOf("api", "implementation", "compileOnly", "runtimeOnly", "annotationProcessor")
-        val graph = subprojects.associate { module ->
-            module.path to module.configurations.filter { it.name in production }
-                .flatMap { it.dependencies.withType<ProjectDependency>().map { dependency -> dependency.path } }.toSet()
-        }
         val visiting = mutableSetOf<String>()
         val visited = mutableSetOf<String>()
         fun visit(path: String) {
@@ -130,16 +140,8 @@ tasks.register("verifyArchitecture") {
         }
         graph.keys.forEach { visit(it) }
         check(graph.getValue(":core").isEmpty()) { "core must not depend on other project modules" }
-        val business = setOf(":core", ":registry", ":recipe-engine", ":modpack-parser", ":integrations", ":exporters", ":recipe-analyzer", ":companion-protocol", ":companion-server", ":companion-client")
-        business.forEach { module ->
+        forbiddenDependencies.forEach { (module, forbidden) ->
             check(graph.getValue(module).none { it == ":app" || it == ":desktop-ui" }) { "$module depends on a UI/composition module" }
-            val forbidden = project(module).configurations.filter { it.name in production }
-                .flatMap { it.dependencies.withType<ExternalModuleDependency>() }
-                .filter { dependency ->
-                    listOf("org.openjfx", "net.minecraft", "net.minecraftforge", "net.neoforged").any { group ->
-                        dependency.group == group || dependency.group?.startsWith("$group.") == true
-                    }
-                }
             check(forbidden.isEmpty()) { "$module declares forbidden UI/game dependencies: $forbidden" }
         }
         logger.lifecycle("Production architecture verified: {} modules, no cycles.", graph.size)
