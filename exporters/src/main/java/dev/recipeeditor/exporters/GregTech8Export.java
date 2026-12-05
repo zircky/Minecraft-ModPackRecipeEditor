@@ -5,6 +5,7 @@ import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.integrations.api.IntegrationContext;
 import dev.recipeeditor.integrations.gregtech.GregTech8Profile;
 import dev.recipeeditor.integrations.gregtech.GregTechAmountRange;
+import dev.recipeeditor.integrations.gregtech.GregTechRecipeExporter;
 import dev.recipeeditor.integrations.gregtech.GregTechRecipeMapper;
 import dev.recipeeditor.integrations.gregtech.GregTechRecipeValidator;
 import dev.recipeeditor.recipeengine.editor.RecipeChange;
@@ -99,7 +100,7 @@ final class GregTech8Export {
     if (!root.path("category").asText().equals(type.toString()))
       throw unsupported("category", "only the machine default category is mapped");
     final var builder = new GregTechBuilder();
-    builder.start(type, recipeId.namespace() + ":" + recipeId.path().substring(prefix.length()));
+    builder.start(type, GregTechRecipeExporter.builderArgument(type, recipeId));
     for (final String role : List.of("inputs", "outputs", "tickInputs", "tickOutputs"))
       emitRole(builder, root.path(role), role);
     if (root.path("outputs").isEmpty() && root.path("tickOutputs").isEmpty())

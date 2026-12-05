@@ -83,7 +83,7 @@ final class GregTech8RecipeLifecycleTest {
     lifecycle.export(repeated);
     final var script = Files.readString(lifecycle.output.resolve("kubejs/server_scripts/recipes/custom_recipes.js"));
     assertEquals(1, script.lines().filter(line -> line.contains("event.recipes.gtceu.alloy_blast_smelter")).count());
-    assertTrue(script.contains(".alloy_blast_smelter('gtceu:battery_alloy')"));
+    assertTrue(script.contains(".alloy_blast_smelter('battery_alloy')"));
     assertTrue(script.contains("event.remove({id: 'gtceu:alloy_blast_smelter/battery_alloy'})"));
     assertTrue(script.contains(".circuit(7)"));
     assertTrue(script.contains(".outputFluids(Fluid.of('gtceu:battery_alloy', 1440))"));
