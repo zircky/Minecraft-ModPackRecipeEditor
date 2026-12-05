@@ -13,7 +13,7 @@ Runtime registry + loaded codec JSON / matching Forge datapack JSON
   → RecipeEditorService + ChangeSet → Existing JSON exporters
 ```
 
-The previous investigation identified three independent gates. Runtime projections were limited to known adapters in `RuntimeRecipeCatalog.java:166`. The creation picker assigned an empty template to unknown serializers in `RecipeBrowserView.java:1205`. `ModdedExportSupport.java:10` required a hardcoded schema. The dynamic path adds observed examples and explicit validation to the same gates. Vanilla and GregTech retain their specialized paths.
+The previous investigation identified three independent gates. Runtime projections depended on known adapters, the creation picker offered unknown serializers without templates, and modded export required a declared schema. The current code resolves a specialized projection before trying runtime JSON (`desktop-ui/src/main/java/dev/recipeeditor/ui/RuntimeRecipeCatalog.java:94`), adds observed examples to creation (`desktop-ui/src/main/java/dev/recipeeditor/ui/RecipeBrowserView.java:1253`), and checks exact runtime validation before export (`exporters/src/main/java/dev/recipeeditor/exporters/ModdedExportSupport.java:14`). Vanilla and GregTech retain their specialized paths.
 
 ## Changed components
 
@@ -48,13 +48,24 @@ The structured editor supports primitives, nested objects and arrays. It reuses 
 | View | 122 discovered descriptors. A descriptor may represent an empty registration. |
 | Edit | 75 dynamic draft bases covering the 15 template serializers in the offline run. |
 | Create | 15 dynamic serializers exposed as template candidates in the offline run. |
-| Validate | The authenticated live Companion connection and actual NeoForge serializer accepted/rejected inputs as expected. Live Forge validation remains open. |
-| Export | Datapack fixture passed and Minecraft loaded the exported Twilight Forest recipe. Live KubeJS loading remains open. |
+| Validate | The authenticated connection accepted and rejected drafts through the registered Twilight Forest serializer on NeoForge. Forge GameTest exercised the registered Vanilla shapeless serializer through the Companion provider. |
+| Export | Datapack fixture passed and Minecraft loaded the exported Twilight Forest recipe. KubeJS data JSON and JavaScript both loaded in NeoForge GameTest. |
+
+Candidate counts come from the copied snapshot. Live validation and the three export formats were verified for one dynamic serializer, `twilightforest:uncrafting`. An exhaustive live capability count for that modpack is `RUNTIME_NOT_VERIFIED`.
 
 ## Verification and limits
 
-- `gradlew.bat build test --offline --max-workers=2` and the separate `gradlew.bat test --offline --max-workers=2` passed with configuration cache enabled. The test reports contained 743 cases with zero failures and two skips. Architecture check passed for all 12 modules.
+- `gradlew.bat clean build --offline --max-workers=2` and the separate `gradlew.bat test --offline --max-workers=2` passed after the offline draft change. Unit and integration reports contained 743 cases with zero failures and two skips. Architecture check passed for all 12 modules.
 - The first standard configuration-cache build reported execution-time Gradle script and Project references. Generation tasks now capture their output providers, verification suites capture their test inputs, and the architecture check operates on the captured dependency graph.
 - Forge 1.20.1 Companion 0.2.0 passed the standalone build and reobfuscation. NeoForge 1.21.1 Companion 0.3.0 passed the standalone build.
+- A Forge 47.4.10 GameTest passed on Minecraft 1.20.1. The real `minecraft:crafting_shapeless` serializer accepted a valid draft, rejected an empty ingredient array with `No ingredients for shapeless recipe`, and left the validation-only ID absent from the recipe manager. Third-party serializers and the full Forge Companion exchange remain `RUNTIME_NOT_VERIFIED` on Forge.
 - Desktop stays at 1.20.0-alpha because the complete Phase 51 acceptance criteria have not been reached.
-- Still open: full client snapshot synchronization on the large modpack, full semantic forms for arbitrary scripts and dynamic mechanics, JEI/EMI metadata, live Forge validation, and interactive performance measurements on large projects. Offline snapshots permit browsing and starting drafts. A changed dynamic draft still requires validation against the synchronized game before Save.
+- Still open: full client snapshot synchronization on the large modpack, full semantic forms for arbitrary scripts and dynamic mechanics, JEI/EMI metadata, and interactive performance measurements on large projects. Offline snapshots support browsing and editing. Use Save draft without export, then Save Project, to persist an unvalidated draft. Save recipe checks the stored revision and unlocks export after successful game validation.
+- The mod serializer can verify decoding, including supported registry references and encoded value constraints. Gameplay rules implemented outside the serializer, including recipe behavior derived from scripts or external state, require separate evidence. Empty registrations remain discoverable, with no template-based creation until a trustworthy payload is available.
+
+
+## Offline drafts and KubeJS loading
+
+- Pending drafts are stored by the existing project format and can be reopened, revised or duplicated. Duplicates get a new ID and pending state. Project storage proof does not carry over to a different revision or ID.
+- Datapack, KubeJS JavaScript and KubeJS data exporters refuse a pending draft with an explicit validation reason. A matching runtime proof enables the compatible exporter.
+- NeoForge 21.1.268 with KubeJS `2101.7.2-build.381` and Twilight Forest `4.8.3345` loaded both Desktop-generated files in GameTest. The recipe manager contained `phase51:kube_script` from `event.custom` and `phase51:kube_data` from the generated JSON. Both retained the ingredient mapping and `cost: 1`. KubeJS reported zero failed recipes.
