@@ -15,6 +15,8 @@ import java.util.stream.Stream;
 final class EmiRecipeViews {
   private final Method manager, recipes, backing, category, categoryId, inputs, catalysts, outputs;
   private final Method stacks, amount, stackKey, stackId, components;
+  private int ticksUntilCheck;
+  private boolean registered;
 
   private EmiRecipeViews() throws ReflectiveOperationException {
     final var api = Class.forName("dev.emi.emi.api.EmiApi");
@@ -39,10 +41,27 @@ final class EmiRecipeViews {
   static void install() {
     try {
       final var emi = new EmiRecipeViews();
-      RecipeViewerCapture.register(Source.emi, emi::entries);
+      net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(emi::refreshAvailability);
     } catch (ReflectiveOperationException | LinkageError incompatible) {
       com.mojang.logging.LogUtils.getLogger().debug("EMI recipe viewer API unavailable", incompatible);
     }
+  }
+
+  private void refreshAvailability(final net.neoforged.neoforge.client.event.ClientTickEvent.Post event) {
+    if (--ticksUntilCheck > 0) return;
+    ticksUntilCheck = 20;
+    boolean ready = false;
+    if (net.minecraft.client.Minecraft.getInstance().level != null) {
+      try {
+        ready = call(recipes, call(manager, null)) instanceof List<?> list && !list.isEmpty();
+      } catch (RuntimeException | LinkageError unavailable) {
+        com.mojang.logging.LogUtils.getLogger().debug("EMI recipes not ready", unavailable);
+      }
+    }
+    if (ready == registered) return;
+    registered = ready;
+    if (ready) RecipeViewerCapture.register(Source.emi, this::entries);
+    else RecipeViewerCapture.unregister(Source.emi);
   }
 
   private Stream<RecipeViewerCapture.Candidate> entries() {

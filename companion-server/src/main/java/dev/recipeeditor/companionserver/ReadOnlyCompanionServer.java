@@ -233,7 +233,9 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
               data = captured;
               if (!scoped) {
                 snapshot.set(captured);
-                latestBase.set(provider.datasetCapabilities().contains(RecipeViewSlots.STAGED_CAPABILITY) ? captured : null);
+                final var capabilities = provider.datasetCapabilities();
+                latestBase.set(capabilities.contains(RecipeViewSlots.STAGED_CAPABILITY)
+                    || capabilities.contains(RecipeViewSlots.AVAILABILITY_CAPABILITY) ? captured : null);
               }
             } else if (data == null && verifyViewerBase) {
               data = latestBase.get();

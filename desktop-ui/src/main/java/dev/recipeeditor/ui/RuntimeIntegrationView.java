@@ -212,6 +212,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
           environment.setText("Companion " + connection.companionVersion() + " authenticated. Open a world and synchronize for environment details.");
         status.setText(value + " — " + (snapshot == null ? "no snapshot" : "snapshot is historical evidence from " + snapshot.environment().collectedAt()));
         buttons();
+        if (value == CompanionConnectionStatus.CONNECTED) collectPendingViewer();
       }
     }));
     buttons();
@@ -387,6 +388,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         } else setCollectionState(CollectionState.PAUSED, reason + " · Connect a compatible client and use Resume");
       }
       buttons();
+      collectPendingViewer();
       startPreviewWork();
     }));
   }
@@ -831,6 +833,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
           java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
       snapshotStatus.setText("Snapshot: AVAILABLE · " + loaded.path());
       accept(loaded.snapshot(), loaded.path(), true);
+      collectPendingViewer();
     }));
   }
 
@@ -905,7 +908,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
             return;
           }
           accept(result.snapshot(), result.path(), false);
-          if (result.snapshot().viewerCollectionFailure().isPresent()) {
+          if (result.snapshot().viewerCollectionPending() && connection.canRetryViewer(result.snapshot())) {
             collectViewer(selected, result, handshake);
           } else {
             busy(false);
@@ -915,6 +918,11 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   }
 
   private record CollectedBase(ModpackFingerprint fingerprint, RuntimeData.Snapshot snapshot, Path path) {}
+
+  private void collectPendingViewer() {
+    if (!busy && !collecting && snapshot != null && snapshot.viewerCollectionPending() && !retryViewer.isDisabled())
+      retryViewer();
+  }
 
   private void retryViewer() {
     if (snapshot == null || !connection.canRetryViewer(snapshot)) return;
@@ -1117,7 +1125,9 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     stop.setDisable(collectionCancelled || !collecting && !reconnecting && interruptedMode == null);
     collectors.forEach(button -> button.setDisable(collecting || reconnecting || busy ||
         !(button.getText().equals("Validate Preview Cache") ? previews.canValidate() : previews.canCollect()) || button.getText().equals("Refresh Localized Names") && !connection.itemLocalizationAvailable()));
-    previewAvailability.setText("Item preview: " + previews.collectionBlocker().orElseGet(connection::previewUnavailableReason) + "\n" + connection.capabilitySummary());
+    final var viewer = connection.viewerStatus();
+    previewAvailability.setText("Item preview: " + previews.collectionBlocker().orElseGet(connection::previewUnavailableReason)
+        + (viewer.isEmpty() ? "" : "\n" + viewer) + "\n" + connection.capabilitySummary());
     view.setDisable(snapshot == null || busy && snapshot.viewerCollectionFailure().isEmpty());
     final var s = connection.status();
     connect.setDisable(busy || s == CompanionConnectionStatus.CONNECTING || s == CompanionConnectionStatus.SYNCHRONIZING);

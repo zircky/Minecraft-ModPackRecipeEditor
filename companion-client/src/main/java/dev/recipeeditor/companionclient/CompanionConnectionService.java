@@ -501,7 +501,7 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
   }
 
   public CompletableFuture<Snapshot> synchronize(final Consumer<String> progress) {
-    return synchronizeBase(progress).thenCompose(base -> base.viewerCollectionFailure().isPresent()
+    return synchronizeBase(progress).thenCompose(base -> base.viewerCollectionPending() && canRetryViewer(base)
         ? synchronizeViewer(base, progress) : CompletableFuture.completedFuture(base));
   }
 
@@ -538,8 +538,8 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
         if (!materialsSupported) diagnostics.add("This Companion does not provide a specialized material catalog");
         final var baseSnapshot = new Snapshot(materialsSupported ? 2 : 1, ProtocolCodec.required(base, "snapshotId"), true, environment,
             registries.records(), tags.records(), recipes.records(), mods.records(), diagnostics, materials == null ? List.of() : materials.records());
-        final var result = capabilityIds.contains(RecipeViewSlots.STAGED_CAPABILITY)
-            ? baseSnapshot.withViewerCollection(baseSnapshot.recipes(), List.of(), "Recipe viewer collection pending")
+        final var result = viewerReady() || capabilityIds.contains(RecipeViewSlots.AVAILABILITY_CAPABILITY)
+            ? baseSnapshot.withViewerCollection(baseSnapshot.recipes(), List.of(), Snapshot.VIEWER_PENDING)
             : baseSnapshot;
         logger.info("Runtime snapshot collected: {} registry records, {} tags, {} recipes, {} mods, {} materials in {} ms",
             result.registries().size(), result.tags().size(), result.recipes().size(), result.mods().size(), result.materials().size(),
@@ -558,10 +558,20 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
     }, worker);
   }
 
+  public boolean viewerReady() {
+    return capabilityIds.contains(RecipeViewSlots.STAGED_CAPABILITY);
+  }
+
+  public String viewerStatus() {
+    if (status != CompanionConnectionStatus.CONNECTED && status != CompanionConnectionStatus.SYNCHRONIZING) return "";
+    if (viewerReady()) return "Recipe viewer ready: " + connectionEnvironment.getOrDefault("recipeViewSources", "");
+    return capabilityIds.contains(RecipeViewSlots.AVAILABILITY_CAPABILITY) ? "Waiting for recipe viewer" : "";
+  }
+
   public boolean canRetryViewer(final Snapshot base) {
     final var current = credentials;
     return current != null && current.sessionId().equals(base.environment().sessionId())
-        && capabilityIds.contains(RecipeViewSlots.STAGED_CAPABILITY)
+        && viewerReady()
         && (status == CompanionConnectionStatus.CONNECTED || status == CompanionConnectionStatus.ERROR && !cancelled);
   }
 

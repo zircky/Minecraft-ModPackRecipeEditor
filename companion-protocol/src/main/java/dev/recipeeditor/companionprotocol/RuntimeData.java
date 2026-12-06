@@ -160,11 +160,16 @@ public final class RuntimeData {
       unique(mods.stream().map(Mod::id).toList());
     }
 
+    public static final String VIEWER_PENDING = "Recipe viewer collection pending";
     private static final String VIEWER_PARTIAL = "PARTIALLY_COLLECTED - ";
 
     public Optional<String> viewerCollectionFailure() {
       return diagnostics.stream().filter(note -> note.startsWith(VIEWER_PARTIAL))
           .map(note -> note.substring(VIEWER_PARTIAL.length())).findFirst();
+    }
+
+    public boolean viewerCollectionPending() {
+      return viewerCollectionFailure().filter(VIEWER_PENDING::equals).isPresent();
     }
 
     public Snapshot withViewerCollection(final List<Recipe> updatedRecipes, final List<String> viewerDiagnostics,

@@ -270,6 +270,54 @@ final class CompanionConnectionServiceTest {
   }
 
   @Test
+  void heartbeatEnablesViewerAfterHandshakeWithoutRecapturingBase() throws Exception {
+    final var viewerReady = new java.util.concurrent.atomic.AtomicBoolean();
+    final var captures = new java.util.concurrent.atomic.AtomicInteger();
+    final var provider = new SnapshotProvider() {
+      public long generation() { return 1; }
+      public boolean ready() { return true; }
+      public java.util.List<String> datasetCapabilities() {
+        return viewerReady.get()
+            ? java.util.List.of(RecipeViewSlots.AVAILABILITY_CAPABILITY, RecipeViewSlots.STAGED_CAPABILITY)
+            : java.util.List.of(RecipeViewSlots.AVAILABILITY_CAPABILITY);
+      }
+
+      public CompletableFuture<RuntimeData.Snapshot> capture(final String session,
+          final java.util.function.BooleanSupplier cancel, final java.util.function.Consumer<String> progress) {
+        captures.incrementAndGet();
+        return CompletableFuture.completedFuture(new RuntimeFixtures().snapshot(source, session, 1));
+      }
+
+      public CompletableFuture<RecipeViews> captureRecipeViews(final RuntimeData.Snapshot data,
+          final java.util.function.BooleanSupplier cancel, final java.util.function.Consumer<String> progress) {
+        final var row = new RecipeViewSlots(RecipeViewSlots.Source.jei, "test:category", data.recipes().getFirst().id(),
+            java.util.List.of(RecipeViewSlots.Slot.of(RecipeViewSlots.Role.OUTPUT, RecipeViewSlots.Kind.ITEM,
+                java.util.List.of(new RecipeViewSlots.Variant("minecraft:stone", 1, false)))));
+        return CompletableFuture.completedFuture(new RecipeViews(java.util.List.of(row), java.util.List.of()));
+      }
+    };
+    try (final var server = new ReadOnlyCompanionServer(provider); final var client = new CompanionConnectionService()) {
+      server.start();
+      client.connect(server.credentials()).get(5, TimeUnit.SECONDS);
+      assertEquals("Waiting for recipe viewer", client.viewerStatus());
+      final var base = client.synchronize(ignored -> {}).get(5, TimeUnit.SECONDS);
+      assertTrue(base.viewerCollectionPending());
+      assertFalse(client.canRetryViewer(base));
+      final var discovered = new CompletableFuture<Void>();
+      client.addListener(status -> {
+        if (status == CompanionConnectionStatus.CONNECTED && client.canRetryViewer(base)) discovered.complete(null);
+      });
+      viewerReady.set(true);
+      discovered.get(8, TimeUnit.SECONDS);
+      assertTrue(client.viewerStatus().startsWith("Recipe viewer ready"));
+      final var result = client.synchronizeViewer(base, ignored -> {}).get(5, TimeUnit.SECONDS);
+      assertTrue(result.viewerCollectionFailure().isEmpty());
+      assertTrue(result.recipes().getFirst().hasProperty(RecipeViewSlots.CAPABILITY));
+      assertEquals(1, captures.get());
+    }
+  }
+
+  @Test
   void cancellationReleasesBlockedCollection() throws Exception {
     final var entered = new CountDownLatch(1);
     final var capture = new CompletableFuture<RuntimeData.Snapshot>();

@@ -52,12 +52,12 @@ final class CompanionArtifactsTest {
     final var mods = Files.createDirectory(root.resolve("mods"));
     final var old = mods.resolve("renamed.jar");
     final var disabled = mods.resolve("archive.jar.disabled");
-    writeJar(old, "0.1.0");
-    writeJar(disabled, "0.1.0");
+    writeJar(old, "0.3.0");
+    writeJar(disabled, "0.3.0");
     final var replacement = root.resolve("new.jar");
-    writeJar(replacement, "0.2.0");
+    writeJar(replacement, "0.3.1");
     final var hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(replacement)));
-    final var artifact = new CompanionArtifacts.Artifact("0.2.0", replacement, hash);
+    final var artifact = new CompanionArtifacts.Artifact("0.3.1", replacement, hash);
     final var pack = project(root, ModLoaderType.NEOFORGE, "21.1.268");
     final var scanner = new CompanionInstallation();
     assertEquals(CompanionInstallation.State.UPDATE_AVAILABLE, scanner.inspect(pack, artifact).state());
@@ -75,7 +75,7 @@ final class CompanionArtifactsTest {
     }
     assertEquals(CompanionInstallation.State.INCOMPATIBLE,
         scanner.inspect(project(root, ModLoaderType.FORGE, "47.4.10"), artifact).state());
-    final var legacyArtifact = new CompanionArtifacts.Artifact("0.1.0", disabled, "");
+    final var legacyArtifact = new CompanionArtifacts.Artifact("0.3.0", disabled, "");
     assertEquals(CompanionInstallation.State.NEWER_VERSION_INSTALLED, scanner.inspect(pack, legacyArtifact).state());
     assertThrows(IOException.class, () -> new CompanionArtifacts().install(pack, legacyArtifact));
   }

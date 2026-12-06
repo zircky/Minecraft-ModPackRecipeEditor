@@ -19,6 +19,7 @@ import java.util.Optional;
 
 /** Projects resource shapes and tracks the evidence behind each slot role. */
 final class InferredRecipeSlots {
+  private static final String SCALAR_REFERENCE = "$scalar";
   private final Map<String, Map<String, RecipeRoleContracts.Rule>> contracts;
 
   InferredRecipeSlots() {
@@ -81,7 +82,8 @@ final class InferredRecipeSlots {
     }
 
     ResourceLocation reference() {
-      final String key = referenceKey.equals("id") ? kind.name().toLowerCase(Locale.ROOT) : referenceKey;
+      final String key = referenceKey.equals("id") || referenceKey.equals(SCALAR_REFERENCE)
+          ? kind.name().toLowerCase(Locale.ROOT) : referenceKey;
       return ResourceLocation.parse(display.getAsJsonObject().get(key).getAsString());
     }
 
@@ -112,10 +114,15 @@ final class InferredRecipeSlots {
       if (!editable() || tag && !allowsTag() || !tag && referenceKey.equals("tag"))
         throw new IllegalArgumentException("Unsupported reference change");
       final var root = JsonParser.parseString(raw);
-      final var object = locate(root, valueAddress);
-      if (tag && !referenceKey.equals("tag")) object.remove(referenceKey);
-      object.addProperty(tag ? "tag" : referenceKey, id.toString());
-      if (!amountKey.isEmpty()) locate(root, amountAddress).addProperty(amountKey, amount);
+      if (referenceKey.equals(SCALAR_REFERENCE)) {
+        final var parent = locate(root, valueAddress.subList(0, valueAddress.size() - 1));
+        parent.addProperty(valueAddress.getLast().key(), id.toString());
+      } else {
+        final var object = locate(root, valueAddress);
+        if (tag && !referenceKey.equals("tag")) object.remove(referenceKey);
+        object.addProperty(tag ? "tag" : referenceKey, id.toString());
+        if (!amountKey.isEmpty()) locate(root, amountAddress).addProperty(amountKey, amount);
+      }
       return root.toString();
     }
 
@@ -143,6 +150,7 @@ final class InferredRecipeSlots {
     final var result = new ArrayList<Slot>();
     final String serializer = root.get("type") instanceof JsonPrimitive id && id.isString() ? id.getAsString() : "";
     final var rules = contracts.getOrDefault(serializer, Map.of());
+    final boolean pairedFluidRecipe = isPairedFluidRecipe(root);
     root.entrySet().forEach(entry -> {
       final var rule = rules.get(entry.getKey());
       final var path = List.of(new Step(entry.getKey(), -1));
@@ -159,13 +167,14 @@ final class InferredRecipeSlots {
             new Field(Direction.INPUT, SlotKind.ITEM));
         return;
       }
-      final var field = rule == null ? generalField(entry.getKey()) : Field.fromRule(rule);
+      final var field = rule == null ? generalField(entry.getKey(), pairedFluidRecipe) : Field.fromRule(rule);
       if (field == null) return;
       if (entry.getValue() instanceof JsonPrimitive scalar && scalar.isString() && field.kind() != null) {
         try {
           final var display = new JsonObject();
           display.addProperty(field.kind().name().toLowerCase(Locale.ROOT), ResourceLocation.parse(scalar.getAsString()).toString());
-          result.add(new Slot(entry.getKey(), 0, path, path, path, field.role(), field.kind(), field.confidence(), field.roleSource(), "", "", display));
+          final String reference = isReagent(entry.getKey()) ? SCALAR_REFERENCE : "";
+          result.add(new Slot(entry.getKey(), 0, path, path, path, field.role(), field.kind(), field.confidence(), field.roleSource(), reference, "", display));
         } catch (IllegalArgumentException invalid) { /* Unknown scalar remains in Raw JSON. */ }
       } else if (entry.getValue() instanceof JsonArray entries) {
         if (entry.getKey().equals("ingredient")) {
@@ -314,6 +323,14 @@ final class InferredRecipeSlots {
       add(slots, group, index, address, child(path, new Step("ingredient", -1)), hint, ingredient, false);
       return;
     }
+    if (keys.isEmpty() && object.get("basePredicate") instanceof JsonObject predicate) {
+      addCountedPredicate(slots, group, index, address, path, field, object, predicate);
+      return;
+    }
+    if (keys.isEmpty() && field.role() == Direction.OUTPUT && object.get("output") instanceof JsonObject stack) {
+      add(slots, group, index, address, child(path, new Step("output", -1)), field, stack, false);
+      return;
+    }
     if (keys.size() != 1) return;
     final String key = keys.getFirst();
     if (key.equals("item") && object.get(key) instanceof JsonObject stack && field.role() == Direction.OUTPUT) {
@@ -350,6 +367,26 @@ final class InferredRecipeSlots {
     slots.add(new Slot(group, index, address, path, path, field.role(), kind, field.confidence(), field.roleSource(), key, amountEditable ? amountKey : "", display));
   }
 
+  private void addCountedPredicate(final List<Slot> slots, final String group, final int index, final List<Step> address,
+                                   final List<Step> path, final Field field, final JsonObject wrapper, final JsonObject predicate) {
+    final var predicatePath = child(path, new Step("basePredicate", -1));
+    if (!wrapper.has("count")) {
+      add(slots, group, index, address, predicatePath, field.withKind(SlotKind.ITEM), predicate, false);
+      return;
+    }
+    if (!positiveInteger(wrapper.get("count")) || predicate.has("count")) return;
+    final var nested = new ArrayList<Slot>(1);
+    add(nested, group, index, address, predicatePath, field.withKind(SlotKind.ITEM), predicate, false);
+    for (final var slot : nested) {
+      if (!(slot.display() instanceof JsonObject display)) continue;
+      final var label = display.deepCopy();
+      label.add("count", wrapper.get("count").deepCopy());
+      slots.add(new Slot(group, index, address, slot.valueAddress(), path, slot.role(), slot.kind(),
+          slot.confidence(), slot.roleSource(), slot.referenceKey(),
+          slot.referenceKey().isEmpty() || !editableAmount(wrapper.get("count")) ? "" : "count", label));
+    }
+  }
+
   static boolean isComposite(final JsonElement value) {
     if (!(value instanceof JsonObject object) || !(object.get("type") instanceof JsonPrimitive type)) return false;
     return switch (type.getAsString()) {
@@ -384,17 +421,41 @@ final class InferredRecipeSlots {
     return List.copyOf(address);
   }
 
-  private Field generalField(final String name) {
-    final String key = name.replace("_", "").toLowerCase(Locale.ROOT);
+  private static String fieldKey(final String name) {
+    return name.replace("_", "").toLowerCase(Locale.ROOT);
+  }
+
+  private static boolean isReagent(final String name) {
+    final String key = fieldKey(name);
+    return key.equals("leftreagent") || key.equals("rightreagent");
+  }
+
+  private boolean isPairedFluidRecipe(final JsonObject root) {
+    return root.get("left_reagent") instanceof JsonPrimitive left && left.isString()
+        && root.get("right_reagent") instanceof JsonPrimitive right && right.isString()
+        && fluidQuantity(root.get("input")) && fluidQuantity(root.get("output"));
+  }
+
+  private boolean fluidQuantity(final JsonElement value) {
+    return value instanceof JsonObject stack && positiveInteger(stack.get("amount"))
+        && (stack.has("fluid") || stack.has("tag") || stack.has("id"))
+        && !stack.has("item") && !stack.has("count");
+  }
+
+  private Field generalField(final String name, final boolean pairedFluidRecipe) {
+    final String key = fieldKey(name);
+    if (isReagent(name)) return new Field(Direction.INPUT, SlotKind.ITEM);
+    if (pairedFluidRecipe && key.equals("input")) return new Field(Direction.INPUT, SlotKind.FLUID);
+    if (pairedFluidRecipe && key.equals("output")) return new Field(Direction.OUTPUT, SlotKind.FLUID);
     return switch (key) {
-      case "input", "inputs", "ingredient", "ingredients", "iteminput", "iteminputs" ->
+      case "input", "inputs", "ingredient", "ingredients", "iteminput", "iteminputs", "additives" ->
           new Field(Direction.INPUT, null);
-      case "output", "outputs", "result", "results", "mainoutput", "secondaryoutput", "itemoutput", "itemoutputs" ->
+      case "output", "outputs", "result", "results", "mainoutput", "secondaryoutput", "secondaryoutputs", "secondaries", "slag", "itemoutput", "itemoutputs" ->
           new Field(Direction.OUTPUT, null);
       case "tickinputs" -> new Field(Direction.INPUT, null);
       case "tickoutputs" -> new Field(Direction.OUTPUT, null);
       case "catalyst", "catalysts", "tool", "tools" -> new Field(Direction.AUXILIARY, null);
-      case "inputfluid", "inputfluids", "fluidinput", "fluidinputs" -> new Field(Direction.INPUT, SlotKind.FLUID);
+      case "fluid", "inputfluid", "inputfluids", "fluidinput", "fluidinputs" -> new Field(Direction.INPUT, SlotKind.FLUID);
       case "outputfluid", "outputfluids", "fluidoutput", "fluidoutputs" -> new Field(Direction.OUTPUT, SlotKind.FLUID);
       default -> null;
     };

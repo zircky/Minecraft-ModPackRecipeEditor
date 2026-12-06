@@ -198,6 +198,52 @@ final class InferredRecipeSlotsTest {
   }
 
   @Test
+  void projectsEnderIoOutputAndFermentationShapesWithoutContracts() {
+    final var generic = new InferredRecipeSlots(Map.of());
+    final var mill = generic.find(JsonParser.parseString("""
+        {"type":"enderio:sag_milling","input":{"item":"minecraft:lapis_ore"},
+         "outputs":[{"item":{"id":"minecraft:lapis_lazuli","count":2},"chance":0.5}]}
+        """).getAsJsonObject()).getLast();
+    assertEquals("/outputs/0", mill.pointer());
+    assertEquals("/outputs/0/item", mill.valuePointer());
+    assertEquals(2, mill.amount());
+
+    final String vat = """
+        {"type":"enderio:vat_fermenting","input":{"tag":"minecraft:water","amount":1000},
+         "output":{"id":"enderio:fluid_cloud_seed_still","amount":500},
+         "left_reagent":"minecraft:nether_wart","right_reagent":"minecraft:sugar","ticks":600}
+        """;
+    final var slots = generic.find(JsonParser.parseString(vat).getAsJsonObject());
+    assertEquals(List.of(SlotKind.FLUID, SlotKind.FLUID, SlotKind.ITEM, SlotKind.ITEM),
+        slots.stream().map(InferredRecipeSlots.Slot::kind).toList());
+    assertTrue(slots.stream().noneMatch(InferredRecipeSlots.Slot::editable));
+    final var reagent = slots.getLast().withViewerRole(Direction.INPUT, true, "");
+    assertEquals(JsonParser.parseString(vat.replace("minecraft:sugar", "minecraft:honeycomb")),
+        JsonParser.parseString(reagent.replace(vat, ResourceLocation.parse("minecraft:honeycomb"), 1, false)));
+  }
+
+  @Test
+  void projectsEngineeringPredicatesFluidTagsAndExplicitByproducts() {
+    final String raw = """
+        {"type":"immersiveengineering:arc_furnace","input":{"basePredicate":{"tag":"c:ingots/copper"},"count":3},
+         "fluid":{"tag":"minecraft:water","amount":125},
+         "secondaries":[{"output":{"tag":"c:dusts/wood"},"chance":0.4}],
+         "additives":[{"tag":"c:dusts/nickel"}],"slag":{"tag":"c:slag"}}
+        """;
+    final var slots = new InferredRecipeSlots(Map.of()).find(JsonParser.parseString(raw).getAsJsonObject());
+    assertEquals(List.of("/input", "/fluid", "/secondaries/0", "/additives/0", "/slag"),
+        slots.stream().map(InferredRecipeSlots.Slot::pointer).toList());
+    assertEquals(List.of(Direction.INPUT, Direction.INPUT, Direction.OUTPUT, Direction.INPUT, Direction.OUTPUT),
+        slots.stream().map(InferredRecipeSlots.Slot::role).toList());
+    assertEquals(SlotKind.FLUID, slots.get(1).kind());
+    assertEquals("/secondaries/0/output", slots.get(2).valuePointer());
+    final var wrapped = slots.getFirst().withViewerRole(Direction.INPUT, true, "");
+    final var updated = wrapped.replace(raw, ResourceLocation.parse("c:ingots/tin"), 5, true);
+    assertEquals(JsonParser.parseString(raw.replace("c:ingots/copper", "c:ingots/tin").replace("\"count\":3", "\"count\":5")),
+        JsonParser.parseString(updated));
+  }
+
+  @Test
   void wrappedViewerUsesNativeLayoutWhenAvailableAndCanFallBackToCodecObservation() {
     final String raw = """
         {"codecPayload":{"type":"gtceu:assembler","inputs":{"gtceu:item":[

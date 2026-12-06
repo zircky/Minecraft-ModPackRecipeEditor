@@ -42,6 +42,30 @@ final class SlotCapabilityChecksTest {
     assertEquals(6, requests.get());
   }
 
+  @Test
+  void viewerRoleDoesNotEnableMutationWithoutSuccessfulCodecProbe() {
+    final var alternate = new RegistryEntry(ResourceLocation.parse("minecraft:honeycomb"), ResourceKind.ITEM, "Honeycomb", "",
+        Map.of(), List.of(), List.of(), DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture");
+    final var discovery = new DiscoveryResult(Path.of("."), new RegistryIndex(List.of(alternate)),
+        new RecipeIndex(List.of(), new TagIndex(List.of())), List.of(), 0);
+    final String raw = """
+        {"type":"enderio:vat_fermenting","right_reagent":"minecraft:sugar","ticks":600}
+        """;
+    final var inferred = new InferredRecipeSlots(Map.of()).find(JsonParser.parseString(raw).getAsJsonObject()).getFirst();
+    final var slot = inferred.withViewerRole(RecipeMachineLayout.Direction.INPUT, true, "");
+    final var checks = new SlotCapabilityChecks();
+    final var attempts = new AtomicInteger();
+    assertEquals(Set.of(), checks.available("pack", recipe(raw), inferred, discovery, (id, json) -> {
+      throw new AssertionError("An unverified role must not be probed");
+    }).join());
+    assertEquals(Set.of(), checks.available("pack", recipe(raw), slot, discovery, (id, json) -> {
+      attempts.incrementAndGet();
+      assertEquals(JsonParser.parseString(raw.replace("minecraft:sugar", "minecraft:honeycomb")), JsonParser.parseString(json));
+      return CompletableFuture.completedFuture("Rejected by installed codec");
+    }).join());
+    assertEquals(1, attempts.get());
+  }
+
   private InferredRecipeSlots.Slot slot(final String raw) {
     return new InferredRecipeSlots().find(JsonParser.parseString(raw).getAsJsonObject()).getFirst();
   }
