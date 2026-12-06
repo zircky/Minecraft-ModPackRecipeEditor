@@ -7,7 +7,6 @@ import net.neoforged.fml.loading.FMLEnvironment;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -21,9 +20,9 @@ final class ClientRuntimeBridge implements ItemPreviewProvider {
   private volatile Supplier<CompletableFuture<Map<String, Map<String, String>>>> names =
       () -> CompletableFuture.completedFuture(Map.of());
   private volatile Supplier<List<String>> viewerSources = List::of;
-  private volatile java.util.function.BiFunction<Set<String>, BooleanSupplier,
+  private volatile java.util.function.BiFunction<RecipeViewerCapture.Query, BooleanSupplier,
       CompletableFuture<RecipeViewerCapture.Result>> viewers =
-      (ids, cancelled) -> CompletableFuture.completedFuture(RecipeViewerCapture.Result.EMPTY);
+      (query, cancelled) -> CompletableFuture.completedFuture(RecipeViewerCapture.Result.EMPTY);
 
   static ItemPreviewProvider previews() {
     return INSTANCE;
@@ -48,8 +47,9 @@ final class ClientRuntimeBridge implements ItemPreviewProvider {
     return INSTANCE.viewerSources.get();
   }
 
-  static CompletableFuture<RecipeViewerCapture.Result> viewerSlots(final Set<String> ids, final BooleanSupplier cancelled) {
-    return INSTANCE.viewers.apply(ids, cancelled);
+  static CompletableFuture<RecipeViewerCapture.Result> viewerSlots(final RecipeViewerCapture.Query query,
+                                                                    final BooleanSupplier cancelled) {
+    return INSTANCE.viewers.apply(query, cancelled);
   }
 
   @Override

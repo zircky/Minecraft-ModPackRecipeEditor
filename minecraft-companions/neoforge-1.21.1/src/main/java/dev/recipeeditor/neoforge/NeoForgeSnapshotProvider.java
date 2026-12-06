@@ -133,15 +133,15 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
         result.completeExceptionally(failure);
       }
     }));
-    return result.thenCompose(snapshot -> {
+    return result.thenComposeAsync(snapshot -> {
       if (ClientRuntimeBridge.viewerSources().isEmpty()) return CompletableFuture.completedFuture(snapshot);
+      final var query = viewerQuery(snapshot);
       final long remaining = viewerDeadline - System.nanoTime();
       final var timedOut = new RecipeViewerCapture.Result(Map.of(),
           List.of(RecipeViewSlots.CAPABILITY + " collection skipped or timed out within the snapshot request"));
       if (remaining <= 0) return CompletableFuture.completedFuture(attachViews(snapshot, timedOut));
       progress.accept("Collecting client recipe viewer slots");
-      final var ids = snapshot.recipes().stream().map(RuntimeData.Recipe::id).collect(java.util.stream.Collectors.toSet());
-      return ClientRuntimeBridge.viewerSlots(ids, () -> cancelled.getAsBoolean() || server != current
+      return ClientRuntimeBridge.viewerSlots(query, () -> cancelled.getAsBoolean() || server != current
               || generation != expected || System.nanoTime() >= viewerDeadline)
           .completeOnTimeout(timedOut, remaining, TimeUnit.NANOSECONDS)
           .thenApplyAsync(views -> {
@@ -149,6 +149,19 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
             return attachViews(snapshot, System.nanoTime() >= viewerDeadline && views.recipes().isEmpty() ? timedOut : views);
           });
     });
+  }
+
+  private static RecipeViewerCapture.Query viewerQuery(final RuntimeData.Snapshot snapshot) {
+    final var ids = new HashSet<String>();
+    long available = ProtocolCodec.MAX_DATASET_BYTES;
+    final long maxBaseRow = ProtocolCodec.MAX_RECORD_BYTES
+        - (RecipeViewerCapture.MAX_ROW_BYTES + 64L) * RecipeViewerCapture.MAX_VIEWS_PER_RECIPE;
+    for (final var recipe : snapshot.recipes()) {
+      final int bytes = ProtocolCodec.GSON.toJson(recipe).getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+      available -= bytes + Integer.BYTES;
+      if (bytes <= maxBaseRow) ids.add(recipe.id());
+    }
+    return new RecipeViewerCapture.Query(ids, Math.max(0, Math.min(RecipeViewerCapture.MAX_VIEW_BYTES, available)));
   }
 
   private static RuntimeData.Snapshot attachViews(final RuntimeData.Snapshot snapshot, final RecipeViewerCapture.Result views) {

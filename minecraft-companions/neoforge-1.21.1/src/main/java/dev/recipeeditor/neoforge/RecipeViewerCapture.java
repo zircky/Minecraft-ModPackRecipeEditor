@@ -12,6 +12,10 @@ import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 final class RecipeViewerCapture {
+  static final long MAX_VIEW_BYTES = 64L * 1024 * 1024;
+  static final int MAX_ROW_BYTES = 64 * 1024;
+  static final int MAX_VIEWS_PER_RECIPE = 8;
+  record Query(Set<String> ids, long maxBytes) {}
   record Candidate(String category, String id, Supplier<List<RecipeViewSlots.Slot>> slots) {}
   record Result(Map<String, List<RecipeViewSlots>> recipes, List<String> diagnostics) {
     static final Result EMPTY = new Result(Map.of(), List.of());
@@ -31,20 +35,20 @@ final class RecipeViewerCapture {
     return sources.keySet().stream().map(Enum::name).sorted().toList();
   }
 
-  static CompletableFuture<Result> capture(final Set<String> ids, final BooleanSupplier cancelled) {
+  static CompletableFuture<Result> capture(final Query query, final BooleanSupplier cancelled) {
     final var viewers = new EnumMap<RecipeViewSlots.Source, Supplier<Stream<Candidate>>>(RecipeViewSlots.Source.class);
     viewers.putAll(sources);
     if (viewers.isEmpty()) return CompletableFuture.completedFuture(Result.EMPTY);
     final var client = Minecraft.getInstance();
     final var result = new CompletableFuture<Result>();
-    client.execute(() -> new Job(client, ids, cancelled, viewers, result).run());
+    client.execute(() -> new Job(client, query, cancelled, viewers, result).run());
     return result;
   }
 
   private static final class Job {
     private final Minecraft client;
     private final Object level;
-    private final Set<String> ids;
+    private final Query query;
     private final BooleanSupplier cancelled;
     private final Iterator<Map.Entry<RecipeViewSlots.Source, Supplier<Stream<Candidate>>>> viewers;
     private final CompletableFuture<Result> result;
@@ -54,11 +58,11 @@ final class RecipeViewerCapture {
     private RecipeViewSlots.Source source;
     private long bytes;
 
-    Job(final Minecraft client, final Set<String> ids, final BooleanSupplier cancelled,
+    Job(final Minecraft client, final Query query, final BooleanSupplier cancelled,
         final Map<RecipeViewSlots.Source, Supplier<Stream<Candidate>>> viewers, final CompletableFuture<Result> result) {
       this.client = client;
       level = client.level;
-      this.ids = ids;
+      this.query = query;
       this.cancelled = cancelled;
       this.viewers = viewers.entrySet().iterator();
       this.result = result;
@@ -100,7 +104,7 @@ final class RecipeViewerCapture {
         count("no Recipe ID in " + candidate.category());
         return;
       }
-      if (!ids.contains(candidate.id())) {
+      if (!query.ids().contains(candidate.id())) {
         count("Recipe ID absent from snapshot in " + candidate.category());
         return;
       }
@@ -114,12 +118,14 @@ final class RecipeViewerCapture {
         final int size = dev.recipeeditor.companionprotocol.ProtocolCodec.GSON.toJson(row)
             .getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
         final var previous = recipes.get(candidate.id());
-        if (size > 64 * 1024 || bytes + size > 32L * 1024 * 1024 || previous != null && previous.size() >= 8) {
+        final long wireSize = size + 64L; // Property name, array punctuation and framing.
+        if (size > MAX_ROW_BYTES || bytes + wireSize > query.maxBytes()
+            || previous != null && previous.size() >= MAX_VIEWS_PER_RECIPE) {
           count("size limit");
           return;
         }
         recipes.computeIfAbsent(candidate.id(), ignored -> new ArrayList<>()).add(row);
-        bytes += size;
+        bytes += wireSize;
         count("linked");
       } catch (RuntimeException | LinkageError unavailable) {
         count("slots unavailable");
