@@ -42,7 +42,8 @@ final class DynamicRecipeEditor {
   }
 
   Node create(final RecipeDefinition recipe, final DiscoveryResult discovery, final TextureResourceService textures,
-              final double slotSize, final String language, final RecipeViewerRoles viewerRoles, final Consumer<UnaryOperator<String>> edit,
+              final double slotSize, final String language, final RecipeViewerRoles viewerRoles, final boolean creating,
+              final Consumer<UnaryOperator<String>> edit,
               final java.util.function.Function<InferredRecipeSlots.Slot,
                   java.util.concurrent.CompletableFuture<java.util.Set<SlotCapabilityChecks.Action>>> capabilities,
               final java.util.function.BiConsumer<InferredRecipeSlots.Slot, UnaryOperator<String>> editSlot) {
@@ -50,7 +51,7 @@ final class DynamicRecipeEditor {
     final var content = new VBox(8, new Label(recipe.type().displayId()),
         new Label("Fields observed in this recipe · Save checks the game serializer"));
     final var inference = new InferredRecipeSlots();
-    final var inferred = inference.find(root, viewerRoles, recipe.id().toString());
+    final var inferred = inference.find(root, viewerRoles, recipe.id().toString(), creating);
     final var readOnlyFields = new java.util.HashSet<String>();
     for (final var slot : inferred) if (slot.confidence() == InferredRecipeSlots.Confidence.LOW
         || slot.referenceKey().isEmpty() && slot.display() instanceof JsonObject && !InferredRecipeSlots.isComposite(slot.display()))

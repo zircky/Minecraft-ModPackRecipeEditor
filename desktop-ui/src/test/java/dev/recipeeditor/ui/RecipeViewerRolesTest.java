@@ -22,10 +22,12 @@ final class RecipeViewerRolesTest {
   private final InferredRecipeSlots inferred = new InferredRecipeSlots(Map.of());
 
   @Test
-  void promotesAfterTenDistinctRecipesWithoutUsingTheFieldNameAsEvidence() {
+  void singleWitnessConfirmsExistingRecipeButTenAreRequiredForCreation() {
     final var recipes = IntStream.range(0, 10).mapToObj(i -> recipe(i, RAW, slot(Role.OUTPUT, 2))).toList();
     final var insufficient = new ArrayList<>(recipes.subList(0, 9));
-    assertEquals(InferredRecipeSlots.Confidence.LOW, slot(snapshot(insufficient), RAW).confidence());
+    assertEquals(Direction.OUTPUT, slot(snapshot(insufficient), RAW).role());
+    assertFalse(template(snapshot(insufficient)).editable());
+    assertTrue(template(snapshot(recipes)).editable());
     final var slot = slot(snapshot(recipes), RAW);
     assertEquals(Direction.OUTPUT, slot.role());
     assertEquals(InferredRecipeSlots.RoleSource.EMI_OR_CODEC, slot.roleSource());
@@ -40,7 +42,7 @@ final class RecipeViewerRolesTest {
     final var roles = RecipeViewerRoles.from(snapshot(List.of(contradict)), inferred);
     final var conflict = contract.find(payload(RAW), roles, "fixture:recipe_0").getFirst();
     assertFalse(conflict.editable());
-    assertTrue(conflict.diagnostic().contains("conflict"));
+    assertTrue(conflict.diagnostic().contains("several recipe viewer roles"));
 
     final var agree = recipe(0, RAW, slot(Role.OUTPUT, 2), Source.emi, Role.OUTPUT);
     final var agreed = slot(snapshot(List.of(agree)), RAW);
@@ -50,6 +52,45 @@ final class RecipeViewerRolesTest {
         "fixture:recipe_0").getFirst();
     assertFalse(mismatchingContract.editable());
     assertTrue(mismatchingContract.diagnostic().contains("contradicts serializer contract"));
+  }
+
+  @Test
+  void anUnrelatedRecipeCannotVetoOrConfirmTheCurrentValue() {
+    final var snapshot = snapshot(List.of(recipe(0, RAW, slot(Role.OUTPUT, 2)), recipe(1, RAW, slot(Role.INPUT, 2))));
+    assertEquals(Direction.OUTPUT, slot(snapshot, RAW).role());
+    assertFalse(slot(snapshot, RAW.replace("fixture:part", "fixture:new_part")).editable());
+    assertFalse(template(snapshot).editable());
+  }
+
+  @Test
+  void namedIngredientPositionsAreProjectedWithoutSerializerContracts() {
+    final var raw = """
+        {"type":"fixture:reverse","ingredients":{"top":{"item":"fixture:part","count":2}}}
+        """;
+    final var projected = slot(snapshot(List.of(recipe(0, raw, slot(Role.CATALYST, 2)))), raw);
+    assertEquals("/ingredients/top", projected.pointer());
+    assertEquals(Direction.AUXILIARY, projected.role());
+    assertTrue(projected.editable());
+  }
+
+  @Test
+  void matchesAnExactCompoundSetAndKeepsItsStructureReadOnly() {
+    final String raw = """
+        {"type":"fixture:reverse","ingredient":{"type":"neoforge:intersection",
+          "children":[{"tag":"fixture:ores"},{"tag":"fixture:vein"}]}}
+        """;
+    final var base = snapshot(List.of(recipe(0, raw, slot(Role.INPUT, 1))));
+    final var tags = List.of(
+        new RuntimeData.Tag(RuntimeData.Kind.ITEM, "fixture:ores", List.of("fixture:part", "fixture:other")),
+        new RuntimeData.Tag(RuntimeData.Kind.ITEM, "fixture:vein", List.of("fixture:part", "fixture:unrelated")));
+    final var tagged = new RuntimeData.Snapshot(2, base.snapshotId(), true, base.environment(),
+        base.registries(), tags, base.recipes(), base.mods(), base.diagnostics());
+    final var projected = slot(tagged, raw);
+    assertEquals("/ingredient", projected.pointer());
+    assertEquals(InferredRecipeSlots.Confidence.HIGH, projected.confidence());
+    assertFalse(projected.editable());
+    assertEquals(payload(raw).get("ingredient"), projected.display());
+    assertEquals(InferredRecipeSlots.Confidence.LOW, slot(base, raw).confidence());
   }
 
   @Test
@@ -63,6 +104,10 @@ final class RecipeViewerRolesTest {
 
   private InferredRecipeSlots.Slot slot(final RuntimeData.Snapshot snapshot, final String raw) {
     return inferred.find(payload(raw), RecipeViewerRoles.from(snapshot, inferred), "fixture:recipe_0").getFirst();
+  }
+
+  private InferredRecipeSlots.Slot template(final RuntimeData.Snapshot snapshot) {
+    return inferred.find(payload(RAW), RecipeViewerRoles.from(snapshot, inferred), "fixture:new_recipe", true).getFirst();
   }
 
   private static Slot slot(final Role role, final int amount) {

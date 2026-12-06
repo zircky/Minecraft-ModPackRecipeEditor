@@ -394,7 +394,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       final var dynamic = new DynamicRecipeEditor();
       visual.getChildren().add(componentStack && value.type().equals(dev.recipeeditor.integrations.MachineRecipeAdapter.CREATE_MIXING)
           ? dynamic.createMixing(value.validation().recipe(), discovery, textures, slotSize, language, this::patch)
-          : dynamic.create(value.validation().recipe(), discovery, textures, slotSize, language, viewerRoles, this::patch,
+          : dynamic.create(value.validation().recipe(), discovery, textures, slotSize, language, viewerRoles, creating, this::patch,
               slot -> dynamicValidationAvailable.getAsBoolean() && !rejectedInferredSlots.contains(slot.pointer())
                   ? inferredCapabilities.available(inferredModsHash, value.validation().recipe(),
                       slot, discovery, dynamicValidation)

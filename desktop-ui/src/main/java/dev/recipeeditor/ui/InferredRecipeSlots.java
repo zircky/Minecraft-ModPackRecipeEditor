@@ -168,8 +168,12 @@ final class InferredRecipeSlots {
           result.add(new Slot(entry.getKey(), 0, path, path, path, field.role(), field.kind(), field.confidence(), field.roleSource(), "", "", display));
         } catch (IllegalArgumentException invalid) { /* Unknown scalar remains in Raw JSON. */ }
       } else if (entry.getValue() instanceof JsonArray entries) {
-        for (int i = 0; i < entries.size() && i < 256; i++)
-          add(result, entry.getKey(), i, child(path, new Step(null, i)), field, entries.get(i), true);
+        if (entry.getKey().equals("ingredient")) {
+          add(result, entry.getKey(), 0, path, field, entries, true);
+        } else {
+          for (int i = 0; i < entries.size() && i < 256; i++)
+            add(result, entry.getKey(), i, child(path, new Step(null, i)), field, entries.get(i), true);
+        }
       } else {
         if (entry.getValue() instanceof JsonObject map) {
           if (rule != null && rule.shape() == RecipeRoleContracts.Shape.NAMED_FIELDS) {
@@ -177,6 +181,11 @@ final class InferredRecipeSlots {
             return;
           }
           if (addRoleGroups(result, entry.getKey(), path, field, map)) return;
+          if (entry.getKey().equals("ingredients") && map.size() != 0 && !map.has("ingredient")
+              && map.entrySet().stream().allMatch(child -> child.getValue().isJsonObject() || child.getValue().isJsonArray())) {
+            addNamed(result, entry.getKey(), path, map, field);
+            return;
+          }
         }
         add(result, entry.getKey(), 0, path, field, entry.getValue(), true);
       }
@@ -185,8 +194,12 @@ final class InferredRecipeSlots {
   }
 
   List<Slot> find(final JsonObject root, final RecipeViewerRoles roles, final String id) {
+    return find(root, roles, id, false);
+  }
+
+  List<Slot> find(final JsonObject root, final RecipeViewerRoles roles, final String id, final boolean creating) {
     final String serializer = root.get("type") instanceof JsonPrimitive value && value.isString() ? value.getAsString() : "";
-    return find(root).stream().map(roles.forRecipe(serializer, id)).toList();
+    return find(root).stream().map(roles.forRecipe(serializer, id, creating)).toList();
   }
 
   private void addNamed(final List<Slot> slots, final String group, final List<Step> path,
