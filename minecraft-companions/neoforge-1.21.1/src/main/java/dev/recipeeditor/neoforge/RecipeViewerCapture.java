@@ -69,8 +69,9 @@ final class RecipeViewerCapture {
         result.complete(Result.EMPTY);
         return;
       }
-      final long deadline = System.nanoTime() + 4_000_000;
-      for (int i = 0; i < 128 && System.nanoTime() < deadline; i++) {
+      // Cheap unbacked display entries can be skipped in bulk, even at a low client frame rate.
+      final long deadline = System.nanoTime() + 8_000_000;
+      for (int i = 0; i < 1024 && System.nanoTime() < deadline; i++) {
         try {
           if (entries.hasNext()) {
             add(entries.next());
