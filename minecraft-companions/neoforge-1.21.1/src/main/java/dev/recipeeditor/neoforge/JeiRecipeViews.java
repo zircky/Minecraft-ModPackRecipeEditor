@@ -39,35 +39,42 @@ public final class JeiRecipeViews implements IModPlugin {
     final var manager = runtime.getRecipeManager();
     final String categoryId = category.getRecipeType().getUid().toString();
     return manager.createRecipeLookup(category.getRecipeType()).get().map(recipe -> {
+      final long idStarted = System.nanoTime();
       final var registryName = category.getRegistryName(recipe);
+      final long nameElapsed = System.nanoTime() - idStarted;
+      final long holderStarted = System.nanoTime();
       final var holderId = recipe instanceof RecipeHolder<?> holder ? holder.id() : null;
+      final long holderElapsed = System.nanoTime() - holderStarted;
       // Category names can be null for dynamic display recipes or synthetic even with a backing holder.
       final var id = registryName == null ? holderId : holderId == null || holderId.equals(registryName) ? registryName : null;
-      return new RecipeViewerCapture.Candidate(categoryId, id == null ? null : id.toString(), () ->
-          manager.createRecipeLayoutDrawable(category, recipe, runtime.getJeiHelpers().getFocusFactory().getEmptyFocusGroup())
-              .map(layout -> layout.getRecipeSlotsView().getSlotViews().stream().map(slot -> {
-                final var variants = new LinkedHashSet<Variant>();
-                Kind kind = null;
-                for (final var ingredient : slot.getAllIngredientsList()) {
-                  final var value = ingredient.getIngredient();
-                  final Kind next;
-                  if (value instanceof ItemStack item && !item.isEmpty()) {
-                    next = Kind.ITEM;
-                    variants.add(new Variant(BuiltInRegistries.ITEM.getKey(item.getItem()).toString(), item.getCount(),
-                        !item.getComponentsPatch().isEmpty()));
-                  } else if (value instanceof FluidStack fluid && !fluid.isEmpty()) {
-                    next = Kind.FLUID;
-                    variants.add(new Variant(BuiltInRegistries.FLUID.getKey(fluid.getFluid()).toString(), fluid.getAmount(),
-                        !fluid.getComponentsPatch().isEmpty()));
-                  } else if (value instanceof ItemStack || value instanceof FluidStack) {
-                    continue;
-                  } else throw new IllegalArgumentException("Unsupported JEI ingredient");
-                  if (kind != null && next != kind) throw new IllegalArgumentException("Mixed JEI resource kinds");
-                  kind = next;
-                  if (variants.size() > RecipeViewSlots.MAX_VARIANTS) throw new IllegalArgumentException("JEI variant limit");
-                }
-                return variants.isEmpty() ? null : Slot.of(Role.valueOf(slot.getRole().name()), kind, List.copyOf(variants));
-              }).filter(Objects::nonNull).toList()).orElseGet(List::of));
+      return new RecipeViewerCapture.Candidate(categoryId, id == null ? null : id.toString(), layoutTiming -> {
+        final long layoutStarted = System.nanoTime();
+        final var layout = manager.createRecipeLayoutDrawable(category, recipe, runtime.getJeiHelpers().getFocusFactory().getEmptyFocusGroup());
+        layoutTiming.accept(System.nanoTime() - layoutStarted);
+        return layout.map(drawable -> drawable.getRecipeSlotsView().getSlotViews().stream().map(slot -> {
+          final var variants = new LinkedHashSet<Variant>();
+          Kind kind = null;
+          for (final var ingredient : slot.getAllIngredientsList()) {
+            final var value = ingredient.getIngredient();
+            final Kind next;
+            if (value instanceof ItemStack item && !item.isEmpty()) {
+              next = Kind.ITEM;
+              variants.add(new Variant(BuiltInRegistries.ITEM.getKey(item.getItem()).toString(), item.getCount(),
+                  !item.getComponentsPatch().isEmpty()));
+            } else if (value instanceof FluidStack fluid && !fluid.isEmpty()) {
+              next = Kind.FLUID;
+              variants.add(new Variant(BuiltInRegistries.FLUID.getKey(fluid.getFluid()).toString(), fluid.getAmount(),
+                  !fluid.getComponentsPatch().isEmpty()));
+            } else if (value instanceof ItemStack || value instanceof FluidStack) {
+              continue;
+            } else throw new IllegalArgumentException("Unsupported JEI ingredient");
+            if (kind != null && next != kind) throw new IllegalArgumentException("Mixed JEI resource kinds");
+            kind = next;
+            if (variants.size() > RecipeViewSlots.MAX_VARIANTS) throw new IllegalArgumentException("JEI variant limit");
+          }
+          return variants.isEmpty() ? null : Slot.of(Role.valueOf(slot.getRole().name()), kind, List.copyOf(variants));
+        }).filter(Objects::nonNull).toList()).orElseGet(List::of);
+      }, nameElapsed, holderElapsed);
     });
   }
 }
