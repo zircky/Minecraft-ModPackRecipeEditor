@@ -51,6 +51,10 @@ final class DynamicRecipeEditor {
         new Label("Fields observed in this recipe · Save checks the game serializer"));
     final var inference = new InferredRecipeSlots();
     final var inferred = inference.find(root);
+    final var readOnlyFields = new java.util.HashSet<String>();
+    for (final var slot : inferred) if (slot.confidence() == InferredRecipeSlots.Confidence.LOW
+        || slot.referenceKey().isEmpty() && slot.display() instanceof JsonObject && !InferredRecipeSlots.isComposite(slot.display()))
+      readOnlyFields.add(slot.address().getFirst().key());
     inference.layout(inferred).ifPresent(machine -> {
       final var layout = new RecipeLayoutModel(recipe.type().displayId(), RecipeLayoutProvider.Kind.PROCESSING,
           List.of(), RecipeSlotContent.parse(""), false, java.util.Map.of(), Optional.of(machine));
@@ -71,8 +75,9 @@ final class DynamicRecipeEditor {
       content.getChildren().add(view);
     });
     root.entrySet().stream().filter(entry -> !entry.getKey().equals("type")).forEach(entry ->
-        content.getChildren().add(field(entry.getKey(), entry.getValue(), List.of(new Field(entry.getKey(), -1)),
-            discovery, language, edit)));
+        content.getChildren().add(readOnlyFields.contains(entry.getKey())
+            ? readOnlyField(entry.getKey() + " · read-only selector", entry.getValue())
+            : field(entry.getKey(), entry.getValue(), List.of(new Field(entry.getKey(), -1)), discovery, language, edit)));
     return content;
   }
 
@@ -221,14 +226,7 @@ final class DynamicRecipeEditor {
 
   private Node field(final String label, final JsonElement value, final List<Field> path, final DiscoveryResult discovery,
                      final String language, final Consumer<UnaryOperator<String>> edit) {
-    if (InferredRecipeSlots.containsCompositeSelector(value)) {
-      final var raw = new TextArea(value.toString());
-      raw.setEditable(false);
-      raw.setPrefRowCount(3);
-      final var section = new TitledPane(label + " · compound ingredient", raw);
-      section.setExpanded(false);
-      return section;
-    }
+    if (InferredRecipeSlots.containsCompositeSelector(value)) return readOnlyField(label + " · compound ingredient", value);
     if (value instanceof JsonPrimitive primitive && primitive.isBoolean()) {
       final var toggle = new CheckBox(label);
       toggle.setSelected(primitive.getAsBoolean());
@@ -255,6 +253,15 @@ final class DynamicRecipeEditor {
       if (expanded && section.getContent() == null)
         section.setContent(collection(value, path, discovery, language, edit));
     });
+    return section;
+  }
+
+  private TitledPane readOnlyField(final String label, final JsonElement value) {
+    final var raw = new TextArea(value.toString());
+    raw.setEditable(false);
+    raw.setPrefRowCount(3);
+    final var section = new TitledPane(label, raw);
+    section.setExpanded(false);
     return section;
   }
 

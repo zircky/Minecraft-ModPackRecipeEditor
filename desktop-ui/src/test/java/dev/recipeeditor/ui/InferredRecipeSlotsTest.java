@@ -76,6 +76,34 @@ final class InferredRecipeSlotsTest {
   }
 
   @Test
+  void ambiguousPatternIsReadOnlyButVerifiedUncraftingPatternProducesOutputs() {
+    final String shape = "{\"type\":\"fixture:press\",\"key\":{\"A\":{\"item\":\"fixture:part\"}},\"pattern\":[\"A\"]}";
+    final var ambiguous = inference.find(JsonParser.parseString(shape).getAsJsonObject()).getFirst();
+    assertEquals(InferredRecipeSlots.Confidence.LOW, ambiguous.confidence());
+    assertFalse(ambiguous.editable());
+    assertThrows(IllegalArgumentException.class, () -> ambiguous.replace(shape, ResourceLocation.parse("fixture:other"), 1, false));
+    final var uncrafting = inference.find(JsonParser.parseString(shape.replace("fixture:press", "twilightforest:uncrafting")).getAsJsonObject()).getFirst();
+    assertEquals(InferredRecipeSlots.Confidence.HIGH, uncrafting.confidence());
+    assertEquals(Direction.OUTPUT, uncrafting.role());
+    assertTrue(uncrafting.editable());
+  }
+
+  @Test
+  void namedMachineFieldsKeepCanonicalPathsWithoutGuessingControls() {
+    final var entropy = inference.find(JsonParser.parseString("""
+        {"type":"ae2:entropy","input":{"fluid":{"id":"minecraft:water"}},
+         "output":{"drops":[{"id":"minecraft:snowball"}]}}
+        """).getAsJsonObject());
+    assertEquals(List.of("/input/fluid", "/output/drops/0"), entropy.stream().map(InferredRecipeSlots.Slot::pointer).toList());
+    assertEquals(SlotKind.FLUID, entropy.getFirst().kind());
+    final var press = inference.find(JsonParser.parseString("""
+        {"type":"ae2:inscriber","ingredients":{"top":{"item":"ae2:logic_processor_press"}}}
+        """).getAsJsonObject()).getFirst();
+    assertEquals("/ingredients/top", press.pointer());
+    assertFalse(press.editable());
+  }
+
+  @Test
   void changesSimpleItemInputToTagWithoutRebuildingItsParent() {
     final String raw = "{\"ingredients\":[{\"item\":\"fixture:old\",\"unknown\":true}]}";
     final var slot = inference.find(JsonParser.parseString(raw).getAsJsonObject()).getFirst();
