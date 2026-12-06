@@ -8,6 +8,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -15,7 +16,7 @@ final class RecipeViewerCapture {
   static final long MAX_VIEW_BYTES = 64L * 1024 * 1024;
   static final int MAX_ROW_BYTES = 64 * 1024;
   static final int MAX_VIEWS_PER_RECIPE = 8;
-  record Query(Set<String> ids, long maxBytes) {}
+  record Query(Set<String> ids, long maxBytes, BooleanSupplier cancelled, Consumer<String> progress) {}
   record Candidate(String category, String id, Supplier<List<RecipeViewSlots.Slot>> slots) {}
   record Result(Map<String, List<RecipeViewSlots>> recipes, List<String> diagnostics) {
     static final Result EMPTY = new Result(Map.of(), List.of());
@@ -35,13 +36,13 @@ final class RecipeViewerCapture {
     return sources.keySet().stream().map(Enum::name).sorted().toList();
   }
 
-  static CompletableFuture<Result> capture(final Query query, final BooleanSupplier cancelled) {
+  static CompletableFuture<Result> capture(final Query query) {
     final var viewers = new EnumMap<RecipeViewSlots.Source, Supplier<Stream<Candidate>>>(RecipeViewSlots.Source.class);
     viewers.putAll(sources);
     if (viewers.isEmpty()) return CompletableFuture.completedFuture(Result.EMPTY);
     final var client = Minecraft.getInstance();
     final var result = new CompletableFuture<Result>();
-    client.execute(() -> new Job(client, query, cancelled, viewers, result).run());
+    client.execute(() -> new Job(client, query, viewers, result).run());
     return result;
   }
 
@@ -49,7 +50,6 @@ final class RecipeViewerCapture {
     private final Minecraft client;
     private final Object level;
     private final Query query;
-    private final BooleanSupplier cancelled;
     private final Iterator<Map.Entry<RecipeViewSlots.Source, Supplier<Stream<Candidate>>>> viewers;
     private final CompletableFuture<Result> result;
     private final Map<String, List<RecipeViewSlots>> recipes = new HashMap<>();
@@ -57,33 +57,38 @@ final class RecipeViewerCapture {
     private Iterator<Candidate> entries = Collections.emptyIterator();
     private RecipeViewSlots.Source source;
     private long bytes;
+    private long total, processed, reportAt;
 
-    Job(final Minecraft client, final Query query, final BooleanSupplier cancelled,
+    Job(final Minecraft client, final Query query,
         final Map<RecipeViewSlots.Source, Supplier<Stream<Candidate>>> viewers, final CompletableFuture<Result> result) {
       this.client = client;
       level = client.level;
       this.query = query;
-      this.cancelled = cancelled;
       this.viewers = viewers.entrySet().iterator();
       this.result = result;
     }
 
     void run() {
-      if (cancelled.getAsBoolean() || level == null || client.level != level) {
+      if (result.isDone() || query.cancelled().getAsBoolean() || level == null || client.level != level) {
         result.complete(Result.EMPTY);
         return;
       }
       // Cheap unbacked display entries can be skipped in bulk, even at a low client frame rate.
-      final long deadline = System.nanoTime() + 8_000_000;
-      for (int i = 0; i < 1024 && System.nanoTime() < deadline; i++) {
+      final long deadline = System.nanoTime() + 12_000_000;
+      for (int i = 0; i < 2048 && System.nanoTime() < deadline; i++) {
         try {
           if (entries.hasNext()) {
             add(entries.next());
+            processed++;
           } else if (viewers.hasNext()) {
             final var viewer = viewers.next();
             source = viewer.getKey();
             count("available");
-            entries = viewer.getValue().get().iterator();
+            final var candidates = viewer.getValue().get().spliterator();
+            entries = Spliterators.iterator(candidates);
+            total = candidates.getExactSizeIfKnown();
+            processed = 0;
+            reportAt = 0;
           } else {
             result.complete(new Result(recipes, counts.entrySet().stream()
                 .map(e -> RecipeViewSlots.CAPABILITY + " " + e.getKey() + " = " + e.getValue()).toList()));
@@ -94,7 +99,11 @@ final class RecipeViewerCapture {
           entries = Collections.emptyIterator();
         }
       }
-      CompletableFuture.delayedExecutor(25, TimeUnit.MILLISECONDS).execute(() -> client.execute(this::run));
+      if (System.nanoTime() >= reportAt) {
+        query.progress().accept(source + " recipe viewer slots: " + processed + (total < 0 ? " entries" : " / " + total));
+        reportAt = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(500);
+      }
+      CompletableFuture.delayedExecutor(5, TimeUnit.MILLISECONDS).execute(() -> client.execute(this::run));
     }
 
     private void count(final String event) { counts.merge(source + " " + event, 1, Integer::sum); }

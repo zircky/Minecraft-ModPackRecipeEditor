@@ -517,13 +517,16 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
         if (!environment.sessionId().equals(credentials.sessionId())
             || runtimeProfiles.stream().noneMatch(profile -> profile.matches(environment)))
           throw new ProtocolException("Unsupported or mismatched runtime environment");
+        final var diagnostics = new ArrayList<String>();
+        base.getAsJsonArray("diagnostics").forEach(d -> diagnostics.add(d.getAsString()));
+        logger.info("Base runtime datasets received in {} ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+        final var recipesWithViews = capabilityIds.contains(RecipeViewSlots.STAGED_CAPABILITY)
+            ? collectRecipeViews(recipes.records(), base, progress, diagnostics) : recipes.records();
         final var ping = request(MessageType.PING, new JsonObject(), MessageType.PONG);
         if (!ping.get("ready").getAsBoolean() || ping.get("generation").getAsLong() != environment.generation())
           throw new ProtocolException("Runtime reloaded during synchronization");
-        final var diagnostics = new ArrayList<String>();
-        base.getAsJsonArray("diagnostics").forEach(d -> diagnostics.add(d.getAsString()));
         if (!materialsSupported) diagnostics.add("This Companion does not provide a specialized material catalog");
-        final var result = new Snapshot(materialsSupported ? 2 : 1, ProtocolCodec.required(base, "snapshotId"), true, environment, registries.records(), tags.records(), recipes.records(), mods.records(), diagnostics, materials == null ? List.of() : materials.records());
+        final var result = new Snapshot(materialsSupported ? 2 : 1, ProtocolCodec.required(base, "snapshotId"), true, environment, registries.records(), tags.records(), recipesWithViews, mods.records(), diagnostics, materials == null ? List.of() : materials.records());
         logger.info("Runtime snapshot collected: {} registry records, {} tags, {} recipes, {} mods, {} materials in {} ms",
             result.registries().size(), result.tags().size(), result.recipes().size(), result.mods().size(), result.materials().size(),
             TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
@@ -539,6 +542,35 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
         }
       }
     }, worker);
+  }
+
+  private List<Recipe> collectRecipeViews(final List<Recipe> recipes, final JsonObject base,
+      final Consumer<String> progress, final List<String> diagnostics) throws IOException {
+    final long started = System.nanoTime();
+    final var views = dataset(MessageType.GET_RECIPE_VIEW_SLOTS, MessageType.RECIPE_VIEW_DATA, RecipeViewSlots.class,
+        progress, started + TimeUnit.SECONDS.toNanos(300), 64L * 1024 * 1024);
+    if (!views.completion().get("snapshotId").equals(base.get("snapshotId"))
+        || !views.completion().get("environment").equals(base.get("environment")))
+      throw new ProtocolException("Recipe viewer snapshot changed during synchronization");
+    views.completion().getAsJsonArray("diagnostics").forEach(d -> diagnostics.add(d.getAsString()));
+    final var byId = new HashMap<String, List<RecipeViewSlots>>();
+    for (final var view : views.records()) byId.computeIfAbsent(view.recipeId(), ignored -> new ArrayList<>()).add(view);
+    final var merged = new ArrayList<Recipe>(recipes.size());
+    for (final var recipe : recipes) {
+      if (cancelled) throw new InterruptedIOException("Synchronization cancelled");
+      final var rows = byId.get(recipe.id());
+      if (rows == null) {
+        merged.add(recipe);
+        continue;
+      }
+      final var properties = recipe.properties();
+      properties.add(RecipeViewSlots.CAPABILITY, ProtocolCodec.GSON.toJsonTree(rows));
+      merged.add(new Recipe(recipe.id(), recipe.type(), recipe.serializer(), recipe.runtimeClass(), recipe.adapter(),
+          recipe.status(), properties, recipe.sourceInformation(), recipe.diagnostics()));
+    }
+    logger.info("Recipe viewer dataset received and merged: {} rows for {} recipes in {} ms",
+        views.records().size(), byId.size(), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+    return merged;
   }
 
   public boolean gregTechRefreshAvailable() {

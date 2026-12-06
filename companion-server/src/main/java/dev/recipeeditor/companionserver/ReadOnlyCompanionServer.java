@@ -76,7 +76,7 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
     final var cancelled = new AtomicBoolean();
     final var inFlight = new AtomicReference<String>();
     final var snapshot = new AtomicReference<RuntimeData.Snapshot>();
-    final var pending = new AtomicReference<CompletableFuture<RuntimeData.Snapshot>>();
+    final var pending = new AtomicReference<CompletableFuture<?>>();
     try (socket) {
       socket.setSoTimeout(5000);
       final var codec = new ProtocolCodec();
@@ -207,7 +207,7 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
           codec.write(output, new ProtocolMessage(MessageType.PONG, request.requestId(), p));
           continue;
         }
-        if (!Set.of(MessageType.GET_REGISTRIES, MessageType.GET_TAGS, MessageType.GET_RECIPES, MessageType.GET_MOD_LIST, MessageType.GET_MATERIALS, MessageType.GET_GTCEU).contains(request.messageType())) {
+        if (!Set.of(MessageType.GET_REGISTRIES, MessageType.GET_TAGS, MessageType.GET_RECIPES, MessageType.GET_MOD_LIST, MessageType.GET_MATERIALS, MessageType.GET_GTCEU, MessageType.GET_RECIPE_VIEW_SLOTS).contains(request.messageType())) {
           error(codec, output, request, "UNSUPPORTED_REQUEST", "Command is not available");
           continue;
         }
@@ -223,23 +223,7 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
               final var collectingStage = new AtomicReference<String>("Collecting on the server thread");
               final var capture = scoped ? provider.captureGregTech(credentials.sessionId(), cancelled::get, collectingStage::set)
                   : provider.capture(credentials.sessionId(), cancelled::get, collectingStage::set);
-              pending.set(capture);
-              final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(300);
-              RuntimeData.Snapshot captured;
-              while (true) {
-                if (cancelled.get() || System.nanoTime() > deadline) {
-                  capture.cancel(false);
-                  throw new IOException("Collection cancelled/timed out");
-                }
-                try {
-                  captured = capture.get(500, TimeUnit.MILLISECONDS);
-                  break;
-                } catch (TimeoutException waiting) {
-                  final var p = new JsonObject();
-                  p.addProperty("stage", collectingStage.get());
-                  codec.write(output, new ProtocolMessage(MessageType.SYNC_PROGRESS, request.requestId(), p));
-                }
-              }
+              final var captured = awaitCollection(capture, pending, cancelled, collectingStage, codec, output, request);
               pending.set(null);
               if (!captured.complete()) throw new IOException("Collector returned partial snapshot");
               data = captured;
@@ -276,6 +260,15 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
                 rows = data.materials();
                 response = MessageType.MATERIAL_DATA;
               }
+              case GET_RECIPE_VIEW_SLOTS -> {
+                final var stage = new AtomicReference<String>("Waiting for recipe viewers");
+                final var capture = provider.captureRecipeViews(data, cancelled::get, stage::set);
+                final var views = awaitCollection(capture, pending, cancelled, stage, codec, output, request);
+                pending.set(null);
+                rows = views.rows();
+                meta.add("diagnostics", ProtocolCodec.GSON.toJsonTree(views.diagnostics()));
+                response = MessageType.RECIPE_VIEW_DATA;
+              }
               case GET_GTCEU -> {
                 rows = java.util.stream.Stream.concat(
                     data.registries().stream().map(row -> new RuntimeData.GregTechRow(row, null)),
@@ -309,6 +302,24 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
       if (capture != null) capture.cancel(false);
       active.compareAndSet(socket, null);
     }
+  }
+
+  private <T> T awaitCollection(final CompletableFuture<T> capture, final AtomicReference<CompletableFuture<?>> pending,
+                                final AtomicBoolean cancelled, final AtomicReference<String> stage, final ProtocolCodec codec,
+                                final OutputStream output, final ProtocolMessage request) throws Exception {
+    pending.set(capture);
+    final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(300);
+    while (!cancelled.get() && System.nanoTime() < deadline) {
+      try {
+        return capture.get(500, TimeUnit.MILLISECONDS);
+      } catch (TimeoutException waiting) {
+        final var progress = new JsonObject();
+        progress.addProperty("stage", stage.get());
+        codec.write(output, new ProtocolMessage(MessageType.SYNC_PROGRESS, request.requestId(), progress));
+      }
+    }
+    capture.cancel(false);
+    throw new IOException("Collection cancelled/timed out");
   }
 
   private void authenticate(final ProtocolCodec codec, final InputStream input, final OutputStream output) throws IOException {

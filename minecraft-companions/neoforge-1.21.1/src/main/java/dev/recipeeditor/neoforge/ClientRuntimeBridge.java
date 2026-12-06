@@ -20,9 +20,9 @@ final class ClientRuntimeBridge implements ItemPreviewProvider {
   private volatile Supplier<CompletableFuture<Map<String, Map<String, String>>>> names =
       () -> CompletableFuture.completedFuture(Map.of());
   private volatile Supplier<List<String>> viewerSources = List::of;
-  private volatile java.util.function.BiFunction<RecipeViewerCapture.Query, BooleanSupplier,
+  private volatile java.util.function.Function<RecipeViewerCapture.Query,
       CompletableFuture<RecipeViewerCapture.Result>> viewers =
-      (query, cancelled) -> CompletableFuture.completedFuture(RecipeViewerCapture.Result.EMPTY);
+      query -> CompletableFuture.completedFuture(RecipeViewerCapture.Result.EMPTY);
 
   static ItemPreviewProvider previews() {
     return INSTANCE;
@@ -47,9 +47,8 @@ final class ClientRuntimeBridge implements ItemPreviewProvider {
     return INSTANCE.viewerSources.get();
   }
 
-  static CompletableFuture<RecipeViewerCapture.Result> viewerSlots(final RecipeViewerCapture.Query query,
-                                                                    final BooleanSupplier cancelled) {
-    return INSTANCE.viewers.apply(query, cancelled);
+  static CompletableFuture<RecipeViewerCapture.Result> viewerSlots(final RecipeViewerCapture.Query query) {
+    return INSTANCE.viewers.apply(query);
   }
 
   @Override

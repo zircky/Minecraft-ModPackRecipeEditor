@@ -1,6 +1,7 @@
 package dev.recipeeditor.companionclient;
 
 import dev.recipeeditor.companionprotocol.ProtocolCodec;
+import dev.recipeeditor.companionprotocol.RecipeViewSlots;
 import dev.recipeeditor.companionprotocol.RuntimeData;
 import dev.recipeeditor.companionprotocol.SessionCredentials;
 import dev.recipeeditor.companionserver.ReadOnlyCompanionServer;
@@ -164,6 +165,51 @@ final class CompanionConnectionServiceTest {
       assertEquals(CompanionConnectionStatus.ERROR, client.status());
     } finally {
       server.close();
+    }
+  }
+
+  @Test
+  void collectsRecipeViewsAfterBaseDatasetsAndCancelsTheSeparateStage() throws Exception {
+    final var entered = new CountDownLatch(1);
+    final var blocked = new CompletableFuture<SnapshotProvider.RecipeViews>();
+    final var started = new java.util.concurrent.atomic.AtomicInteger();
+    final var provider = new SnapshotProvider() {
+      public long generation() { return 1; }
+      public boolean ready() { return true; }
+      public java.util.List<String> datasetCapabilities() { return java.util.List.of(RecipeViewSlots.STAGED_CAPABILITY); }
+
+      public CompletableFuture<RuntimeData.Snapshot> capture(final String session, final java.util.function.BooleanSupplier cancel,
+                                                             final java.util.function.Consumer<String> progress) {
+        return CompletableFuture.completedFuture(new RuntimeFixtures().snapshot(source, session, 1));
+      }
+
+      public CompletableFuture<RecipeViews> captureRecipeViews(final RuntimeData.Snapshot snapshot,
+          final java.util.function.BooleanSupplier cancelled, final java.util.function.Consumer<String> progress) {
+        if (started.incrementAndGet() > 1) {
+          entered.countDown();
+          return blocked;
+        }
+        final var recipe = snapshot.recipes().getFirst();
+        assertFalse(recipe.properties().has(RecipeViewSlots.CAPABILITY));
+        final var row = new RecipeViewSlots(RecipeViewSlots.Source.emi, "sample:category", recipe.id(),
+            java.util.List.of(RecipeViewSlots.Slot.of(RecipeViewSlots.Role.OUTPUT, RecipeViewSlots.Kind.ITEM,
+                java.util.List.of(new RecipeViewSlots.Variant("minecraft:stone", 1, false)))));
+        return CompletableFuture.completedFuture(new RecipeViews(java.util.List.of(row), java.util.List.of("viewer finished")));
+      }
+    };
+    try (final var server = new ReadOnlyCompanionServer(provider); final var client = new CompanionConnectionService()) {
+      server.start();
+      client.connect(server.credentials()).get(5, TimeUnit.SECONDS);
+      final var stages = new java.util.ArrayList<String>();
+      final var data = client.synchronize(stages::add).get(5, TimeUnit.SECONDS);
+      assertTrue(stages.indexOf("Receiving GET_RECIPE_VIEW_SLOTS") > stages.indexOf("Receiving GET_RECIPES"));
+      assertEquals(1, data.recipes().getFirst().properties().getAsJsonArray(RecipeViewSlots.CAPABILITY).size());
+      assertTrue(data.diagnostics().contains("viewer finished"));
+      final var next = client.synchronize(ignored -> {});
+      assertTrue(entered.await(3, TimeUnit.SECONDS));
+      client.cancelSynchronization();
+      assertThrows(ExecutionException.class, () -> next.get(3, TimeUnit.SECONDS));
+      assertThrows(CancellationException.class, () -> blocked.get(3, TimeUnit.SECONDS));
     }
   }
 

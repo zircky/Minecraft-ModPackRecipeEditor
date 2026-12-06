@@ -3,7 +3,7 @@ package dev.recipeeditor.neoforge;
 import dev.recipeeditor.companionprotocol.CompanionIdentity;
 import dev.recipeeditor.companionprotocol.RuntimeData;
 import dev.recipeeditor.companionprotocol.RecipeViewSlots;
-import dev.recipeeditor.companionprotocol.ProtocolCodec;
+
 import dev.recipeeditor.companionserver.SnapshotProvider;
 import net.minecraft.server.MinecraftServer;
 import net.neoforged.fml.ModList;
@@ -23,8 +23,6 @@ import java.util.function.Consumer;
  * Converts only bounded batches of live Minecraft objects on the integrated or dedicated server thread.
  */
 final class NeoForgeSnapshotProvider implements SnapshotProvider {
-  // Leave time to encode and transfer the registry dataset before the 300-second request deadline.
-  private static final long VIEWER_DEADLINE_NANOS = TimeUnit.SECONDS.toNanos(270);
   private volatile MinecraftServer server;
   private volatile long generation;
   private volatile String build = "UNKNOWN";
@@ -43,7 +41,7 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
   @Override
   public List<String> datasetCapabilities() {
     final var ids = new ArrayList<>(List.of("snapshot-v1", "registries-v1", "recipes-v1", "recipe-types-v1", "tags-v1", "recipe-validation-v1"));
-    if (!ClientRuntimeBridge.viewerSources().isEmpty()) ids.add(RecipeViewSlots.CAPABILITY);
+    if (!ClientRuntimeBridge.viewerSources().isEmpty()) ids.addAll(List.of(RecipeViewSlots.CAPABILITY, RecipeViewSlots.STAGED_CAPABILITY));
     return List.copyOf(ids);
   }
 
@@ -119,10 +117,9 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
     if (current == null)
       return CompletableFuture.failedFuture(new IllegalStateException("Open a local world or start a dedicated server"));
     final long expected = generation;
-    final long viewerDeadline = System.nanoTime() + VIEWER_DEADLINE_NANOS;
     final var result = new CompletableFuture<RuntimeData.Snapshot>();
     progress.accept("Collecting localized registry presentation");
-    ClientRuntimeBridge.names().whenComplete((names, error) -> current.execute(() -> {
+    ClientRuntimeBridge.names().completeOnTimeout(Map.of(), 45, TimeUnit.SECONDS).whenComplete((names, error) -> current.execute(() -> {
       try {
         if (cancelled.getAsBoolean()) throw new CancellationException();
         if (current != server || expected != generation) throw new IllegalStateException("Runtime changed");
@@ -133,53 +130,27 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
         result.completeExceptionally(failure);
       }
     }));
-    return result.thenComposeAsync(snapshot -> {
-      if (ClientRuntimeBridge.viewerSources().isEmpty()) return CompletableFuture.completedFuture(snapshot);
-      final var query = viewerQuery(snapshot);
-      final long remaining = viewerDeadline - System.nanoTime();
-      final var timedOut = new RecipeViewerCapture.Result(Map.of(),
-          List.of(RecipeViewSlots.CAPABILITY + " collection skipped or timed out within the snapshot request"));
-      if (remaining <= 0) return CompletableFuture.completedFuture(attachViews(snapshot, timedOut));
-      progress.accept("Collecting client recipe viewer slots");
-      return ClientRuntimeBridge.viewerSlots(query, () -> cancelled.getAsBoolean() || server != current
-              || generation != expected || System.nanoTime() >= viewerDeadline)
-          .completeOnTimeout(timedOut, remaining, TimeUnit.NANOSECONDS)
-          .thenApplyAsync(views -> {
-            if (cancelled.getAsBoolean() || server != current || generation != expected) throw new CancellationException();
-            return attachViews(snapshot, System.nanoTime() >= viewerDeadline && views.recipes().isEmpty() ? timedOut : views);
-          });
+    return result;
+  }
+
+  @Override
+  public CompletableFuture<RecipeViews> captureRecipeViews(final RuntimeData.Snapshot snapshot, final BooleanSupplier cancelled,
+                                                            final Consumer<String> progress) {
+    final var current = server;
+    final var expected = snapshot.environment().generation();
+    if (current == null || expected != generation)
+      return CompletableFuture.failedFuture(new IllegalStateException("Recipe viewer snapshot is stale"));
+    final var ids = snapshot.recipes().stream().map(RuntimeData.Recipe::id).collect(java.util.stream.Collectors.toSet());
+    final var started = System.nanoTime();
+    final var query = new RecipeViewerCapture.Query(ids, RecipeViewerCapture.MAX_VIEW_BYTES,
+        () -> cancelled.getAsBoolean() || server != current || generation != expected, progress);
+    return ClientRuntimeBridge.viewerSlots(query).thenApplyAsync(views -> {
+      if (query.cancelled().getAsBoolean()) throw new CancellationException();
+      final var diagnostics = new ArrayList<>(views.diagnostics());
+      diagnostics.add("Recipe viewer stage: " + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) + " ms");
+      return new RecipeViews(views.recipes().values().stream().flatMap(List::stream).toList(), diagnostics);
     });
   }
-
-  private static RecipeViewerCapture.Query viewerQuery(final RuntimeData.Snapshot snapshot) {
-    final var ids = new HashSet<String>();
-    long available = ProtocolCodec.MAX_DATASET_BYTES;
-    final long maxBaseRow = ProtocolCodec.MAX_RECORD_BYTES
-        - (RecipeViewerCapture.MAX_ROW_BYTES + 64L) * RecipeViewerCapture.MAX_VIEWS_PER_RECIPE;
-    for (final var recipe : snapshot.recipes()) {
-      final int bytes = ProtocolCodec.GSON.toJson(recipe).getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
-      available -= bytes + Integer.BYTES;
-      if (bytes <= maxBaseRow) ids.add(recipe.id());
-    }
-    return new RecipeViewerCapture.Query(ids, Math.max(0, Math.min(RecipeViewerCapture.MAX_VIEW_BYTES, available)));
-  }
-
-  private static RuntimeData.Snapshot attachViews(final RuntimeData.Snapshot snapshot, final RecipeViewerCapture.Result views) {
-    if (views.recipes().isEmpty() && views.diagnostics().isEmpty()) return snapshot;
-    final var recipes = snapshot.recipes().stream().map(recipe -> {
-      final var rows = views.recipes().get(recipe.id());
-      if (rows == null) return recipe;
-      final var properties = recipe.properties();
-      properties.add(RecipeViewSlots.CAPABILITY, ProtocolCodec.GSON.toJsonTree(rows));
-      return new RuntimeData.Recipe(recipe.id(), recipe.type(), recipe.serializer(), recipe.runtimeClass(), recipe.adapter(),
-          recipe.status(), properties, recipe.sourceInformation(), recipe.diagnostics());
-    }).toList();
-    final var diagnostics = new ArrayList<>(snapshot.diagnostics());
-    diagnostics.addAll(views.diagnostics());
-    return new RuntimeData.Snapshot(snapshot.schemaVersion(), snapshot.snapshotId(), snapshot.complete(), snapshot.environment(),
-        snapshot.registries(), snapshot.tags(), recipes, snapshot.mods(), diagnostics, snapshot.materials());
-  }
-
   private void scheduleBatch(final MinecraftServer current, final Job job) {
     CompletableFuture.delayedExecutor(50, TimeUnit.MILLISECONDS).execute(() -> {
       current.execute(() -> collectBatch(current, job));
@@ -190,9 +161,9 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
     if (active != job) return;
     try {
       if (job.result.isDone() || job.cancelled.getAsBoolean()) throw new CancellationException("Collection cancelled");
-      final long deadline = System.nanoTime() + 4_000_000L;
+      final long deadline = System.nanoTime() + 8_000_000L;
       final int before = job.completed;
-      while (job.work.hasNext() && job.completed - before < 128 && System.nanoTime() < deadline) {
+      while (job.work.hasNext() && job.completed - before < 512 && System.nanoTime() < deadline) {
         job.work.next().run();
         job.completed++;
       }
