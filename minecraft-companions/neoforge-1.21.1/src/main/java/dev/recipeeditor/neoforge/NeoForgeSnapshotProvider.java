@@ -23,6 +23,8 @@ import java.util.function.Consumer;
  * Converts only bounded batches of live Minecraft objects on the integrated or dedicated server thread.
  */
 final class NeoForgeSnapshotProvider implements SnapshotProvider {
+  // Leave time to encode and transfer the registry dataset before the 300-second request deadline.
+  private static final long VIEWER_DEADLINE_NANOS = TimeUnit.SECONDS.toNanos(270);
   private volatile MinecraftServer server;
   private volatile long generation;
   private volatile String build = "UNKNOWN";
@@ -117,6 +119,7 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
     if (current == null)
       return CompletableFuture.failedFuture(new IllegalStateException("Open a local world or start a dedicated server"));
     final long expected = generation;
+    final long viewerDeadline = System.nanoTime() + VIEWER_DEADLINE_NANOS;
     final var result = new CompletableFuture<RuntimeData.Snapshot>();
     progress.accept("Collecting localized registry presentation");
     ClientRuntimeBridge.names().whenComplete((names, error) -> current.execute(() -> {
@@ -132,12 +135,18 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
     }));
     return result.thenCompose(snapshot -> {
       if (ClientRuntimeBridge.viewerSources().isEmpty()) return CompletableFuture.completedFuture(snapshot);
+      final long remaining = viewerDeadline - System.nanoTime();
+      final var timedOut = new RecipeViewerCapture.Result(Map.of(),
+          List.of(RecipeViewSlots.CAPABILITY + " collection skipped or timed out within the snapshot request"));
+      if (remaining <= 0) return CompletableFuture.completedFuture(attachViews(snapshot, timedOut));
       progress.accept("Collecting client recipe viewer slots");
       final var ids = snapshot.recipes().stream().map(RuntimeData.Recipe::id).collect(java.util.stream.Collectors.toSet());
-      return ClientRuntimeBridge.viewerSlots(ids, () -> cancelled.getAsBoolean() || server != current || generation != expected)
+      return ClientRuntimeBridge.viewerSlots(ids, () -> cancelled.getAsBoolean() || server != current
+              || generation != expected || System.nanoTime() >= viewerDeadline)
+          .completeOnTimeout(timedOut, remaining, TimeUnit.NANOSECONDS)
           .thenApplyAsync(views -> {
             if (cancelled.getAsBoolean() || server != current || generation != expected) throw new CancellationException();
-            return attachViews(snapshot, views);
+            return attachViews(snapshot, System.nanoTime() >= viewerDeadline && views.recipes().isEmpty() ? timedOut : views);
           });
     });
   }
