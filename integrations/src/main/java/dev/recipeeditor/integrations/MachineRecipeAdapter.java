@@ -16,6 +16,8 @@ import java.util.*;
  * Explicit field contracts for installed serializers. Layout evidence does not grant authoring.
  */
 public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
+  public static final String CREATE_MIXING = "create:mixing";
+
   private record Field(String key, Direction direction, SlotKind kind) {
   }
 
@@ -123,11 +125,14 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
     final String type = context.type().displayId();
     final boolean entropy = type.equals(EntropyRecipeSchema.TYPE);
     final boolean disassembly = type.equals(StorageCellDisassemblySchema.TYPE);
-    final boolean invalid = (entropy || disassembly || type.equals(ModdedRecipeSchema.INSCRIBER)
+    final boolean missingMixingSlots = type.equals(CREATE_MIXING)
+        && (data.inputs().isEmpty() || data.outputs().isEmpty());
+    final boolean invalid = missingMixingSlots || (entropy || disassembly || type.equals(ModdedRecipeSchema.INSCRIBER)
         || type.equals(ModdedRecipeSchema.CHARGER) || type.equals(ModdedRecipeSchema.CRAFTING_UNIT_TRANSFORM))
         && ModdedRecipeSchema.find(type, context.rawJson()).isEmpty();
     final var diagnostics = invalid ? List.of(new dev.recipeeditor.core.importing.ImportDiagnostic(
-        dev.recipeeditor.core.importing.ScanStatus.ERROR, context.source().internalPath(), entropy
+        dev.recipeeditor.core.importing.ScanStatus.ERROR, context.source().internalPath(), missingMixingSlots
+        ? "Mixing requires at least one input and one result." : entropy
         ? "Entropy requires a valid block or fluid input, a heat/cool mode, and a block, fluid or item drop output."
         : disassembly ? "Storage Cell Disassembly requires an exact cell item and at least one valid recovered item stack."
         : type.equals(ModdedRecipeSchema.CHARGER) ? "Charger requires an ingredient and a valid result stack."
@@ -208,7 +213,8 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
       int slot = 0;
       for (final var node : nodes) {
         final String label = field.key() + " " + (++slot);
-        final var prepared = slot(disassembly || craftingUnit ? namespacedItem(node) : node, field.kind(),
+        final var declared = type.displayId().startsWith("create:") ? createKind(field, node) : field.kind();
+        final var prepared = slot(disassembly || craftingUnit ? namespacedItem(node) : node, declared,
             schema != null, label);
         if (prepared.isEmpty()) continue;
         final var parsed = prepared.get();
@@ -300,11 +306,27 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
         description, slot.badge(), percent);
   }
 
+  private SlotKind createKind(final Field field, final JsonNode node) {
+    if (node.has("fluid") || node.path("tag").isTextual() && node.path("type").asText().equals("neoforge:tag")
+        || field.direction() == Direction.OUTPUT && node.path("id").isTextual() && node.path("amount").isIntegralNumber())
+      return SlotKind.FLUID;
+    if (node.path("type").asText().equals("neoforge:block_tag")) return SlotKind.BLOCK;
+    return field.kind();
+  }
+
   private Optional<Slot> slot(final JsonNode raw, final SlotKind declared, final boolean known, final String role) {
     if (raw == null || raw.isMissingNode() || raw.isNull()) return Optional.empty();
-    if (raw.isArray() || raw.path("type").asText().equals("compound") && raw.path("ingredients").isArray()) {
+    if (raw.path("type").asText().equals("neoforge:difference")
+        && raw.has("base") && raw.has("subtracted") && declared == SlotKind.ITEM)
+      return Optional.of(new Slot(declared, role, raw.toString()));
+    final var branches = raw.isArray() ? raw : switch (raw.path("type").asText()) {
+      case "compound" -> raw.path("ingredients");
+      case "neoforge:compound" -> raw.path("children");
+      default -> com.fasterxml.jackson.databind.node.MissingNode.getInstance();
+    };
+    if (branches.isArray()) {
       final var alternatives = JsonNodeFactory.instance.arrayNode();
-      for (final var branch : raw.isArray() ? raw : raw.path("ingredients")) {
+      for (final var branch : branches) {
         final var option = slot(branch, declared, known, role);
         if (option.isEmpty()) return Optional.empty();
         try {
@@ -365,13 +387,17 @@ public final class MachineRecipeAdapter implements ModdedRecipeAdapter {
       if (!alternatives.isEmpty()) inputs.add(new IngredientDefinition.Alternatives(alternatives));
       return;
     }
+    if (json.path("type").asText().equals("neoforge:difference")) {
+      if (direction == Direction.INPUT) inputs.add(new IngredientDefinition.Custom("neoforge:difference", slot.rawJson()));
+      return;
+    }
     if (!json.isObject()) return;
     final String kind = slot.kind().name().toLowerCase(Locale.ROOT);
     final boolean tagged = json.has("tag");
     final var id = ResourceLocation.parse(json.get(tagged ? "tag" : kind).asText());
     final long amount = json.path("amount").asLong(1);
     final IngredientDefinition ingredient = slot.kind() == SlotKind.FLUID ? new IngredientDefinition.Fluid(id, tagged, amount, slot.rawJson()) :
-        tagged ? new IngredientDefinition.Tag(id) : slot.kind() == SlotKind.ITEM ? new IngredientDefinition.Item(id) : new IngredientDefinition.Custom(kind, slot.rawJson());
+        tagged && slot.kind() == SlotKind.ITEM ? new IngredientDefinition.Tag(id) : slot.kind() == SlotKind.ITEM ? new IngredientDefinition.Item(id) : new IngredientDefinition.Custom(kind, slot.rawJson());
     if (direction == Direction.INPUT) inputs.add(ingredient);
     if (direction == Direction.OUTPUT) {
       if (slot.kind() == SlotKind.ITEM && !tagged && amount <= Integer.MAX_VALUE)

@@ -115,6 +115,10 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   private Path snapshotFile;
   private boolean busy, closed;
 
+  boolean recipeValidationAvailable() {
+    return connection.recipeValidationAvailable();
+  }
+
   java.util.concurrent.CompletableFuture<String> validateRecipe(final RuntimeData.Snapshot snapshot, final String id, final String json) {
     return connection.validateRecipe(snapshot, id, json);
   }

@@ -1,0 +1,285 @@
+package dev.recipeeditor.ui;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
+import dev.recipeeditor.core.ResourceLocation;
+import dev.recipeeditor.recipeengine.RecipeMachineLayout;
+import dev.recipeeditor.recipeengine.RecipeMachineLayout.Direction;
+import dev.recipeeditor.recipeengine.RecipeMachineLayout.SlotKind;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+
+/** Describes proven JSON addresses and inferred roles without selecting a mod serializer. */
+final class InferredRecipeSlots {
+  Optional<RecipeMachineLayout> layout(final String raw) {
+    try {
+      final var root = JsonParser.parseString(raw).getAsJsonObject();
+      return layout(find(!root.has("type") && root.get("codecPayload") instanceof JsonObject payload ? payload : root));
+    } catch (com.google.gson.JsonParseException | IllegalStateException invalid) {
+      return Optional.empty();
+    }
+  }
+  record Step(String key, int index) {
+    JsonElement get(final JsonElement node) {
+      return key == null ? node.getAsJsonArray().get(index) : node.getAsJsonObject().get(key);
+    }
+  }
+
+  record Slot(String group, int index, List<Step> address, List<Step> valueAddress, List<Step> amountAddress,
+              Direction role, SlotKind kind,
+              String referenceKey, String amountKey, JsonElement display) {
+    boolean editable() {
+      return !referenceKey.isEmpty();
+    }
+
+    ResourceLocation reference() {
+      final String key = referenceKey.equals("id") ? kind.name().toLowerCase(Locale.ROOT) : referenceKey;
+      return ResourceLocation.parse(display.getAsJsonObject().get(key).getAsString());
+    }
+
+    int amount() {
+      return amountKey.isEmpty() ? 1 : display.getAsJsonObject().get(amountKey.equals("millibuckets") ? "amount" : amountKey).getAsInt();
+    }
+
+    String pointer() {
+      return pointer(address);
+    }
+
+    String valuePointer() {
+      return pointer(valueAddress);
+    }
+
+    private String pointer(final List<Step> path) {
+      return path.stream().map(step -> "/" + (step.key() == null ? step.index()
+          : step.key().replace("~", "~0").replace("/", "~1"))).collect(java.util.stream.Collectors.joining());
+    }
+
+    boolean allowsTag() {
+      return referenceKey.equals("tag") || referenceKey.equals("item") && role == Direction.INPUT
+          && !display.getAsJsonObject().has("type") && !display.getAsJsonObject().has("components")
+          && !display.getAsJsonObject().has("nbt") && !display.getAsJsonObject().has("nbtSnbt");
+    }
+
+    String replace(final String raw, final ResourceLocation id, final int amount, final boolean tag) {
+      if (!editable() || tag && !allowsTag() || !tag && referenceKey.equals("tag"))
+        throw new IllegalArgumentException("Unsupported reference change");
+      final var root = JsonParser.parseString(raw);
+      final var object = locate(root, valueAddress);
+      if (tag && !referenceKey.equals("tag")) object.remove(referenceKey);
+      object.addProperty(tag ? "tag" : referenceKey, id.toString());
+      if (!amountKey.isEmpty()) locate(root, amountAddress).addProperty(amountKey, amount);
+      return root.toString();
+    }
+
+    private JsonObject locate(final JsonElement root, final List<Step> path) {
+      JsonElement value = root;
+      for (final var step : path) value = step.get(value);
+      return value.getAsJsonObject();
+    }
+  }
+
+  private record Field(Direction role, SlotKind kind) {}
+
+  List<Slot> find(final JsonObject root) {
+    final var result = new ArrayList<Slot>();
+    root.entrySet().forEach(entry -> {
+      final var field = field(entry.getKey());
+      if (field == null) return;
+      final var path = List.of(new Step(entry.getKey(), -1));
+      if (entry.getKey().equals("key") && root.get("pattern") instanceof JsonArray
+          && entry.getValue() instanceof JsonObject symbols) {
+        int index = 0;
+        for (final var symbol : symbols.entrySet())
+          add(result, entry.getKey(), index++, child(path, new Step(symbol.getKey(), -1)), field, symbol.getValue(), false);
+      } else if (entry.getValue() instanceof JsonArray entries) {
+        for (int i = 0; i < entries.size() && i < 256; i++)
+          add(result, entry.getKey(), i, child(path, new Step(null, i)), field, entries.get(i), true);
+      } else {
+        if (!(entry.getValue() instanceof JsonObject map) || !addRoleGroups(result, entry.getKey(), path, field, map))
+          add(result, entry.getKey(), 0, path, field, entry.getValue(), true);
+      }
+    });
+    return List.copyOf(result);
+  }
+
+  private boolean addRoleGroups(final List<Slot> slots, final String role, final List<Step> path,
+                                final Field field, final JsonObject map) {
+    boolean found = false;
+    for (final var channel : map.entrySet()) {
+      final String key = channel.getKey();
+      final SlotKind kind = switch (key.substring(key.lastIndexOf(':') + 1)) {
+        case "item" -> SlotKind.ITEM;
+        case "fluid" -> SlotKind.FLUID;
+        case "block" -> SlotKind.BLOCK;
+        default -> null;
+      };
+      if (kind == null || field.kind() != null && kind != field.kind() || !(channel.getValue() instanceof JsonArray entries)) continue;
+      final var channelPath = child(path, new Step(key, -1));
+      final String group = role + " · " + key;
+      for (int index = 0; index < entries.size() && index < 256; index++) {
+        if (!(entries.get(index) instanceof JsonObject wrapper) || !wrapper.has("content")) continue;
+        found = true;
+        final var outer = child(channelPath, new Step(null, index));
+        final var contentPath = child(outer, new Step("content", -1));
+        final var content = wrapper.get("content");
+        if (!(content instanceof JsonObject body) || !body.has("ingredient")) {
+          add(slots, group, index, outer, contentPath, new Field(field.role(), kind), content, false);
+          continue;
+        }
+        final var inner = child(contentPath, new Step("ingredient", -1));
+        final var inferred = new ArrayList<Slot>();
+        add(inferred, group, index, outer, inner, new Field(field.role(), kind), body.get("ingredient"), false);
+        final String amount = kind == SlotKind.FLUID ? "amount" : "count";
+        for (final var slot : inferred) {
+          if (slot.editable() && body.has(amount) && editableAmount(body.get(amount))) {
+            final var display = slot.display().getAsJsonObject().deepCopy();
+            display.add(amount, body.get(amount).deepCopy());
+            slots.add(new Slot(group, index, outer, slot.valueAddress(), contentPath, field.role(), kind,
+                slot.referenceKey(), amount, display));
+          } else slots.add(slot);
+        }
+      }
+    }
+    return found;
+  }
+
+  Optional<RecipeMachineLayout> layout(final List<Slot> slots) {
+    if (slots.isEmpty()) return Optional.empty();
+    final var grouped = new LinkedHashMap<String, List<Slot>>();
+    for (final var slot : slots) grouped.computeIfAbsent(slot.group(), ignored -> new ArrayList<>()).add(slot);
+    final var groups = grouped.entrySet().stream().map(entry -> new RecipeMachineLayout.Group(entry.getKey(),
+        entry.getValue().getFirst().role(), entry.getValue().stream().map(slot -> new RecipeMachineLayout.Slot(
+            slot.kind(), slot.group() + " " + (slot.index() + 1), slot.display().toString(), slot.index(),
+            isComposite(slot.display()) ? "Compound ingredient · read-only" : "", "")).toList())).toList();
+    return Optional.of(new RecipeMachineLayout(RecipeMachineLayout.Style.LINEAR, groups, Map.of(), Optional.empty()));
+  }
+
+  private void add(final List<Slot> slots, final String group, final int index, final List<Step> path,
+                   final Field field, final JsonElement value, final boolean unwrap) {
+    add(slots, group, index, path, path, field, value, unwrap);
+  }
+
+  private void add(final List<Slot> slots, final String group, final int index, final List<Step> address,
+                   final List<Step> path, final Field field, final JsonElement value, final boolean unwrap) {
+    if (path.size() > 8) return;
+    if (value instanceof JsonArray choices) {
+      final var alternatives = new ArrayList<Slot>();
+      for (int i = 0; i < choices.size() && i < 256; i++)
+        add(alternatives, group, index, address, child(path, new Step(null, i)), field, choices.get(i), false);
+      if (alternatives.size() == 1 && choices.size() == 1) slots.add(alternatives.getFirst());
+      else if (!alternatives.isEmpty() && alternatives.size() == choices.size()) {
+        final var kind = alternatives.getFirst().kind();
+        if (alternatives.stream().allMatch(slot -> slot.kind() == kind)) {
+          final var display = new JsonArray();
+          alternatives.forEach(slot -> display.add(slot.display()));
+          slots.add(new Slot(group, index, address, path, path, field.role(), kind, "", "", display));
+        }
+      }
+      return;
+    }
+    if (!(value instanceof JsonObject object)) return;
+    if (isComposite(object)) {
+      final var kind = field.kind() == null ? SlotKind.ITEM : field.kind();
+      slots.add(new Slot(group, index, address, path, path, field.role(), kind, "", "", object.deepCopy()));
+      return;
+    }
+    final var keys = List.of("item", "fluid", "block", "tag", "id").stream().filter(object::has).toList();
+    if (keys.isEmpty() && unwrap && object.get("ingredient") instanceof JsonObject ingredient) {
+      final var hint = object.has("millibuckets") ? new Field(field.role(), SlotKind.FLUID) : field;
+      add(slots, group, index, address, child(path, new Step("ingredient", -1)), hint, ingredient, false);
+      return;
+    }
+    if (keys.size() != 1) return;
+    final String key = keys.getFirst();
+    if (key.equals("item") && object.get(key) instanceof JsonObject stack && field.role() == Direction.OUTPUT) {
+      add(slots, group, index, address, child(path, new Step("item", -1)), new Field(field.role(), SlotKind.ITEM), stack, false);
+      return;
+    }
+    if (!(object.get(key) instanceof JsonPrimitive reference) || !reference.isString()) return;
+    try {
+      ResourceLocation.parse(reference.getAsString());
+    } catch (IllegalArgumentException invalid) {
+      return;
+    }
+    final String type = object.get("type") instanceof JsonPrimitive discriminator ? discriminator.getAsString() : "";
+    final boolean fluidEvidence = type.equals("neoforge:tag") || type.equals("neoforge:single")
+        || object.has("millibuckets") || field.kind() == SlotKind.FLUID
+        || group.equals("results") && key.equals("id") && object.has("amount");
+    if ((key.equals("id") || key.equals("tag")) && object.has("amount") && !fluidEvidence) return;
+    final var kind = switch (key) {
+      case "item" -> SlotKind.ITEM;
+      case "fluid" -> SlotKind.FLUID;
+      case "block" -> SlotKind.BLOCK;
+      default -> field.kind() != null ? field.kind() : type.equals("neoforge:block_tag") ? SlotKind.BLOCK
+          : fluidEvidence ? SlotKind.FLUID : SlotKind.ITEM;
+    };
+    if (field.kind() != null && field.kind() != kind) return;
+    final String amountKey = kind == SlotKind.FLUID ? object.has("millibuckets") ? "millibuckets" : "amount" : "count";
+    if (object.has(amountKey) && !positiveInteger(object.get(amountKey))) return;
+    final var display = object.deepCopy();
+    if (key.equals("id")) {
+      display.add(kind.name().toLowerCase(Locale.ROOT), display.remove(key));
+    }
+    if (amountKey.equals("millibuckets")) display.add("amount", display.remove(amountKey));
+    final boolean amountEditable = object.has(amountKey) && editableAmount(object.get(amountKey));
+    slots.add(new Slot(group, index, address, path, path, field.role(), kind, key, amountEditable ? amountKey : "", display));
+  }
+
+  static boolean isComposite(final JsonElement value) {
+    if (!(value instanceof JsonObject object) || !(object.get("type") instanceof JsonPrimitive type)) return false;
+    return switch (type.getAsString()) {
+      case "neoforge:intersection", "neoforge:compound" -> object.get("children") instanceof JsonArray children && !children.isEmpty();
+      case "neoforge:difference" -> object.has("base") && object.has("subtracted");
+      case "neoforge:components" -> object.has("items") && object.get("components") instanceof JsonObject;
+      default -> false;
+    };
+  }
+
+  static boolean containsCompositeSelector(final JsonElement value) {
+    if (isComposite(value)) return true;
+    if (!(value instanceof JsonObject object)) return false;
+    final var content = object.get("content");
+    if (isComposite(content) || content instanceof JsonObject wrapper && isComposite(wrapper.get("ingredient"))) return true;
+    return isComposite(object.get("ingredient")) || isComposite(object.get("item"));
+  }
+
+  private boolean editableAmount(final JsonElement value) {
+    return positiveInteger(value) && value.getAsBigDecimal().compareTo(java.math.BigDecimal.valueOf(1_000_000)) <= 0;
+  }
+
+  private boolean positiveInteger(final JsonElement value) {
+    if (!(value instanceof JsonPrimitive primitive) || !primitive.isNumber()) return false;
+    final var decimal = primitive.getAsBigDecimal().stripTrailingZeros();
+    return decimal.signum() > 0 && decimal.scale() <= 0;
+  }
+
+  private List<Step> child(final List<Step> path, final Step step) {
+    final var address = new ArrayList<>(path);
+    address.add(step);
+    return List.copyOf(address);
+  }
+
+  private Field field(final String name) {
+    final String key = name.replace("_", "").toLowerCase(Locale.ROOT);
+    return switch (key) {
+      case "input", "inputs", "ingredient", "ingredients", "iteminput", "iteminputs", "key" ->
+          new Field(Direction.INPUT, null);
+      case "output", "outputs", "result", "results", "mainoutput", "secondaryoutput", "itemoutput", "itemoutputs" ->
+          new Field(Direction.OUTPUT, null);
+      case "tickinputs" -> new Field(Direction.INPUT, null);
+      case "tickoutputs" -> new Field(Direction.OUTPUT, null);
+      case "catalyst", "catalysts", "tool", "tools" -> new Field(Direction.AUXILIARY, null);
+      case "inputfluid", "inputfluids", "fluidinput", "fluidinputs" -> new Field(Direction.INPUT, SlotKind.FLUID);
+      case "outputfluid", "outputfluids", "fluidoutput", "fluidoutputs" -> new Field(Direction.OUTPUT, SlotKind.FLUID);
+      default -> null;
+    };
+  }
+}

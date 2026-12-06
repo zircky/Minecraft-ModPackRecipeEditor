@@ -464,11 +464,14 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
     return result.orTimeout(8, TimeUnit.SECONDS);
   }
 
+  public boolean recipeValidationAvailable() {
+    return status == CompanionConnectionStatus.CONNECTED && capabilityIds.contains("recipe-validation-v1");
+  }
+
   public CompletableFuture<String> validateRecipe(final Snapshot snapshot, final String id, final String json) {
     final long revision = connectionRevision.get();
     return CompletableFuture.supplyAsync(() -> {
-      if (revision != connectionRevision.get() || status != CompanionConnectionStatus.CONNECTED
-          || !capabilityIds.contains("recipe-validation-v1"))
+      if (revision != connectionRevision.get() || !recipeValidationAvailable())
         return "Connect and synchronize with a Companion that supports recipe validation";
       try {
         if (!Path.of(snapshot.environment().sourceInstance()).toRealPath().equals(previewInstance))

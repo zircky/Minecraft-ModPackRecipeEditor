@@ -359,10 +359,17 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   private List<dev.recipeeditor.companionclient.RecipeTypeRegistry.Descriptor> registeredTypes = List.of();
   private dev.recipeeditor.core.importing.ModpackDefinition creationPack;
   private java.util.function.BiFunction<String, String, java.util.concurrent.CompletableFuture<String>> dynamicValidation;
+  private java.util.function.BooleanSupplier dynamicValidationAvailable = () -> false;
+  private SlotCapabilityChecks inferredCapabilities = new SlotCapabilityChecks();
+  private String inferredModsHash = "";
   private Map<String, DynamicRecipeSchemas.Example> dynamicTemplates = Map.of();
 
-  void dynamicValidation(final java.util.function.BiFunction<String, String, java.util.concurrent.CompletableFuture<String>> validation) {
+  void dynamicValidation(final java.util.function.BiFunction<String, String, java.util.concurrent.CompletableFuture<String>> validation,
+                         final java.util.function.BooleanSupplier available, final String modsHash) {
     dynamicValidation = validation;
+    dynamicValidationAvailable = available;
+    inferredCapabilities = new SlotCapabilityChecks();
+    inferredModsHash = modsHash;
   }
 
   private boolean dynamicRecipe(final RecipeDefinition recipe) {
@@ -487,7 +494,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
                          final java.util.function.Consumer<RecipeEditorSidebar> action) {
     if (closed || runtimePreparing || !allowLeaveDraft()) return;
     final var next = new RecipeEditorSidebar(editorDiscovery, editor, tasks, session, creating, integration);
-    next.dynamicValidation(dynamicValidation);
+    next.dynamicValidation(dynamicValidation, dynamicValidationAvailable, inferredCapabilities, inferredModsHash);
     next.machines(machines);
     next.worldRegistry(worldRegistry);
     next.language(language.getValue());
@@ -1254,6 +1261,12 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         current != null && current.supported() ? current : new CreationType(id, "Runtime", example.json(),
             "Template: " + example.recipeId() + ". " + example.evidence()
                 + " Review copied fields. Save requires validation in the synchronized game.")));
+    if (integration.minecraftVersion().equals("1.21.1")
+        && dynamic.containsKey(dev.recipeeditor.integrations.MachineRecipeAdapter.CREATE_MIXING)) {
+      final String mixing = dev.recipeeditor.integrations.MachineRecipeAdapter.CREATE_MIXING;
+      result.put(mixing, new CreationType(mixing, "Create", "{\"type\":\"create:mixing\",\"ingredients\":[],\"results\":[]}",
+          "Add inputs and outputs in the visual editor."));
+    }
     addNativeGregTechTemplates(result, nativeBases);
     final var gt8 = new dev.recipeeditor.integrations.gregtech.GregTech8Profile();
     if (gt8.matches(integration)) machines.stream().filter(this::supportsGt8Machine).forEach(machine -> {
@@ -1760,6 +1773,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         || observed != null && new GregTechRecipeVisualization().supports(observed.runtime());
     final var machine = machines.stream().filter(row -> row.id().toString().equals(recipe.type().displayId())).findFirst();
     final var viewed = visualDefinition(recipe, gregTech, machine);
+    final boolean nativeMachineLayout = gregTech && viewed.layout().machine().isPresent();
     final var machineName = label(gregTech ? "Machine: " + presentation.machine() : "Type: " + presentation.type() + " · " + presentation.machine());
     machineName.setTooltip(new Tooltip(recipe.type().displayId()));
     final String quantity = gregTech ? presentation.previewOutput().map(out -> out.kind() == dev.recipeeditor.registry.ResourceKind.FLUID
@@ -1799,15 +1813,19 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
             (role, index) -> edit(recipe, draft -> draft.clearInput(role, index)),
             () -> edit(recipe, RecipeEditorSidebar::chooseOutput)) : null;
         final Runnable render = () -> {
-          final var rendered = gregTech
+          final var rendered = nativeMachineLayout
               ? machine.map(value -> new GregTechMachineSlots().apply(layout.get(), value)).orElse(layout.get())
               : layout.get();
           final var view = new RecipeLayoutRenderer(rendered, editorDiscovery, textures, scale.getValue(), language.getValue(),
               editable ? RecipeLayoutRenderer.Mode.EDITOR : RecipeLayoutRenderer.Mode.VIEWER, actions, presentation.machine(),
               pagination(table.getSelectionModel().getSelectedItem()).orElse(null));
           view.resourceNavigation(resourceNavigation);
-          if (editableMachine) RecipeEditorSidebar.configureMachineSlots(view, machine.orElseThrow(), recipe.rawJson(),
+          if (editableMachine && nativeMachineLayout) RecipeEditorSidebar.configureMachineSlots(view, machine.orElseThrow(), recipe.rawJson(),
               (slot, clear) -> edit(recipe, draft -> draft.editMachineSlot(slot, clear)));
+          if (canEdit(recipe) && dynamicRecipe(recipe) && integration.minecraftVersion().equals("1.21.1")
+              && recipe.type().displayId().equals(dev.recipeeditor.integrations.MachineRecipeAdapter.CREATE_MIXING))
+            new DynamicRecipeEditor().configureMixing(view, com.google.gson.JsonParser.parseString(recipe.rawJson()).getAsJsonObject(),
+                (group, index, kind, slot) -> edit(recipe, draft -> draft.chooseMixingSlot(group, index, kind)), null);
           if (canEdit(recipe)) dev.recipeeditor.integrations.ModdedRecipeSchema.editable(recipe, integration)
               .ifPresent(schema -> RecipeEditorSidebar.configureSchemaSlots(view, schema,
                   (group, index) -> edit(recipe, draft -> draft.chooseSchemaSlot(schema, group, index)),

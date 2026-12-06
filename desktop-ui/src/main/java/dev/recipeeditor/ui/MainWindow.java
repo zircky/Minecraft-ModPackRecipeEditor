@@ -806,7 +806,8 @@ public final class MainWindow {
       materials = new MaterialsBrowserView(unified, textures, this::forForm);
       mountedResources.ifPresent(this::select);
       recipes.runtimeRegistries(merged.worldRegistry(), merged.recipeTypes());
-      recipes.dynamicValidation((id, raw) -> runtime.validateRecipe(snapshot, id, raw));
+      recipes.dynamicValidation((id, raw) -> runtime.validateRecipe(snapshot, id, raw), runtime::recipeValidationAvailable,
+          merged.fingerprint());
       recipes.runtime(merged.catalog(), unified, merged.machines(), merged.names());
       performance.info("Runtime recipe catalog mounted: recipes={}, preparationMs={}", snapshot.recipes().size(),
           java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - preparationStarted));

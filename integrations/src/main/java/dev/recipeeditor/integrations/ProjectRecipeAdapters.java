@@ -19,7 +19,7 @@ public final class ProjectRecipeAdapters {
     final var adapters = new java.util.ArrayList<>(modern());
     adapters.add(new MachineRecipeAdapter(java.util.Set.of(ModdedRecipeSchema.INSCRIBER, ModdedRecipeSchema.CHARGER,
         ModdedRecipeSchema.CRAFTING_UNIT_TRANSFORM, EntropyRecipeSchema.TYPE,
-        StorageCellDisassemblySchema.TYPE)));
+        StorageCellDisassemblySchema.TYPE, MachineRecipeAdapter.CREATE_MIXING)));
     return new ModdedRecipeAdapterRegistry(adapters);
   }
 

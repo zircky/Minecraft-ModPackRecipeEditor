@@ -27,9 +27,19 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
   private final dev.recipeeditor.recipeengine.editor.DynamicRecipeSource dynamicSource =
       new dev.recipeeditor.recipeengine.editor.DynamicRecipeSource();
   private java.util.function.BiFunction<String, String, java.util.concurrent.CompletableFuture<String>> dynamicValidation;
+  private java.util.function.BooleanSupplier dynamicValidationAvailable = () -> false;
+  private final Set<String> rejectedInferredSlots = new HashSet<>();
+  private SlotCapabilityChecks inferredCapabilities;
+  private String inferredModsHash = "";
+  private boolean checkingInferredSlot;
 
-  void dynamicValidation(final java.util.function.BiFunction<String, String, java.util.concurrent.CompletableFuture<String>> validation) {
+  void dynamicValidation(final java.util.function.BiFunction<String, String, java.util.concurrent.CompletableFuture<String>> validation,
+                         final java.util.function.BooleanSupplier available, final SlotCapabilityChecks checks,
+                         final String modsHash) {
     dynamicValidation = validation;
+    dynamicValidationAvailable = available;
+    inferredCapabilities = checks;
+    inferredModsHash = modsHash;
   }
   private final dev.recipeeditor.integrations.api.IntegrationContext integration;
   private final RecipeEditorProvider modEditor = new GregTechRecipeEditorProvider();
@@ -376,8 +386,14 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       return;
     }
     if (dynamicSource.isDraft(session.source())) {
-      visual.getChildren().add(new DynamicRecipeEditor().create(value.validation().recipe(),
-          discovery, textures, slotSize, language, this::patch));
+      final var dynamic = new DynamicRecipeEditor();
+      visual.getChildren().add(componentStack && value.type().equals(dev.recipeeditor.integrations.MachineRecipeAdapter.CREATE_MIXING)
+          ? dynamic.createMixing(value.validation().recipe(), discovery, textures, slotSize, language, this::patch)
+          : dynamic.create(value.validation().recipe(), discovery, textures, slotSize, language, this::patch,
+              slot -> dynamicValidationAvailable.getAsBoolean() && !rejectedInferredSlots.contains(slot.pointer())
+                  ? inferredCapabilities.available(inferredModsHash, value.validation().recipe(),
+                      slot, discovery, dynamicValidation)
+                  : java.util.concurrent.CompletableFuture.completedFuture(Set.of()), this::validateInferredSlot));
       return;
     }
     if (!value.visualSupported()) {
@@ -534,6 +550,11 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     patch(text -> schema.entropy() ? schema.replaceEntropySlot(text,
         dev.recipeeditor.integrations.EntropyRecipeSchema.Slot.forGroup(group).orElseThrow(), index, null, 0)
         : schema.replaceInscriberInput(text, group, null));
+  }
+
+  void chooseMixingSlot(final String group, final int index, final ResourceKind kind) {
+    final var data = com.google.gson.JsonParser.parseString(raw.getText()).getAsJsonObject();
+    new DynamicRecipeEditor().pickMixing(this, data, group, index, kind, discovery, language, this::patch);
   }
 
   void chooseSchemaSlot(final dev.recipeeditor.integrations.ModdedRecipeSchema schema, final String group, final int index) {
@@ -933,6 +954,36 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
 
   private String brief(final String value) {
     return value.length() > 180 ? value.substring(0, 180) + "... (full value in Raw JSON)" : value;
+  }
+
+  private void validateInferredSlot(final InferredRecipeSlots.Slot slot, final java.util.function.UnaryOperator<String> work) {
+    if (!dynamicValidationAvailable.getAsBoolean() || checkingInferredSlot || rejectedInferredSlots.contains(slot.pointer())) return;
+    final var validation = dynamicValidation;
+    final String recipeId = session.id().toString();
+    final String current = raw.getText();
+    final long revision = session.revision();
+    checkingInferredSlot = true;
+    tasks.submit(() -> {
+      final String replacement = work.apply(current);
+      if (new RecipeDiffService().compare(current, replacement).isEmpty()) return Map.entry(current, "");
+      final String diagnostic = validation.apply(recipeId, replacement)
+          .orTimeout(10, java.util.concurrent.TimeUnit.SECONDS).join();
+      return Map.entry(replacement, diagnostic);
+    }, result -> {
+      checkingInferredSlot = false;
+      if (!alive || revision != session.revision() || !raw.getText().equals(current)) return;
+      if (result.getValue().isEmpty()) raw.setText(result.getKey());
+      else {
+        final boolean available = dynamicValidationAvailable.getAsBoolean();
+        if (available) rejectedInferredSlots.add(slot.pointer());
+        if (preview != null) render(preview);
+        notifications.show(NotificationBanner.Kind.ERROR, (available ? "Slot is read-only after validation: "
+            : "Runtime validation unavailable: ") + result.getValue());
+      }
+    }, error -> {
+      checkingInferredSlot = false;
+      if (alive) issues.setText(Objects.toString(error.getMessage(), "Runtime validation unavailable"));
+    });
   }
 
   private void patch(final java.util.function.UnaryOperator<String> work) {

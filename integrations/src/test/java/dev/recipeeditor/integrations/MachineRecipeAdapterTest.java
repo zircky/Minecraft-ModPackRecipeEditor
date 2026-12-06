@@ -65,6 +65,35 @@ final class MachineRecipeAdapterTest {
   }
 
   @Test
+  void farmerDelightSelectorsStayInOneSlotAtTheOriginalIndex() {
+    final var recipe = parse("farmersdelight:cooking", """
+        {"ingredients":[{"tag":"c:bones"},{"type":"neoforge:compound","children":[
+          {"item":"minecraft:glow_berries"},{"tag":"c:mushrooms"}]},
+          {"type":"neoforge:difference","base":{"tag":"c:foods/vegetable"},
+          "subtracted":{"item":"minecraft:melon_slice"}}],"result":{"id":"farmersdelight:bone_broth"}}
+        """);
+    final var input = recipe.layout().machine().orElseThrow().groups().getFirst();
+    assertEquals(3, input.slots().size());
+    assertEquals(1, input.slots().get(1).recipeIndex());
+    assertEquals(dev.recipeeditor.recipeengine.RecipeSlotContent.Kind.ALTERNATIVES,
+        dev.recipeeditor.recipeengine.RecipeSlotContent.parse(input.slots().get(1).rawJson()).kind());
+    assertEquals(2, input.slots().getLast().recipeIndex());
+    assertEquals(dev.recipeeditor.recipeengine.RecipeSlotContent.Kind.DIFFERENCE,
+        dev.recipeeditor.recipeengine.RecipeSlotContent.parse(input.slots().getLast().rawJson()).kind());
+  }
+
+  @Test
+  void createCompactingDoesNotClassifyNeoForgeFluidSelectorAsItem() {
+    final var recipe = parse("create:compacting", """
+        {"ingredients":[{"type":"neoforge:tag","amount":100,"tag":"c:honey"}],
+         "results":[{"id":"minecraft:honey_block"}]}
+        """);
+    final var groups = recipe.layout().machine().orElseThrow().groups();
+    assertEquals(SlotKind.FLUID, groups.getFirst().slots().getFirst().kind());
+    assertEquals(SlotKind.ITEM, groups.getLast().slots().getFirst().kind());
+  }
+
+  @Test
   void explicitChemicalAndStageEvidenceDoesNotInferUnknownRegistry() {
     final var layout = adapter.generic("""
         {"stages":[{"inputs":[{"chemical":"test:oxygen","amount":2}],"outputs":[{"item":"minecraft:stone"}]}],

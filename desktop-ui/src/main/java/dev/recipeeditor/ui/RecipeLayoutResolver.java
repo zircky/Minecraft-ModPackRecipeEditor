@@ -58,6 +58,9 @@ public final class RecipeLayoutResolver {
     }
     final var layout = vanilla.find(type);
     if (layout.isEmpty()) {
+      final var inferred = new InferredRecipeSlots().layout(recipe.rawJson());
+      if (inferred.isPresent()) return Optional.of(new RecipeLayoutModel(type, RecipeLayoutProvider.Kind.PROCESSING,
+          List.of(), RecipeSlotContent.parse(""), false, Map.of(), inferred));
       final var semantic = new SemanticRecipeLayout().resolve(recipe);
       if (semantic.isPresent() || type.startsWith("gtceu:")) return semantic;
       return machineSchemas.generic(recipe.rawJson())
