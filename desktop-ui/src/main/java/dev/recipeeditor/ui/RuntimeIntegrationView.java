@@ -67,6 +67,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   private final SnapshotLifecycle lifecycle = new SnapshotLifecycle(store);
   private final RecipeTypeCatalogView recipeTypes = new RecipeTypeCatalogView();
   private final Button offline = new Button("Open Cached Snapshot");
+  private final Button retryViewer = new Button("Retry Recipe Viewers");
   private final Button refreshGregTech = new Button("Refresh GregTech Data");
   private final Button installCompanion = new Button("Install Companion");
   private final Button remoteCompanion = new Button("Companion Unavailable");
@@ -161,6 +162,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     disconnect.setOnAction(e -> connection.disconnect());
     cancel.setOnAction(e -> connection.cancelSynchronization());
     sync.setOnAction(e -> synchronize());
+    retryViewer.setOnAction(e -> retryViewer());
     view.setDisable(true);
     view.setOnAction(e -> showSnapshot());
     load.setOnAction(e -> openPortableSnapshot());
@@ -175,7 +177,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     sceneProperty().addListener((obs, before, scene) -> monitorInstallation());
     installCompanion.setOnAction(event -> installBundledCompanion());
     remoteCompanion.setOnAction(event -> downloadCompanion());
-    final var actions = new FlowPane(installCompanion, connect, disconnect, sync, refreshGregTech, cancel, load, offline, view);
+    final var actions = new FlowPane(installCompanion, connect, disconnect, sync, retryViewer, refreshGregTech, cancel, load, offline, view);
     actions.getStyleClass().add("filter-row");
     final var top = new VBox(new Label("Runtime connection · read only / localhost"), bundledCompanion,
         new HBox(8, remoteVersion, fetchReleases, remoteCompanion), new HBox(10, session, browse),
@@ -889,22 +891,56 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         }, storage);
     fingerprint.thenCompose(before -> {
           if (pack != selected) return CompletableFuture.failedFuture(new CancellationException("Project changed"));
-          return connection.synchronize(stage -> showProgress(selected, stage))
-              .thenApplyAsync(data -> saveCollected(selected, before, retainPreviewScope(before, previousFile, previous, data), handshake), storage);
+          return connection.synchronizeBase(stage -> showProgress(selected, stage))
+              .thenApplyAsync(data -> saveCollected(selected, before, retainPreviewScope(before, previousFile, previous, data), handshake), storage)
+              .thenApply(saved -> new CollectedBase(before, saved.getKey(), saved.getValue()));
         })
         .whenComplete((result, error) -> Platform.runLater(() -> {
           if (closed || pack != selected) return;
-          busy(false);
-          progress.setProgress(error == null ? 1 : 0);
           if (error != null) {
+            busy(false);
+            progress.setProgress(0);
             error(error);
             inspectSnapshot();
             return;
           }
-          if (selected != null) snapshotStatus.setText("Snapshot: AVAILABLE · " + result.getValue());
-          else
-            snapshotStatus.setText("Snapshot saved as portable evidence. Import a modpack for fingerprinted storage.");
-          accept(result.getKey(), result.getValue(), false);
+          accept(result.snapshot(), result.path(), false);
+          if (result.snapshot().viewerCollectionFailure().isPresent()) {
+            collectViewer(selected, result, handshake);
+          } else {
+            busy(false);
+            progress.setProgress(1);
+          }
+        }));
+  }
+
+  private record CollectedBase(ModpackFingerprint fingerprint, RuntimeData.Snapshot snapshot, Path path) {}
+
+  private void retryViewer() {
+    if (snapshot == null || !connection.canRetryViewer(snapshot)) return;
+    final var selected = pack;
+    final var path = snapshotFile;
+    final var key = selected == null ? null : new ModpackFingerprint(path.getParent().getFileName().toString());
+    busy(true);
+    collectViewer(selected, new CollectedBase(key, snapshot, path), companionHandshake());
+  }
+
+  private void collectViewer(final ModpackDefinition selected, final CollectedBase base, final CompanionHandshake handshake) {
+    progress.setProgress(-1);
+    connection.synchronizeViewer(base.snapshot(), stage -> showProgress(selected, stage))
+        .exceptionally(failure -> {
+          final var cause = failure instanceof CompletionException ? failure.getCause() : failure;
+          if (!(cause instanceof CancellationException)) throw new CompletionException(cause);
+          return base.snapshot().withViewerCollection(base.snapshot().recipes(), List.of(), "Recipe viewer collection cancelled");
+        }).thenApplyAsync(data -> {
+          if (pack != selected) throw new CancellationException("Project changed");
+          return saveCollected(selected, base.fingerprint(), data, handshake);
+        }, storage).whenComplete((saved, failure) -> Platform.runLater(() -> {
+          if (closed || pack != selected) return;
+          if (failure == null) accept(saved.getKey(), saved.getValue(), false);
+          else error(failure);
+          busy(false);
+          progress.setProgress(1);
         }));
   }
 
@@ -1024,6 +1060,8 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         && data.registries().stream().noneMatch(row -> "GTCEU".equals(row.metadata().get("gt.registry")));
     snapshot = data;
     snapshotFile = file;
+    snapshotStatus.setText(data.viewerCollectionFailure().map(reason -> "Snapshot: PARTIALLY_COLLECTED - " + reason)
+        .orElse("Snapshot: COLLECTED - " + file));
     status.setText(connection.status() + " — snapshot captured at " + data.environment().collectedAt()
         + (legacyGt ? " · GTCEu registry is legacy evidence" : ""));
     environment.setText(data.environment().minecraftVersion() + " / " + data.environment().loader() + " " + data.environment().loaderVersion() + " / Companion " + data.environment().companionVersion() + " / source: " + data.environment().sourceInstance());
@@ -1031,7 +1069,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     lastSync.setText((cached ? "Cached snapshot collected: " : "Last sync: ") + data.environment().collectedAt());
     registries.getItems().setAll(data.registries());
     diagnostics.setText(String.join("\n", data.diagnostics()) + "\nSnapshot: " + file + "\nRuntime confidence applies only to this environment/time. Original source JSON is not inferred.");
-    view.setDisable(false);
+    buttons();
     apply.accept(data, file);
   }
 
@@ -1080,11 +1118,16 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     collectors.forEach(button -> button.setDisable(collecting || reconnecting || busy ||
         !(button.getText().equals("Validate Preview Cache") ? previews.canValidate() : previews.canCollect()) || button.getText().equals("Refresh Localized Names") && !connection.itemLocalizationAvailable()));
     previewAvailability.setText("Item preview: " + previews.collectionBlocker().orElseGet(connection::previewUnavailableReason) + "\n" + connection.capabilitySummary());
-    view.setDisable(busy || snapshot == null);
+    view.setDisable(snapshot == null || busy && snapshot.viewerCollectionFailure().isEmpty());
     final var s = connection.status();
     connect.setDisable(busy || s == CompanionConnectionStatus.CONNECTING || s == CompanionConnectionStatus.SYNCHRONIZING);
     disconnect.setDisable(s == CompanionConnectionStatus.DISCONNECTED);
     sync.setDisable(busy || collecting || s != CompanionConnectionStatus.CONNECTED);
+    final boolean pendingViewer = snapshot != null && snapshot.viewerCollectionFailure().isPresent();
+    retryViewer.setVisible(pendingViewer);
+    retryViewer.setManaged(pendingViewer);
+    retryViewer.setDisable(busy || collecting || !pendingViewer || !connection.canRetryViewer(snapshot)
+        || pack != null && (snapshotFile == null || !snapshotFile.getFileName().toString().equals("snapshot.db")));
     cancel.setDisable(s != CompanionConnectionStatus.SYNCHRONIZING);
     load.setDisable(busy);
     offline.setDisable(busy || pack == null);

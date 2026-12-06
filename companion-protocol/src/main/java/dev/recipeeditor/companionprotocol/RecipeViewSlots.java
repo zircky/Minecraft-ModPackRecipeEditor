@@ -7,6 +7,7 @@ import java.util.Objects;
 public record RecipeViewSlots(Source source, String categoryId, String recipeId, List<Slot> slots) {
   public static final String CAPABILITY = "recipe-view-slots-v1";
   public static final String STAGED_CAPABILITY = "recipe-view-slots-stage-v1";
+  public static final String RETRY_CAPABILITY = "recipe-view-slots-retry-v1";
   public static final int MAX_VARIANTS = 256;
   public static final int MAX_SLOTS = 128;
 

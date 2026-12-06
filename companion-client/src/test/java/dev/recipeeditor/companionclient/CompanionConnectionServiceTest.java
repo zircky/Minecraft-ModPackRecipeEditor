@@ -214,6 +214,62 @@ final class CompanionConnectionServiceTest {
   }
 
   @Test
+  void viewerTimeoutPreservesSavedBaseAndCanRetryWithoutRecapturing() throws Exception {
+    final var entered = new CountDownLatch(1);
+    final var attempts = new java.util.concurrent.atomic.AtomicInteger();
+    final var captures = new java.util.concurrent.atomic.AtomicInteger();
+    final var stalled = new CompletableFuture<SnapshotProvider.RecipeViews>();
+    final var store = new SqliteSnapshotStore(source.resolve("cache"));
+    final var fingerprint = new ModpackFingerprint("a".repeat(64));
+    final var provider = new SnapshotProvider() {
+      public long generation() { return 1; }
+      public boolean ready() { return true; }
+      public java.util.List<String> datasetCapabilities() { return java.util.List.of(RecipeViewSlots.STAGED_CAPABILITY); }
+
+      public CompletableFuture<RuntimeData.Snapshot> capture(final String session,
+          final java.util.function.BooleanSupplier cancel, final java.util.function.Consumer<String> progress) {
+        captures.incrementAndGet();
+        return CompletableFuture.completedFuture(new RuntimeFixtures().snapshot(source, session, 1));
+      }
+
+      public CompletableFuture<RecipeViews> captureRecipeViews(final RuntimeData.Snapshot data,
+          final java.util.function.BooleanSupplier cancel, final java.util.function.Consumer<String> progress) {
+        if (attempts.incrementAndGet() == 1) {
+          entered.countDown();
+          return stalled;
+        }
+        return CompletableFuture.completedFuture(new RecipeViews(java.util.List.of(), java.util.List.of("viewer retried")));
+      }
+    };
+    try (final var server = new ReadOnlyCompanionServer(provider);
+         final var client = new CompanionConnectionService(java.time.Duration.ofSeconds(30),
+             CompanionRuntimeProfile.supported(), java.time.Duration.ofMillis(500))) {
+      server.start();
+      client.connect(server.credentials()).get(5, TimeUnit.SECONDS);
+      final var base = client.synchronizeBase(ignored -> {}).get(5, TimeUnit.SECONDS);
+      store.save(fingerprint, base);
+      assertEquals(0, attempts.get());
+      final var viewer = client.synchronizeViewer(base, ignored -> {});
+      assertTrue(entered.await(3, TimeUnit.SECONDS));
+      assertEquals(base.snapshotId(), store.loadLatest(fingerprint).orElseThrow().snapshotId());
+      assertTrue(store.loadLatest(fingerprint).orElseThrow().viewerCollectionFailure().isPresent());
+      final var partial = viewer.get(5, TimeUnit.SECONDS);
+      store.save(fingerprint, partial);
+      final var saved = store.loadLatest(fingerprint).orElseThrow();
+      assertTrue(saved.complete());
+      assertEquals(base.recipes(), saved.recipes());
+      assertEquals("Recipe viewer collection timed out", saved.viewerCollectionFailure().orElseThrow());
+      assertThrows(CancellationException.class, () -> stalled.get(3, TimeUnit.SECONDS));
+
+      final var retried = client.synchronizeViewer(saved, ignored -> {}).get(5, TimeUnit.SECONDS);
+      assertTrue(retried.viewerCollectionFailure().isEmpty());
+      assertTrue(retried.diagnostics().contains("viewer retried"));
+      assertEquals(1, captures.get());
+      assertEquals(2, attempts.get());
+    }
+  }
+
+  @Test
   void cancellationReleasesBlockedCollection() throws Exception {
     final var entered = new CountDownLatch(1);
     final var capture = new CompletableFuture<RuntimeData.Snapshot>();

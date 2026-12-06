@@ -27,6 +27,7 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
   private final ExecutorService acceptor = Executors.newSingleThreadExecutor(daemon("mre-accept"));
   private final ExecutorService reader = Executors.newSingleThreadExecutor(daemon("mre-read"));
   private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1), daemon("mre-send"));
+  private final AtomicReference<RuntimeData.Snapshot> latestBase = new AtomicReference<>();
   private final AtomicReference<Socket> active = new AtomicReference<>();
   private volatile boolean closed;
   private final int readTimeoutMillis;
@@ -196,7 +197,10 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
         final boolean includeMachines = request.messageType() == MessageType.GET_REGISTRIES
             && request.payload().keySet().equals(Set.of("includeGregTechMachines"))
             && new com.google.gson.JsonPrimitive(true).equals(request.payload().get("includeGregTechMachines"));
-        if (request.payload().size() != 0 && !includeMachines) {
+        final boolean verifyViewerBase = request.messageType() == MessageType.GET_RECIPE_VIEW_SLOTS
+            && request.payload().keySet().equals(Set.of("snapshotId"))
+            && request.payload().get("snapshotId") instanceof com.google.gson.JsonPrimitive id && id.isString();
+        if (request.payload().size() != 0 && !includeMachines && !verifyViewerBase) {
           error(codec, output, request, "INVALID_REQUEST", "Unsupported request options");
           continue;
         }
@@ -227,8 +231,15 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
               pending.set(null);
               if (!captured.complete()) throw new IOException("Collector returned partial snapshot");
               data = captured;
-              if (!scoped) snapshot.set(captured);
+              if (!scoped) {
+                snapshot.set(captured);
+                latestBase.set(provider.datasetCapabilities().contains(RecipeViewSlots.STAGED_CAPABILITY) ? captured : null);
+              }
+            } else if (data == null && verifyViewerBase) {
+              data = latestBase.get();
             }
+            if (verifyViewerBase && (data == null || !data.snapshotId().equals(ProtocolCodec.required(request.payload(), "snapshotId"))))
+              throw new IOException("The base snapshot is no longer available; collect all runtime data again");
             if (data == null) throw new IOException("Request registries first");
             if (!provider.ready() || provider.generation() != data.environment().generation())
               throw new IOException("Snapshot is stale after reload/world change; synchronize again");
@@ -261,6 +272,7 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
                 response = MessageType.MATERIAL_DATA;
               }
               case GET_RECIPE_VIEW_SLOTS -> {
+                snapshot.set(data);
                 final var stage = new AtomicReference<String>("Waiting for recipe viewers");
                 final var capture = provider.captureRecipeViews(data, cancelled::get, stage::set);
                 final var views = awaitCollection(capture, pending, cancelled, stage, codec, output, request);
@@ -351,6 +363,7 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
       if (previews.localizedNames()) ids.add("item-localization-v1");
     }
     if (provider.supportsGregTechRefresh()) ids.add("gtceu-refresh-v1");
+    if (ids.contains(RecipeViewSlots.STAGED_CAPABILITY)) ids.add(RecipeViewSlots.RETRY_CAPABILITY);
     payload.add("capabilities", ProtocolCodec.GSON.toJsonTree(ids));
     payload.add("environment", ProtocolCodec.GSON.toJsonTree(provider.connectionMetadata()));
     payload.addProperty("protocolVersion", credentials.protocolVersion());
@@ -385,6 +398,7 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
   @Override
   public void close() {
     closed = true;
+    latestBase.set(null);
     try {
       listener.close();
     } catch (IOException ignored) {

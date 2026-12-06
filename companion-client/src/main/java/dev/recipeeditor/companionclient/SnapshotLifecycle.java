@@ -53,7 +53,8 @@ public final class SnapshotLifecycle {
           && snapshot.registries().stream().noneMatch(row -> "GTCEU".equals(row.metadata().get("gt.registry"))))
         return new Inspection(SnapshotStatus.STALE,
             "The cached GTCEu registry predates verified type discovery. Use it as legacy evidence or refresh with the updated Companion.");
-      return new Inspection(SnapshotStatus.AVAILABLE, "A verified snapshot is stored locally.");
+      return new Inspection(SnapshotStatus.AVAILABLE, snapshot.viewerCollectionFailure()
+          .map(reason -> "PARTIALLY_COLLECTED - " + reason).orElse("A verified snapshot is stored locally."));
     } catch (SqliteSnapshotStore.IncompatibleSchema failure) {
       return new Inspection(SnapshotStatus.INCOMPATIBLE, failure.getMessage());
     } catch (IOException failure) {

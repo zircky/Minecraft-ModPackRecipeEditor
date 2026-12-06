@@ -72,6 +72,10 @@ public final class RuntimeData {
       diagnostics = List.copyOf(diagnostics);
     }
 
+    public boolean hasProperty(final String name) {
+      return properties.has(name);
+    }
+
     @Override
     public JsonObject properties() {
       return properties.deepCopy();
@@ -154,6 +158,23 @@ public final class RuntimeData {
       unique(tags.stream().map(t -> t.kind() + ":" + t.id()).toList());
       unique(recipes.stream().map(Recipe::id).toList());
       unique(mods.stream().map(Mod::id).toList());
+    }
+
+    private static final String VIEWER_PARTIAL = "PARTIALLY_COLLECTED - ";
+
+    public Optional<String> viewerCollectionFailure() {
+      return diagnostics.stream().filter(note -> note.startsWith(VIEWER_PARTIAL))
+          .map(note -> note.substring(VIEWER_PARTIAL.length())).findFirst();
+    }
+
+    public Snapshot withViewerCollection(final List<Recipe> updatedRecipes, final List<String> viewerDiagnostics,
+                                         final String failure) {
+      final var notes = new ArrayList<>(diagnostics);
+      notes.removeIf(note -> note.startsWith(VIEWER_PARTIAL));
+      notes.addAll(viewerDiagnostics);
+      if (!failure.isBlank()) notes.add(VIEWER_PARTIAL + failure);
+      return new Snapshot(schemaVersion, snapshotId, complete, environment,
+          registries, tags, updatedRecipes, mods, notes, materials);
     }
 
     public String previewScopeId() {
