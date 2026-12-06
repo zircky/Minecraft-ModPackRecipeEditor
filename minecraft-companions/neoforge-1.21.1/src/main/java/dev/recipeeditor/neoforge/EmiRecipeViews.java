@@ -46,7 +46,7 @@ final class EmiRecipeViews {
   }
 
   private Stream<RecipeViewerCapture.Candidate> entries() {
-    return ((List<?>) call(recipes, call(manager, null))).stream().map(recipe -> {
+    return List.copyOf((List<?>) call(recipes, call(manager, null))).stream().map(recipe -> {
       final String categoryName = call(categoryId, call(category, recipe)).toString();
       final String id = call(backing, recipe) instanceof RecipeHolder<?> holder ? holder.id().toString() : null;
       return new RecipeViewerCapture.Candidate(categoryName, id, () -> {

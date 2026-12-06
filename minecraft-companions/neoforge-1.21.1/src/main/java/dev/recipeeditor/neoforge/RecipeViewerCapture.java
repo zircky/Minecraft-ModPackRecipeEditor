@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -23,6 +24,8 @@ final class RecipeViewerCapture {
   }
 
   private static final Map<RecipeViewSlots.Source, Supplier<Stream<Candidate>>> sources = new ConcurrentHashMap<>();
+  private static final java.util.concurrent.Executor EMI_WORKER =
+      Executors.newSingleThreadExecutor(Thread.ofVirtual().name("mre-emi-snapshot").factory());
 
   static void register(final RecipeViewSlots.Source source, final Supplier<Stream<Candidate>> viewer) {
     sources.put(source, viewer);
@@ -69,10 +72,7 @@ final class RecipeViewerCapture {
     }
 
     void run() {
-      if (result.isDone() || query.cancelled().getAsBoolean() || level == null || client.level != level) {
-        result.complete(Result.EMPTY);
-        return;
-      }
+      if (stopped()) return;
       // Cheap unbacked display entries can be skipped in bulk, even at a low client frame rate.
       final long deadline = System.nanoTime() + 12_000_000;
       for (int i = 0; i < 2048 && System.nanoTime() < deadline; i++) {
@@ -89,9 +89,13 @@ final class RecipeViewerCapture {
             total = candidates.getExactSizeIfKnown();
             processed = 0;
             reportAt = 0;
+            if (source == RecipeViewSlots.Source.emi) {
+              // The baked list is acquired on the client thread. Its data getters do not build GUI layouts.
+              EMI_WORKER.execute(this::scanEmi);
+              return;
+            }
           } else {
-            result.complete(new Result(recipes, counts.entrySet().stream()
-                .map(e -> RecipeViewSlots.CAPABILITY + " " + e.getKey() + " = " + e.getValue()).toList()));
+            finish();
             return;
           }
         } catch (RuntimeException | LinkageError unavailable) {
@@ -99,11 +103,42 @@ final class RecipeViewerCapture {
           entries = Collections.emptyIterator();
         }
       }
-      if (System.nanoTime() >= reportAt) {
-        query.progress().accept(source + " recipe viewer slots: " + processed + (total < 0 ? " entries" : " / " + total));
-        reportAt = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(500);
-      }
+      report();
       CompletableFuture.delayedExecutor(5, TimeUnit.MILLISECONDS).execute(() -> client.execute(this::run));
+    }
+
+    private void scanEmi() {
+      try {
+        while (entries.hasNext()) {
+          if (stopped()) return;
+          add(entries.next());
+          processed++;
+          report();
+        }
+      } catch (RuntimeException | LinkageError unavailable) {
+        count("viewer unavailable during collection");
+      }
+      if (stopped()) return;
+      entries = Collections.emptyIterator();
+      if (viewers.hasNext()) client.execute(this::run);
+      else finish();
+    }
+
+    private boolean stopped() {
+      if (!result.isDone() && !query.cancelled().getAsBoolean() && level != null && client.level == level) return false;
+      result.complete(Result.EMPTY);
+      return true;
+    }
+
+    private void report() {
+      if (System.nanoTime() < reportAt) return;
+      query.progress().accept(source + " recipe viewer slots: " + processed + (total < 0 ? " entries" : " / " + total));
+      reportAt = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(500);
+    }
+
+    private void finish() {
+      result.complete(new Result(recipes, counts.entrySet().stream()
+          .map(e -> RecipeViewSlots.CAPABILITY + " " + e.getKey() + " = " + e.getValue()).toList()));
     }
 
     private void count(final String event) { counts.merge(source + " " + event, 1, Integer::sum); }
