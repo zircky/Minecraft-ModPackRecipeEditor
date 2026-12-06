@@ -86,7 +86,8 @@ final class ModdedRuntimeReconciliationTest {
     FxLayoutTestSupport.run(() -> {
       try (final var textures = new dev.recipeeditor.registry.TextureResourceService()) {
         final var editor = (javafx.scene.layout.VBox) new DynamicRecipeEditor().create(recipe,
-            FxLayoutTestSupport.discovery(), textures, 64, "en_us", change -> fail("Rendering cannot mutate the recipe"),
+            FxLayoutTestSupport.discovery(), textures, 64, "en_us", RecipeViewerRoles.EMPTY,
+            change -> fail("Rendering cannot mutate the recipe"),
             slot -> java.util.concurrent.CompletableFuture.completedFuture(Set.of(SlotCapabilityChecks.Action.REPLACE)),
             (slot, change) -> fail("Rendering cannot mutate a slot"));
         final var layout = editor.getChildren().stream().filter(RecipeLayoutRenderer.class::isInstance)

@@ -2,6 +2,8 @@ package dev.recipeeditor.neoforge;
 
 import dev.recipeeditor.companionprotocol.CompanionIdentity;
 import dev.recipeeditor.companionprotocol.RuntimeData;
+import dev.recipeeditor.companionprotocol.RecipeViewSlots;
+import dev.recipeeditor.companionprotocol.ProtocolCodec;
 import dev.recipeeditor.companionserver.SnapshotProvider;
 import net.minecraft.server.MinecraftServer;
 import net.neoforged.fml.ModList;
@@ -38,7 +40,9 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
 
   @Override
   public List<String> datasetCapabilities() {
-    return List.of("snapshot-v1", "registries-v1", "recipes-v1", "recipe-types-v1", "tags-v1", "recipe-validation-v1");
+    final var ids = new ArrayList<>(List.of("snapshot-v1", "registries-v1", "recipes-v1", "recipe-types-v1", "tags-v1", "recipe-validation-v1"));
+    if (!ClientRuntimeBridge.viewerSources().isEmpty()) ids.add(RecipeViewSlots.CAPABILITY);
+    return List.copyOf(ids);
   }
 
   @Override
@@ -89,7 +93,8 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
         "javaVersion", System.getProperty("java.version"), "sourceInstance", gameDirectory(),
         "physicalDistribution", client ? "CLIENT" : "DEDICATED_SERVER",
         "sessionType", client ? ready() ? "INTEGRATED_SERVER" : "CLIENT_WITHOUT_LOCAL_WORLD" : "DEDICATED_SERVER",
-        "gitRevision", CompanionIdentity.gitRevision(), "companionBuild", build);
+        "gitRevision", CompanionIdentity.gitRevision(), "companionBuild", build,
+        "recipeViewSources", String.join(",", ClientRuntimeBridge.viewerSources()));
   }
 
   void resolveBuildIdentity() {
@@ -125,7 +130,32 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
         result.completeExceptionally(failure);
       }
     }));
-    return result;
+    return result.thenCompose(snapshot -> {
+      if (ClientRuntimeBridge.viewerSources().isEmpty()) return CompletableFuture.completedFuture(snapshot);
+      progress.accept("Collecting client recipe viewer slots");
+      final var ids = snapshot.recipes().stream().map(RuntimeData.Recipe::id).collect(java.util.stream.Collectors.toSet());
+      return ClientRuntimeBridge.viewerSlots(ids, () -> cancelled.getAsBoolean() || server != current || generation != expected)
+          .thenApplyAsync(views -> {
+            if (cancelled.getAsBoolean() || server != current || generation != expected) throw new CancellationException();
+            return attachViews(snapshot, views);
+          });
+    });
+  }
+
+  private static RuntimeData.Snapshot attachViews(final RuntimeData.Snapshot snapshot, final RecipeViewerCapture.Result views) {
+    if (views.recipes().isEmpty() && views.diagnostics().isEmpty()) return snapshot;
+    final var recipes = snapshot.recipes().stream().map(recipe -> {
+      final var rows = views.recipes().get(recipe.id());
+      if (rows == null) return recipe;
+      final var properties = recipe.properties();
+      properties.add(RecipeViewSlots.CAPABILITY, ProtocolCodec.GSON.toJsonTree(rows));
+      return new RuntimeData.Recipe(recipe.id(), recipe.type(), recipe.serializer(), recipe.runtimeClass(), recipe.adapter(),
+          recipe.status(), properties, recipe.sourceInformation(), recipe.diagnostics());
+    }).toList();
+    final var diagnostics = new ArrayList<>(snapshot.diagnostics());
+    diagnostics.addAll(views.diagnostics());
+    return new RuntimeData.Snapshot(snapshot.schemaVersion(), snapshot.snapshotId(), snapshot.complete(), snapshot.environment(),
+        snapshot.registries(), snapshot.tags(), recipes, snapshot.mods(), diagnostics, snapshot.materials());
   }
 
   private void scheduleBatch(final MinecraftServer current, final Job job) {

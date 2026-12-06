@@ -31,6 +31,11 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
   private final Set<String> rejectedInferredSlots = new HashSet<>();
   private SlotCapabilityChecks inferredCapabilities;
   private String inferredModsHash = "";
+  private RecipeViewerRoles viewerRoles = RecipeViewerRoles.EMPTY;
+
+  void viewerRoles(final RecipeViewerRoles roles) {
+    viewerRoles = roles;
+  }
   private boolean checkingInferredSlot;
 
   void dynamicValidation(final java.util.function.BiFunction<String, String, java.util.concurrent.CompletableFuture<String>> validation,
@@ -389,7 +394,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       final var dynamic = new DynamicRecipeEditor();
       visual.getChildren().add(componentStack && value.type().equals(dev.recipeeditor.integrations.MachineRecipeAdapter.CREATE_MIXING)
           ? dynamic.createMixing(value.validation().recipe(), discovery, textures, slotSize, language, this::patch)
-          : dynamic.create(value.validation().recipe(), discovery, textures, slotSize, language, this::patch,
+          : dynamic.create(value.validation().recipe(), discovery, textures, slotSize, language, viewerRoles, this::patch,
               slot -> dynamicValidationAvailable.getAsBoolean() && !rejectedInferredSlots.contains(slot.pointer())
                   ? inferredCapabilities.available(inferredModsHash, value.validation().recipe(),
                       slot, discovery, dynamicValidation)

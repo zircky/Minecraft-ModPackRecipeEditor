@@ -13,6 +13,15 @@ version = release.getProperty("neoForgeCompanionVersion")
 base.archivesName.set("mre_companion-neoforge-1.21.1")
 java.toolchain.languageVersion.set(JavaLanguageVersion.of(21))
 
+repositories {
+    maven("https://maven.blamejared.com") { content { includeGroup("mezz.jei") } }
+}
+
+dependencies {
+    compileOnly("mezz.jei:jei-1.21.1-common-api:19.21.0.247")
+    compileOnly("mezz.jei:jei-1.21.1-neoforge-api:19.21.0.247")
+}
+
 neoForge {
     version = "21.1.268"
     mods {

@@ -1,0 +1,96 @@
+package dev.recipeeditor.ui;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import dev.recipeeditor.companionprotocol.ProtocolCodec;
+import dev.recipeeditor.companionprotocol.RecipeViewSlots;
+import dev.recipeeditor.companionprotocol.RecipeViewSlots.*;
+import dev.recipeeditor.companionprotocol.RuntimeData;
+import dev.recipeeditor.recipeengine.RecipeMachineLayout.Direction;
+import org.junit.jupiter.api.Test;
+
+import java.util.*;
+import java.util.stream.IntStream;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+final class RecipeViewerRolesTest {
+  private static final String SERIALIZER = "fixture:reverse";
+  private static final String RAW = """
+      {"type":"fixture:reverse","input":{"item":"fixture:part","count":2}}
+      """;
+  private final InferredRecipeSlots inferred = new InferredRecipeSlots(Map.of());
+
+  @Test
+  void promotesAfterTenDistinctRecipesWithoutUsingTheFieldNameAsEvidence() {
+    final var recipes = IntStream.range(0, 10).mapToObj(i -> recipe(i, RAW, slot(Role.OUTPUT, 2))).toList();
+    final var insufficient = new ArrayList<>(recipes.subList(0, 9));
+    assertEquals(InferredRecipeSlots.Confidence.LOW, slot(snapshot(insufficient), RAW).confidence());
+    final var slot = slot(snapshot(recipes), RAW);
+    assertEquals(Direction.OUTPUT, slot.role());
+    assertEquals(InferredRecipeSlots.RoleSource.EMI_OR_CODEC, slot.roleSource());
+    assertTrue(slot.editable());
+  }
+
+  @Test
+  void twoIndependentViewersMustMatchAndDisagreementDemotesEvenAContract() {
+    final var contract = new InferredRecipeSlots(Map.of(SERIALIZER, Map.of("input",
+        new RecipeRoleContracts.Rule(Direction.INPUT, null, null, false, Map.of()))));
+    final var contradict = recipe(0, RAW, slot(Role.OUTPUT, 2), Source.emi, Role.INPUT);
+    final var roles = RecipeViewerRoles.from(snapshot(List.of(contradict)), inferred);
+    final var conflict = contract.find(payload(RAW), roles, "fixture:recipe_0").getFirst();
+    assertFalse(conflict.editable());
+    assertTrue(conflict.diagnostic().contains("conflict"));
+
+    final var agree = recipe(0, RAW, slot(Role.OUTPUT, 2), Source.emi, Role.OUTPUT);
+    final var agreed = slot(snapshot(List.of(agree)), RAW);
+    assertEquals(Direction.OUTPUT, agreed.role());
+    assertTrue(agreed.editable());
+    final var mismatchingContract = contract.find(payload(RAW), RecipeViewerRoles.from(snapshot(List.of(agree)), inferred),
+        "fixture:recipe_0").getFirst();
+    assertFalse(mismatchingContract.editable());
+    assertTrue(mismatchingContract.diagnostic().contains("contradicts serializer contract"));
+  }
+
+  @Test
+  void mismatchedQuantityAndAmbiguousResourcesRemainReadOnly() {
+    final var wrongCount = IntStream.range(0, 10).mapToObj(i -> recipe(i, RAW, slot(Role.INPUT, 1))).toList();
+    assertFalse(slot(snapshot(wrongCount), RAW).editable());
+    final var doubled = RAW.replace("\"input\"", "\"output\":{\"item\":\"fixture:part\",\"count\":2},\"input\"");
+    final var ambiguous = IntStream.range(0, 10).mapToObj(i -> recipe(i, doubled, slot(Role.INPUT, 2))).toList();
+    assertFalse(slot(snapshot(ambiguous), doubled).editable());
+  }
+
+  private InferredRecipeSlots.Slot slot(final RuntimeData.Snapshot snapshot, final String raw) {
+    return inferred.find(payload(raw), RecipeViewerRoles.from(snapshot, inferred), "fixture:recipe_0").getFirst();
+  }
+
+  private static Slot slot(final Role role, final int amount) {
+    return Slot.of(role, Kind.ITEM, List.of(new Variant("fixture:part", amount, false)));
+  }
+
+  private static RuntimeData.Recipe recipe(final int index, final String raw, final Slot slot) {
+    return recipe(index, raw, slot, Source.emi, null);
+  }
+
+  private static RuntimeData.Recipe recipe(final int index, final String raw, final Slot slot, final Source source, final Role other) {
+    final String id = "fixture:recipe_" + index;
+    final var rows = new ArrayList<RecipeViewSlots>();
+    rows.add(new RecipeViewSlots(source, "fixture:category", id, List.of(slot)));
+    if (other != null) rows.add(new RecipeViewSlots(Source.jei, "fixture:category", id,
+        List.of(new Slot(other, slot.kind(), slot.amount(), slot.variants()))));
+    final var properties = new JsonObject();
+    properties.add("codecPayload", payload(raw));
+    properties.add(RecipeViewSlots.CAPABILITY, ProtocolCodec.GSON.toJsonTree(rows));
+    return new RuntimeData.Recipe(id, SERIALIZER, SERIALIZER, "fixture", "fixture",
+        RuntimeData.Support.PARTIALLY_SUPPORTED, properties, "fixture", List.of());
+  }
+
+  private static JsonObject payload(final String raw) { return JsonParser.parseString(raw).getAsJsonObject(); }
+
+  private static RuntimeData.Snapshot snapshot(final List<RuntimeData.Recipe> recipes) {
+    return new RuntimeData.Snapshot(2, "viewer-tests", true,
+        new RuntimeData.Environment("test", "test", "1.21.1", "NEOFORGE", "test", "test", 0, "test"),
+        List.of(), List.of(), recipes, List.of(), List.of());
+  }
+}

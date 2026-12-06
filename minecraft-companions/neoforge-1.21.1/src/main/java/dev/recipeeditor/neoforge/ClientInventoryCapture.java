@@ -84,6 +84,8 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
         final var presentation = new ClientLocalization();
         NeoForge.EVENT_BUS.addListener(presentation::tick);
         ClientRuntimeBridge.install(capture, presentation::capture);
+        if (net.neoforged.fml.ModList.get().isLoaded("emi")) EmiRecipeViews.install();
+        ClientRuntimeBridge.installViewers();
       } catch (RuntimeException | LinkageError failure) {
         com.mojang.logging.LogUtils.getLogger().error("Inventory renderer initialization failed", failure);
       }

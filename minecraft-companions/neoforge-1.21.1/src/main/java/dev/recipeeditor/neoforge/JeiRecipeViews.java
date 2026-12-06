@@ -1,0 +1,73 @@
+package dev.recipeeditor.neoforge;
+
+import dev.recipeeditor.companionprotocol.RecipeViewSlots;
+import dev.recipeeditor.companionprotocol.RecipeViewSlots.*;
+import mezz.jei.api.IModPlugin;
+import mezz.jei.api.JeiPlugin;
+import mezz.jei.api.recipe.category.IRecipeCategory;
+import mezz.jei.api.runtime.IJeiRuntime;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.crafting.RecipeHolder;
+import net.neoforged.neoforge.fluids.FluidStack;
+
+import java.util.*;
+import java.util.stream.Stream;
+
+/** JEI discovers this class only when its own client plugin loader runs. */
+@JeiPlugin
+public final class JeiRecipeViews implements IModPlugin {
+  @Override
+  public ResourceLocation getPluginUid() {
+    return ResourceLocation.fromNamespaceAndPath("mre_companion", "recipe_views");
+  }
+
+  @Override
+  public void onRuntimeAvailable(final IJeiRuntime runtime) {
+    RecipeViewerCapture.register(Source.jei, () -> runtime.getRecipeManager().createRecipeCategoryLookup().get()
+        .flatMap(category -> entries(runtime, category)));
+  }
+
+  @Override
+  public void onRuntimeUnavailable() {
+    RecipeViewerCapture.unregister(Source.jei);
+  }
+
+  private static <T> Stream<RecipeViewerCapture.Candidate> entries(final IJeiRuntime runtime,
+                                                                   final IRecipeCategory<T> category) {
+    final var manager = runtime.getRecipeManager();
+    final String categoryId = category.getRecipeType().getUid().toString();
+    return manager.createRecipeLookup(category.getRecipeType()).get().map(recipe -> {
+      final var registryName = category.getRegistryName(recipe);
+      final var holderId = recipe instanceof RecipeHolder<?> holder ? holder.id() : null;
+      // Category names can be null for dynamic display recipes or synthetic even with a backing holder.
+      final var id = registryName == null ? holderId : holderId == null || holderId.equals(registryName) ? registryName : null;
+      return new RecipeViewerCapture.Candidate(categoryId, id == null ? null : id.toString(), () ->
+          manager.createRecipeLayoutDrawable(category, recipe, runtime.getJeiHelpers().getFocusFactory().getEmptyFocusGroup())
+              .map(layout -> layout.getRecipeSlotsView().getSlotViews().stream().map(slot -> {
+                final var variants = new LinkedHashSet<Variant>();
+                Kind kind = null;
+                for (final var ingredient : slot.getAllIngredientsList()) {
+                  final var value = ingredient.getIngredient();
+                  final Kind next;
+                  if (value instanceof ItemStack item && !item.isEmpty()) {
+                    next = Kind.ITEM;
+                    variants.add(new Variant(BuiltInRegistries.ITEM.getKey(item.getItem()).toString(), item.getCount(),
+                        !item.getComponentsPatch().isEmpty()));
+                  } else if (value instanceof FluidStack fluid && !fluid.isEmpty()) {
+                    next = Kind.FLUID;
+                    variants.add(new Variant(BuiltInRegistries.FLUID.getKey(fluid.getFluid()).toString(), fluid.getAmount(),
+                        !fluid.getComponentsPatch().isEmpty()));
+                  } else if (value instanceof ItemStack || value instanceof FluidStack) {
+                    continue;
+                  } else throw new IllegalArgumentException("Unsupported JEI ingredient");
+                  if (kind != null && next != kind) throw new IllegalArgumentException("Mixed JEI resource kinds");
+                  kind = next;
+                  if (variants.size() > RecipeViewSlots.MAX_VARIANTS) throw new IllegalArgumentException("JEI variant limit");
+                }
+                return variants.isEmpty() ? null : Slot.of(Role.valueOf(slot.getRole().name()), kind, List.copyOf(variants));
+              }).filter(Objects::nonNull).toList()).orElseGet(List::of));
+    });
+  }
+}

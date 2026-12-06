@@ -30,9 +30,13 @@ final class InferredRecipeSlots {
   }
 
   Optional<RecipeMachineLayout> layout(final String raw) {
+    return layout(raw, RecipeViewerRoles.EMPTY, "");
+  }
+
+  Optional<RecipeMachineLayout> layout(final String raw, final RecipeViewerRoles roles, final String id) {
     try {
       final var root = JsonParser.parseString(raw).getAsJsonObject();
-      return layout(find(!root.has("type") && root.get("codecPayload") instanceof JsonObject payload ? payload : root));
+      return layout(find(!root.has("type") && root.get("codecPayload") instanceof JsonObject payload ? payload : root, roles, id));
     } catch (com.google.gson.JsonParseException | IllegalStateException invalid) {
       return Optional.empty();
     }
@@ -50,15 +54,27 @@ final class InferredRecipeSlots {
 
   record Slot(String group, int index, List<Step> address, List<Step> valueAddress, List<Step> amountAddress,
               Direction role, SlotKind kind, Confidence confidence, RoleSource roleSource,
-              String referenceKey, String amountKey, JsonElement display) {
+              String referenceKey, String amountKey, JsonElement display, String diagnostic) {
+    Slot(final String group, final int index, final List<Step> address, final List<Step> valueAddress, final List<Step> amountAddress,
+         final Direction role, final SlotKind kind, final Confidence confidence, final RoleSource roleSource,
+         final String referenceKey, final String amountKey, final JsonElement display) {
+      this(group, index, address, valueAddress, amountAddress, role, kind, confidence, roleSource, referenceKey, amountKey, display, "");
+    }
+
+    Slot withViewerRole(final Direction observed, final boolean confirmed, final String diagnostic) {
+      return new Slot(role == observed ? group : group + " · " + observed, index, address, valueAddress, amountAddress,
+          observed, kind, confirmed ? Confidence.HIGH : Confidence.LOW, RoleSource.EMI_OR_CODEC,
+          referenceKey, amountKey, display, diagnostic);
+    }
     boolean editable() {
       return confidence == Confidence.HIGH && !referenceKey.isEmpty();
     }
 
     String roleHint() {
+      if (!diagnostic.isEmpty()) return diagnostic + " · read-only";
       if (confidence == Confidence.LOW) return roleSource == RoleSource.SERIALIZER_CONTRACT
           ? "Role depends on recipe mode · read-only" : "Role unknown · read-only";
-      final String source = roleSource == RoleSource.EMI_OR_CODEC ? "EMI or codec" : "serializer contract";
+      final String source = roleSource == RoleSource.EMI_OR_CODEC ? "recipe viewer" : "serializer contract";
       final String restriction = referenceKey.isEmpty()
           ? isComposite(display) ? " · compound ingredient, read-only" : " · read-only selector" : "";
       return "Role verified by " + source + restriction;
@@ -166,6 +182,11 @@ final class InferredRecipeSlots {
       }
     });
     return List.copyOf(result);
+  }
+
+  List<Slot> find(final JsonObject root, final RecipeViewerRoles roles, final String id) {
+    final String serializer = root.get("type") instanceof JsonPrimitive value && value.isString() ? value.getAsString() : "";
+    return find(root).stream().map(roles.forRecipe(serializer, id)).toList();
   }
 
   private void addNamed(final List<Slot> slots, final String group, final List<Step> path,

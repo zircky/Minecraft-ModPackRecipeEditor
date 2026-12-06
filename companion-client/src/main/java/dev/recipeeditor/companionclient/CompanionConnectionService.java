@@ -303,7 +303,10 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
         + " · " + connectionEnvironment.getOrDefault("loader", "FORGE") + " " + connectionEnvironment.getOrDefault("loaderVersion", "UNKNOWN") + " · " + connectionEnvironment.getOrDefault("physicalDistribution", "UNKNOWN")
         + " / " + connectionEnvironment.getOrDefault("sessionType", "UNKNOWN") + "\nBuild SHA-256: " + connectionEnvironment.getOrDefault("companionBuild", "UNKNOWN") + " · Git: " + connectionEnvironment.getOrDefault("gitRevision", "UNKNOWN")
         + "\nRegistry/recipes: " + (snapshotReady ? "READY" : "Awaiting local world or server status") + " · Renderer: " + rendererState
-        + "\nCapabilities: " + new TreeSet<>(capabilityIds) + (lastPreviewError.isBlank() ? "" : "\nLast preview error: " + lastPreviewError);
+        + "\nCapabilities: " + new TreeSet<>(capabilityIds)
+        + (capabilityIds.contains(dev.recipeeditor.companionprotocol.RecipeViewSlots.CAPABILITY)
+            ? "\nRecipe viewers: " + connectionEnvironment.getOrDefault("recipeViewSources", "UNKNOWN") : "")
+        + (lastPreviewError.isBlank() ? "" : "\nLast preview error: " + lastPreviewError);
   }
 
   public CompletableFuture<Void> refreshCapabilities() {

@@ -30,6 +30,10 @@ public final class RecipeLayoutResolver {
   }
 
   public Optional<RecipeLayoutModel> resolve(final RecipeDefinition recipe) {
+    return resolve(recipe, RecipeViewerRoles.EMPTY);
+  }
+
+  Optional<RecipeLayoutModel> resolve(final RecipeDefinition recipe, final RecipeViewerRoles roles) {
     final String type = recipe.type().displayId();
     if (recipe.layout().machine().isEmpty()
         && (type.startsWith("minecraft:crafting_special_") || type.equals("minecraft:crafting_decorated_pot")))
@@ -58,7 +62,7 @@ public final class RecipeLayoutResolver {
     }
     final var layout = vanilla.find(type);
     if (layout.isEmpty()) {
-      final var inferred = new InferredRecipeSlots().layout(recipe.rawJson());
+      final var inferred = new InferredRecipeSlots().layout(recipe.rawJson(), roles, recipe.id().toString());
       if (inferred.isPresent()) return Optional.of(new RecipeLayoutModel(type, RecipeLayoutProvider.Kind.PROCESSING,
           List.of(), RecipeSlotContent.parse(""), false, Map.of(), inferred));
       final var semantic = new SemanticRecipeLayout().resolve(recipe);

@@ -37,7 +37,8 @@ final class RuntimeRecipeCatalog {
 
   record Catalog(RecipeIndex visible, RecipeIndex authorable, Map<ResourceLocation, RecipeMergeService.Entry> evidence,
                  Set<ResourceLocation> incompatible, Set<ResourceLocation> externalRuntimeIds,
-                 String minecraftVersion, String snapshotId, String gtVersion, Map<String, DynamicRecipeSchemas.Example> dynamicSchemas) {
+                 String minecraftVersion, String snapshotId, String gtVersion, Map<String, DynamicRecipeSchemas.Example> dynamicSchemas,
+                 RecipeViewerRoles viewerRoles) {
   }
 
   Catalog prepare(final RecipeMergeService.Result merge, final RuntimeData.Snapshot snapshot, final TagIndex tags,
@@ -163,7 +164,8 @@ final class RuntimeRecipeCatalog {
         incompatible.size(), presentation.size());
     final var visibleIndex = new RecipeIndex(visible, tags);
     return new Catalog(visibleIndex, new RecipeIndex(bases, tags), Collections.unmodifiableMap(evidence),
-        Set.copyOf(incompatible), Set.copyOf(externalIds), snapshot.environment().minecraftVersion(), snapshot.snapshotId(), gtVersion, new DynamicRecipeSchemas().discover(visibleIndex, snapshot));
+        Set.copyOf(incompatible), Set.copyOf(externalIds), snapshot.environment().minecraftVersion(), snapshot.snapshotId(), gtVersion,
+        new DynamicRecipeSchemas().discover(visibleIndex, snapshot), RecipeViewerRoles.from(snapshot));
   }
 
   private String verifiedModdedPayload(final RuntimeData.Recipe observed, final IntegrationContext integration) {

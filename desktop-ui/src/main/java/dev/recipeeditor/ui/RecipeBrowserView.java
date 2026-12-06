@@ -495,6 +495,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     if (closed || runtimePreparing || !allowLeaveDraft()) return;
     final var next = new RecipeEditorSidebar(editorDiscovery, editor, tasks, session, creating, integration);
     next.dynamicValidation(dynamicValidation, dynamicValidationAvailable, inferredCapabilities, inferredModsHash);
+    if (runtime != null) next.viewerRoles(runtime.viewerRoles());
     next.machines(machines);
     next.worldRegistry(worldRegistry);
     next.language(language.getValue());
@@ -1801,7 +1802,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     if (recipe.status() == RecipeParseStatus.INVALID)
       viewer.getChildren().add(label("Semantic view unavailable. See Raw JSON and Diagnostics."));
     else {
-      final var layout = new RecipeLayoutResolver().resolve(viewed);
+      final var layout = new RecipeLayoutResolver().resolve(viewed, runtime == null ? RecipeViewerRoles.EMPTY : runtime.viewerRoles());
       if (layout.isPresent()) {
         final var drawing = new VBox();
         final var scale = new Spinner<Integer>(40, 80, 64, 8);
@@ -1923,7 +1924,13 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     if (observed != null) {
       messages.addAll(observed.diagnostics());
       messages.addAll(observed.runtime().diagnostics());
-      final var extraction = observed.runtime().properties().get("gtExtraction");
+      final var properties = observed.runtime().properties();
+      if (runtime != null && properties.get("codecPayload") instanceof com.google.gson.JsonObject payload) {
+        new InferredRecipeSlots().find(payload, runtime.viewerRoles(), recipe.id().toString()).stream()
+            .filter(slot -> !slot.diagnostic().isEmpty())
+            .forEach(slot -> messages.add(slot.pointer() + " · " + slot.diagnostic()));
+      }
+      final var extraction = properties.get("gtExtraction");
       if (extraction != null) messages.add("GTCEu extraction: " + extraction);
     }
     if (gregTech && observed != null && recipe.inputs().isEmpty() && recipe.outputs().isEmpty())
