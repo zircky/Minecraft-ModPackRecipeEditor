@@ -24,6 +24,42 @@ import static org.junit.jupiter.api.Assertions.*;
 final class InferredRecipeSlotsTest {
   private final InferredRecipeSlots inference = new InferredRecipeSlots();
 
+  private InferredRecipeSlots withFixtureContract(final String raw) {
+    final var type = JsonParser.parseString(raw).getAsJsonObject().get("type").getAsString();
+    final var input = new RecipeRoleContracts.Rule(Direction.INPUT, null, null, false, Map.of());
+    final var output = new RecipeRoleContracts.Rule(Direction.OUTPUT, null, null, false, Map.of());
+    return new InferredRecipeSlots(Map.of(type, Map.of(
+        "input", input, "inputs", input, "ingredients", input, "result", output, "results", output, "tickOutputs", output)));
+  }
+
+  @Test
+  void generalNamesAreReadOnlyWithoutRoleEvidence() {
+    final var root = JsonParser.parseString("""
+        {"type":"fixture:processor","result":{"id":"fixture:result","count":2}}
+        """).getAsJsonObject();
+    final var result = inference.find(root).getFirst();
+    assertEquals(Direction.OUTPUT, result.role());
+    assertEquals(InferredRecipeSlots.RoleSource.GENERAL_RULE, result.roleSource());
+    assertEquals(InferredRecipeSlots.Confidence.LOW, result.confidence());
+    assertFalse(result.editable());
+  }
+
+  @Test
+  void backpackContractsResolveShapedSymbolsAndCanBeWithheld() {
+    final var root = JsonParser.parseString("""
+        {"type":"sophisticatedbackpacks:backpack_upgrade","pattern":["A"],
+         "key":{"A":{"tag":"fixture:bag"}},"result":{"id":"fixture:upgraded"}}
+        """).getAsJsonObject();
+    final var confirmed = inference.find(root);
+    final var generic = new InferredRecipeSlots(Map.of()).find(root);
+    assertEquals(List.of("/key/A", "/result"), confirmed.stream().map(InferredRecipeSlots.Slot::pointer).toList());
+    assertEquals(confirmed.stream().map(InferredRecipeSlots.Slot::pointer).toList(),
+        generic.stream().map(InferredRecipeSlots.Slot::pointer).toList());
+    assertTrue(confirmed.stream().allMatch(slot -> slot.editable()
+        && slot.roleSource() == InferredRecipeSlots.RoleSource.SERIALIZER_CONTRACT));
+    assertTrue(generic.stream().noneMatch(InferredRecipeSlots.Slot::editable));
+  }
+
   @Test
   void updatesAnIndexedReferenceWithoutRebuildingTheRecipe() {
     final String raw = """
@@ -31,7 +67,7 @@ final class InferredRecipeSlotsTest {
          "results":[{"id":"fixture:liquid","amount":50,"opaque":{"extra":[1,2]}},
                     {"id":"fixture:solid","count":2,"components":{"fixture:data":true}}]}
         """;
-    final var slots = inference.find(JsonParser.parseString(raw).getAsJsonObject());
+    final var slots = withFixtureContract(raw).find(JsonParser.parseString(raw).getAsJsonObject());
     assertEquals(3, slots.size());
     assertEquals("/ingredients/1", slots.getFirst().pointer());
     assertEquals(Direction.INPUT, slots.getFirst().role());
@@ -59,10 +95,10 @@ final class InferredRecipeSlotsTest {
   @Test
   void identifiesTheCodecWrapperAndMutatesOnlyItsInnerValue() {
     final String raw = """
-        {"input":{"ingredient":{"tag":"fixture:oil"},"millibuckets":5},
+        {"type":"fixture:processor","input":{"ingredient":{"tag":"fixture:oil"},"millibuckets":5},
          "result":[{"item":{"id":"fixture:part","count":2},"chance":0.5}]}
         """;
-    final var slots = inference.find(JsonParser.parseString(raw).getAsJsonObject());
+    final var slots = withFixtureContract(raw).find(JsonParser.parseString(raw).getAsJsonObject());
     final var input = slots.getFirst();
     assertEquals("/input", input.pointer());
     assertEquals("/input/ingredient", input.valuePointer());
@@ -105,10 +141,10 @@ final class InferredRecipeSlotsTest {
 
   @Test
   void changesSimpleItemInputToTagWithoutRebuildingItsParent() {
-    final String raw = "{\"ingredients\":[{\"item\":\"fixture:old\",\"unknown\":true}]}";
-    final var slot = inference.find(JsonParser.parseString(raw).getAsJsonObject()).getFirst();
+    final String raw = "{\"type\":\"fixture:processor\",\"ingredients\":[{\"item\":\"fixture:old\",\"unknown\":true}]}";
+    final var slot = withFixtureContract(raw).find(JsonParser.parseString(raw).getAsJsonObject()).getFirst();
     assertTrue(slot.allowsTag());
-    assertEquals(JsonParser.parseString("{\"ingredients\":[{\"tag\":\"fixture:replacement\",\"unknown\":true}]}"),
+    assertEquals(JsonParser.parseString("{\"type\":\"fixture:processor\",\"ingredients\":[{\"tag\":\"fixture:replacement\",\"unknown\":true}]}"),
         JsonParser.parseString(slot.replace(raw, ResourceLocation.parse("fixture:replacement"), 1, true)));
   }
 
@@ -121,7 +157,7 @@ final class InferredRecipeSlotsTest {
          "tickOutputs":{"fixture:fluid":[{"content":{"ingredient":{"fluid":"fixture:water"},"amount":15}}]},
          "result":{"id":"fixture:part","count":1}}
         """;
-    final var slots = inference.find(JsonParser.parseString(raw).getAsJsonObject());
+    final var slots = withFixtureContract(raw).find(JsonParser.parseString(raw).getAsJsonObject());
     assertEquals(4, slots.size());
     final var wrapped = slots.getFirst();
     assertEquals("/inputs/fixture:item/0", wrapped.pointer());
