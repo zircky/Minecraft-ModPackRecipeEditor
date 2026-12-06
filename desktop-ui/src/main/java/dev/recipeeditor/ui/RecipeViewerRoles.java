@@ -243,7 +243,8 @@ final class RecipeViewerRoles {
                                                                         final boolean creating) {
     if (creating) return slot -> {
       final var template = templates.get(key(serializer, slot));
-      if (template == null || slot.confidence() == InferredRecipeSlots.Confidence.HIGH) return slot;
+      if (template == null || slot.confidence() == InferredRecipeSlots.Confidence.HIGH
+          || slot.roleSource() == InferredRecipeSlots.RoleSource.EXPLICIT_FIELD && template != slot.role()) return slot;
       return slot.withViewerRole(template, true, "");
     };
     final var byPath = recipes.getOrDefault(id, Map.of());
@@ -251,6 +252,7 @@ final class RecipeViewerRoles {
   }
 
   private InferredRecipeSlots.Slot apply(final Witness witness, final InferredRecipeSlots.Slot slot) {
+    if (!slot.diagnostic().isEmpty() && slot.referenceKey().isEmpty()) return slot;
     if (witness == null) return slot.confidence() == InferredRecipeSlots.Confidence.LOW && this != EMPTY
         ? slot.withViewerRole(slot.role(), false, "No recipe viewer evidence for this path") : slot;
     if (!witness.observedValue().equals(slot.display().toString()))
@@ -261,8 +263,12 @@ final class RecipeViewerRoles {
     if (!witness.problem().isEmpty()) return slot.confidence() == InferredRecipeSlots.Confidence.HIGH
         ? slot : slot.withViewerRole(slot.role(), false, witness.problem());
     final var observed = witness.roles().iterator().next();
-    if (slot.confidence() == InferredRecipeSlots.Confidence.HIGH && observed != slot.role())
-      return slot.withViewerRole(slot.role(), false, "Recipe viewer role " + observed + " contradicts serializer contract: " + slot.role());
+    if (observed != slot.role()) {
+      if (slot.confidence() == InferredRecipeSlots.Confidence.HIGH)
+        return slot.withViewerRole(slot.role(), false, "Recipe viewer role " + observed + " contradicts serializer contract: " + slot.role());
+      if (slot.roleSource() == InferredRecipeSlots.RoleSource.EXPLICIT_FIELD)
+        return slot.withViewerRole(slot.role(), false, "Recipe viewer role " + observed + " conflicts with the field role: " + slot.role());
+    }
     return slot.confidence() == InferredRecipeSlots.Confidence.HIGH ? slot : slot.withViewerRole(observed, true, "");
   }
 

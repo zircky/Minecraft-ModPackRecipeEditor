@@ -30,9 +30,9 @@ final class SlotCapabilityChecks {
       checks.put(probe.getKey(), check(key, id, probe.getValue(), validate));
     }
     return CompletableFuture.allOf(checks.values().toArray(CompletableFuture[]::new)).thenApply(ignored -> {
-      final var allowed = EnumSet.noneOf(Action.class);
-      checks.forEach((action, accepted) -> { if (accepted.join()) allowed.add(action); });
-      return Set.copyOf(allowed);
+      // A rejected probe contradicts the inferred editor for this particular slot.
+      if (checks.values().stream().anyMatch(accepted -> !accepted.join())) return Set.of();
+      return Set.copyOf(checks.keySet());
     });
   }
 

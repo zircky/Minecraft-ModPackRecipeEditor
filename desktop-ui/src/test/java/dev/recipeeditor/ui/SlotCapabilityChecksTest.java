@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 final class SlotCapabilityChecksTest {
   @Test
-  void cachesWitnessesAndHidesRejectedQuantityWithoutHidingReplacement() {
+  void cachesWitnessesAndDisablesWholeSlotAfterARejectedProbe() {
     final var alternate = new RegistryEntry(ResourceLocation.parse("minecraft:stone"), ResourceKind.ITEM, "Stone", "",
         Map.of(), List.of(), List.of(), DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture");
     final var discovery = new DiscoveryResult(Path.of("."), new RegistryIndex(List.of(alternate)),
@@ -30,8 +30,8 @@ final class SlotCapabilityChecksTest {
       return CompletableFuture.completedFuture(candidate.contains("unstackable") && candidate.contains("\"count\":2")
           ? "Stack size exceeds 1" : "");
     };
-    assertEquals(Set.of(SlotCapabilityChecks.Action.REPLACE), checks.available("pack", recipe, slot, discovery, validate).join());
-    assertEquals(Set.of(SlotCapabilityChecks.Action.REPLACE), checks.available("pack", recipe, slot, discovery, validate).join());
+    assertEquals(Set.of(), checks.available("pack", recipe, slot, discovery, validate).join());
+    assertEquals(Set.of(), checks.available("pack", recipe, slot, discovery, validate).join());
     assertEquals(2, requests.get());
 
     final String other = raw.replace("unstackable", "stackable_item");

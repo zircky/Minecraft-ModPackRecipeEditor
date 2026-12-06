@@ -51,7 +51,7 @@ final class InferredRecipeSlots {
   enum Confidence { HIGH, LOW }
 
   // Codec acceptance of JSON mutations does not establish role. A provider must report a role explicitly.
-  enum RoleSource { GENERAL_RULE, SERIALIZER_CONTRACT, EMI_OR_CODEC }
+  enum RoleSource { GENERAL_RULE, EXPLICIT_FIELD, SERIALIZER_CONTRACT, EMI_OR_CODEC }
 
   record Slot(String group, int index, List<Step> address, List<Step> valueAddress, List<Step> amountAddress,
               Direction role, SlotKind kind, Confidence confidence, RoleSource roleSource,
@@ -138,6 +138,10 @@ final class InferredRecipeSlots {
       this(role, kind, Confidence.LOW, RoleSource.GENERAL_RULE);
     }
 
+    static Field explicit(final Direction role, final SlotKind kind) {
+      return new Field(role, kind, Confidence.LOW, RoleSource.EXPLICIT_FIELD);
+    }
+
     Field withKind(final SlotKind kind) { return new Field(role, kind, confidence, roleSource); }
 
     static Field fromRule(final RecipeRoleContracts.Rule rule) {
@@ -151,6 +155,8 @@ final class InferredRecipeSlots {
     final String serializer = root.get("type") instanceof JsonPrimitive id && id.isString() ? id.getAsString() : "";
     final var rules = contracts.getOrDefault(serializer, Map.of());
     final boolean pairedFluidRecipe = isPairedFluidRecipe(root);
+    final boolean fluidBlockConversion = blockStateId(root.get("result")).isPresent()
+        && fluidQuantity(root.get("output"));
     root.entrySet().forEach(entry -> {
       final var rule = rules.get(entry.getKey());
       final var path = List.of(new Step(entry.getKey(), -1));
@@ -167,13 +173,13 @@ final class InferredRecipeSlots {
             new Field(Direction.INPUT, SlotKind.ITEM));
         return;
       }
-      final var field = rule == null ? generalField(entry.getKey(), pairedFluidRecipe) : Field.fromRule(rule);
+      final var field = rule == null ? generalField(entry.getKey(), pairedFluidRecipe, fluidBlockConversion) : Field.fromRule(rule);
       if (field == null) return;
       if (entry.getValue() instanceof JsonPrimitive scalar && scalar.isString() && field.kind() != null) {
         try {
           final var display = new JsonObject();
           display.addProperty(field.kind().name().toLowerCase(Locale.ROOT), ResourceLocation.parse(scalar.getAsString()).toString());
-          final String reference = isReagent(entry.getKey()) ? SCALAR_REFERENCE : "";
+          final String reference = isReagent(entry.getKey()) || fieldKey(entry.getKey()).equals("mold") ? SCALAR_REFERENCE : "";
           result.add(new Slot(entry.getKey(), 0, path, path, path, field.role(), field.kind(), field.confidence(), field.roleSource(), reference, "", display));
         } catch (IllegalArgumentException invalid) { /* Unknown scalar remains in Raw JSON. */ }
       } else if (entry.getValue() instanceof JsonArray entries) {
@@ -312,6 +318,18 @@ final class InferredRecipeSlots {
       return;
     }
     if (!(value instanceof JsonObject object)) return;
+    if (field.role() == Direction.OUTPUT && (field.kind() == null || field.kind() == SlotKind.BLOCK)) {
+      final var block = blockStateId(object);
+      if (block.isPresent()) {
+        final var display = object.deepCopy();
+        display.add("block", display.remove("Name"));
+        final String note = block.orElseThrow().equals("minecraft:air")
+            ? "Air denotes no replacement block" : "Block state identity is not available from item viewer evidence";
+        slots.add(new Slot(group, index, address, path, path, field.role(), SlotKind.BLOCK,
+            Confidence.LOW, RoleSource.EXPLICIT_FIELD, "", "", display, note));
+        return;
+      }
+    }
     if (isComposite(object)) {
       final var kind = field.kind() == null ? SlotKind.ITEM : field.kind();
       slots.add(new Slot(group, index, address, path, path, field.role(), kind, field.confidence(), field.roleSource(), "", "", object.deepCopy()));
@@ -442,16 +460,33 @@ final class InferredRecipeSlots {
         && !stack.has("item") && !stack.has("count");
   }
 
-  private Field generalField(final String name, final boolean pairedFluidRecipe) {
+  private static Optional<String> blockStateId(final JsonElement value) {
+    if (!(value instanceof JsonObject state) || !(state.get("Name") instanceof JsonPrimitive name)
+        || !name.isString() || state.size() != (state.has("Properties") ? 2 : 1)
+        || state.has("Properties") && (!(state.get("Properties") instanceof JsonObject properties)
+            || properties.asMap().values().stream().anyMatch(property -> !(property instanceof JsonPrimitive text) || !text.isString())))
+      return Optional.empty();
+    try {
+      return Optional.of(ResourceLocation.parse(name.getAsString()).toString());
+    } catch (IllegalArgumentException invalid) {
+      return Optional.empty();
+    }
+  }
+
+  private Field generalField(final String name, final boolean pairedFluidRecipe, final boolean fluidBlockConversion) {
     final String key = fieldKey(name);
     if (isReagent(name)) return new Field(Direction.INPUT, SlotKind.ITEM);
     if (pairedFluidRecipe && key.equals("input")) return new Field(Direction.INPUT, SlotKind.FLUID);
-    if (pairedFluidRecipe && key.equals("output")) return new Field(Direction.OUTPUT, SlotKind.FLUID);
+    if ((pairedFluidRecipe || fluidBlockConversion) && key.equals("output"))
+      return Field.explicit(Direction.OUTPUT, SlotKind.FLUID);
     return switch (key) {
       case "input", "inputs", "ingredient", "ingredients", "iteminput", "iteminputs", "additives" ->
           new Field(Direction.INPUT, null);
-      case "output", "outputs", "result", "results", "mainoutput", "secondaryoutput", "secondaryoutputs", "secondaries", "slag", "itemoutput", "itemoutputs" ->
+      case "output", "outputs", "result", "results", "mainoutput", "itemoutput", "itemoutputs" ->
           new Field(Direction.OUTPUT, null);
+      case "secondaryoutput", "secondaryoutputs", "strippingsecondaries", "secondaries", "slag" ->
+          Field.explicit(Direction.OUTPUT, null);
+      case "mold", "soil" -> Field.explicit(Direction.AUXILIARY, SlotKind.ITEM);
       case "tickinputs" -> new Field(Direction.INPUT, null);
       case "tickoutputs" -> new Field(Direction.OUTPUT, null);
       case "catalyst", "catalysts", "tool", "tools" -> new Field(Direction.AUXILIARY, null);

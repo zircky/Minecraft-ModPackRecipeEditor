@@ -244,6 +244,56 @@ final class InferredRecipeSlotsTest {
   }
 
   @Test
+  void recognizesFluidExtractorStacksAndKeepsBlockStatesAndAirReadOnly() {
+    final String raw = """
+        {"type":"industrialforegoing:fluid_extractor","input":{"item":"minecraft:oak_log"},
+         "output":{"id":"industrialforegoing:latex","amount":4},
+         "result":{"Name":"minecraft:stripped_oak_log","Properties":{"axis":"y"}}}
+        """;
+    final var projected = new InferredRecipeSlots(Map.of()).find(JsonParser.parseString(raw).getAsJsonObject());
+    final var fluid = projected.get(1).withViewerRole(Direction.OUTPUT, true, "");
+    assertEquals("/output", fluid.pointer());
+    assertEquals(SlotKind.FLUID, fluid.kind());
+    assertEquals(4, fluid.amount());
+    assertEquals(JsonParser.parseString(raw.replace("industrialforegoing:latex", "minecraft:water").replace(":4", ":8")),
+        JsonParser.parseString(fluid.replace(raw, ResourceLocation.parse("minecraft:water"), 8, false)));
+    final var block = projected.getLast();
+    assertEquals("/result", block.pointer());
+    assertEquals(SlotKind.BLOCK, block.kind());
+    assertEquals("y", block.display().getAsJsonObject().getAsJsonObject("Properties").get("axis").getAsString());
+    assertFalse(block.editable());
+    final var air = inference.find(JsonParser.parseString("""
+        {"type":"industrialforegoing:fluid_extractor","output":{"id":"industrialforegoing:latex","amount":1},
+         "result":{"Name":"minecraft:air"}}
+        """).getAsJsonObject()).getLast();
+    assertEquals(SlotKind.BLOCK, air.kind());
+    assertTrue(air.diagnostic().contains("no replacement block"));
+    assertFalse(air.editable());
+  }
+
+  @Test
+  void projectsToolSoilAndSecondaryOutputsWithTheirCodecAddresses() {
+    final String raw = """
+        {"type":"fixture:processor","mold":"fixture:mold_rod","soil":{"item":"minecraft:dirt"},
+         "strippingSecondaries":[{"tag":"c:dusts/wood"}],
+         "secondaries":[{"output":{"id":"minecraft:iron_nugget","count":2},"chance":0.3}]}
+        """;
+    final var slots = new InferredRecipeSlots(Map.of()).find(JsonParser.parseString(raw).getAsJsonObject());
+    assertEquals(List.of("/mold", "/soil", "/strippingSecondaries/0", "/secondaries/0"),
+        slots.stream().map(InferredRecipeSlots.Slot::pointer).toList());
+    assertEquals(List.of(Direction.AUXILIARY, Direction.AUXILIARY, Direction.OUTPUT, Direction.OUTPUT),
+        slots.stream().map(InferredRecipeSlots.Slot::role).toList());
+    assertTrue(slots.stream().noneMatch(InferredRecipeSlots.Slot::editable));
+    final var mold = slots.getFirst().withViewerRole(Direction.AUXILIARY, true, "");
+    assertEquals(JsonParser.parseString(raw.replace("fixture:mold_rod", "fixture:mold_plate")),
+        JsonParser.parseString(mold.replace(raw, ResourceLocation.parse("fixture:mold_plate"), 1, false)));
+    final var secondary = slots.getLast().withViewerRole(Direction.OUTPUT, true, "");
+    assertEquals("/secondaries/0/output", secondary.valuePointer());
+    assertEquals(JsonParser.parseString(raw.replace("minecraft:iron_nugget", "minecraft:gold_nugget").replace(":2", ":3")),
+        JsonParser.parseString(secondary.replace(raw, ResourceLocation.parse("minecraft:gold_nugget"), 3, false)));
+  }
+
+  @Test
   void wrappedViewerUsesNativeLayoutWhenAvailableAndCanFallBackToCodecObservation() {
     final String raw = """
         {"codecPayload":{"type":"gtceu:assembler","inputs":{"gtceu:item":[

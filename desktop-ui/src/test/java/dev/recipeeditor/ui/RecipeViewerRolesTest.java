@@ -55,6 +55,18 @@ final class RecipeViewerRolesTest {
   }
 
   @Test
+  void viewerCannotOverrideAnExplicitAuxiliaryFieldRole() {
+    final var raw = """
+        {"type":"fixture:reverse","soil":{"item":"fixture:part","count":2}}
+        """;
+    final var conflicting = slot(snapshot(List.of(recipe(0, raw, slot(Role.INPUT, 2)))), raw);
+    assertEquals(Direction.AUXILIARY, conflicting.role());
+    assertFalse(conflicting.editable());
+    final var confirmed = slot(snapshot(List.of(recipe(0, raw, slot(Role.CATALYST, 2)))), raw);
+    assertTrue(confirmed.editable());
+  }
+
+  @Test
   void anUnrelatedRecipeCannotVetoOrConfirmTheCurrentValue() {
     final var snapshot = snapshot(List.of(recipe(0, RAW, slot(Role.OUTPUT, 2)), recipe(1, RAW, slot(Role.INPUT, 2))));
     assertEquals(Direction.OUTPUT, slot(snapshot, RAW).role());

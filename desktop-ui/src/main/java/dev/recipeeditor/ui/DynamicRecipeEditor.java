@@ -53,9 +53,8 @@ final class DynamicRecipeEditor {
     final var inference = new InferredRecipeSlots();
     final var inferred = inference.find(root, viewerRoles, recipe.id().toString(), creating);
     final var readOnlyFields = new java.util.HashSet<String>();
-    for (final var slot : inferred) if (slot.confidence() == InferredRecipeSlots.Confidence.LOW
-        || slot.referenceKey().isEmpty() && slot.display() instanceof JsonObject && !InferredRecipeSlots.isComposite(slot.display()))
-      readOnlyFields.add(slot.address().getFirst().key());
+    // Resource edits go through the guarded slot actions, including when every probe fails.
+    for (final var slot : inferred) readOnlyFields.add(slot.address().getFirst().key());
     inference.layout(inferred).ifPresent(machine -> {
       final var layout = new RecipeLayoutModel(recipe.type().displayId(), RecipeLayoutProvider.Kind.PROCESSING,
           List.of(), RecipeSlotContent.parse(""), false, java.util.Map.of(), Optional.of(machine));
