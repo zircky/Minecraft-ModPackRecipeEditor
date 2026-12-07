@@ -30,16 +30,17 @@ final class SlotValidationBatch {
       try {
         final var actions = checks.available(fingerprint, candidate.recipe(), candidate.slot(), discovery, (id, raw) ->
             validator.apply(id, raw).orTimeout(12, TimeUnit.SECONDS).thenApply(diagnostic -> {
-              if (!connected.getAsBoolean() || diagnostic.startsWith("Connect and synchronize")
-                  || diagnostic.startsWith("The connected instance differs") || diagnostic.startsWith("World or datapacks changed"))
-                throw new IllegalStateException("Companion session is no longer available");
+              if (!connected.getAsBoolean()) throw new NoExactResponse("Companion disconnected");
+              if (sessionDiagnostic(diagnostic)) throw new NoExactResponse(diagnostic);
               responses.add(diagnostic);
               return diagnostic;
             })).join();
         if (!actions.isEmpty()) available++;
       } catch (CompletionException failed) {
         noResponse++;
-        reasons.merge("No exact response · " + failed.getCause().getClass().getSimpleName(), 1, Integer::sum);
+        final var cause = failed.getCause();
+        final var detail = cause instanceof NoExactResponse ? cause.getMessage() : cause.getClass().getSimpleName();
+        reasons.merge("No exact response · " + detail, 1, Integer::sum);
       }
       for (final var diagnostic : List.copyOf(responses)) {
         if (diagnostic.isEmpty()) accepted++;
@@ -50,5 +51,20 @@ final class SlotValidationBatch {
       }
     }
     return new Result(candidates.size(), available, accepted, rejected, noResponse, candidates.size() - visited, Map.copyOf(reasons));
+  }
+
+  private static boolean sessionDiagnostic(final String diagnostic) {
+    return diagnostic.startsWith("Connect and synchronize")
+        || diagnostic.startsWith("The connected instance differs")
+        || diagnostic.startsWith("World or datapacks changed")
+        || diagnostic.startsWith("Open a world")
+        || diagnostic.startsWith("IllegalStateException: Synchronize the current world")
+        || diagnostic.startsWith("IllegalStateException: Another runtime operation")
+        || diagnostic.startsWith("IllegalStateException: Installed Companion")
+        || diagnostic.startsWith("TimeoutException:");
+  }
+
+  private static final class NoExactResponse extends RuntimeException {
+    private NoExactResponse(final String diagnostic) { super(diagnostic); }
   }
 }

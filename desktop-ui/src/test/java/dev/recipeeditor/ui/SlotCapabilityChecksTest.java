@@ -28,14 +28,14 @@ final class SlotCapabilityChecksTest {
     final var checks = new SlotCapabilityChecks();
     final String fingerprint = "e".repeat(64);
     final var incomplete = batch.run(samples, fingerprint, discovery, checks, () -> true,
-        (id, json) -> json.contains("unstackable")
-            ? CompletableFuture.failedFuture(new java.util.concurrent.TimeoutException())
-            : CompletableFuture.completedFuture(""));
+        (id, json) -> CompletableFuture.completedFuture(json.contains("unstackable")
+            ? "TimeoutException: Synchronization failed" : ""));
     assertEquals(1, incomplete.accepted());
     assertEquals(1, incomplete.noResponse());
     assertEquals(1, checks.snapshot().size());
 
-    final var restored = new SlotCapabilityChecks(checks.snapshot(), () -> {});
+    final var notifications = new AtomicInteger();
+    final var restored = new SlotCapabilityChecks(checks.snapshot(), notifications::incrementAndGet);
     final var completed = batch.run(samples, fingerprint, discovery, restored, () -> true,
         (id, json) -> CompletableFuture.completedFuture("Stack size exceeds 1"));
     assertEquals(0, completed.available());
@@ -43,6 +43,10 @@ final class SlotCapabilityChecksTest {
     assertEquals(1, completed.rejected());
     assertEquals(Map.of("Stack size exceeds 1", 1), completed.reasons());
     assertEquals(2, restored.snapshot().size());
+    batch.run(samples, "f".repeat(64), discovery, restored,
+        () -> true, (id, json) -> CompletableFuture.completedFuture(""));
+    assertEquals(1, notifications.get());
+    assertEquals(4, restored.snapshot().size());
     assertEquals(Set.of(), restored.available(fingerprint, recipe(raw), slot(raw), discovery, null).join());
   }
 

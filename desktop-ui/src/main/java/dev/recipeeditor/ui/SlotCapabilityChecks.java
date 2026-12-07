@@ -22,7 +22,7 @@ final class SlotCapabilityChecks {
   private final Map<Check, CompletableFuture<Boolean>> results = new LinkedHashMap<>();
   private final Map<StoredSlotCapability.Key, StoredSlotCapability> saved = new LinkedHashMap<>();
   private final Runnable changed;
-  private List<StoredSlotCapability> persisted;
+  private boolean dirty;
 
   SlotCapabilityChecks() {
     this(List.of(), () -> {});
@@ -30,13 +30,12 @@ final class SlotCapabilityChecks {
 
   SlotCapabilityChecks(final List<StoredSlotCapability> loaded, final Runnable changed) {
     loaded.forEach(row -> saved.put(row.key(), row));
-    persisted = List.copyOf(loaded);
     this.changed = changed;
   }
 
   synchronized List<StoredSlotCapability> snapshot() { return List.copyOf(saved.values()); }
-  synchronized void markSaved(final List<StoredSlotCapability> snapshot) { persisted = List.copyOf(snapshot); }
-  synchronized boolean dirty() { return !persisted.equals(snapshot()); }
+  synchronized void markSaved(final List<StoredSlotCapability> snapshot) { dirty = !snapshot.equals(snapshot()); }
+  synchronized boolean dirty() { return dirty; }
 
   CompletableFuture<Set<Action>> available(final String modsHash, final dev.recipeeditor.recipeengine.RecipeDefinition recipe,
       final InferredRecipeSlots.Slot slot, final DiscoveryResult discovery,
@@ -94,7 +93,10 @@ final class SlotCapabilityChecks {
     if (key == null) return;
     if (saved.size() >= ProjectDocument.MAX_SLOT_CAPABILITIES) saved.remove(saved.keySet().iterator().next());
     saved.put(key, new StoredSlotCapability(key.serializer(), key.path(), key.action(), key.fingerprint(), key.witness(), accepted));
-    changed.run();
+    if (!dirty) {
+      dirty = true;
+      changed.run();
+    }
   }
 
   private static String compact(final String raw) {
