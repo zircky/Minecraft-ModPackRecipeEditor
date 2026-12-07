@@ -72,6 +72,7 @@ final class RecipeViewerRoles {
       }
     }
     final var matched = new HashMap<Content, EnumSet<Direction>>();
+    final var sourceRoles = new HashMap<Content, EnumMap<RecipeViewSlots.Source, EnumSet<Direction>>>();
     final var seenResources = new HashSet<Content>();
     final var ambiguousMultiplicity = new HashSet<Content>();
     for (final var data : views) {
@@ -98,15 +99,17 @@ final class RecipeViewerRoles {
         final var roles = viewerSlots.getOrDefault(content, List.of());
         if (roles.isEmpty()) return;
         final var directions = EnumSet.copyOf(roles);
-        if (directions.size() > 1 || matches.size() <= roles.size())
+        if (directions.size() > 1 || matches.size() <= roles.size()) {
           matched.computeIfAbsent(content, ignored -> EnumSet.noneOf(Direction.class)).addAll(directions);
-        else ambiguousMultiplicity.add(content);
+          sourceRoles.computeIfAbsent(content, ignored -> new EnumMap<>(RecipeViewSlots.Source.class))
+              .computeIfAbsent(row.source(), ignored -> EnumSet.noneOf(Direction.class)).addAll(directions);
+        } else ambiguousMultiplicity.add(content);
       });
     }
     jsonSlots.forEach((content, matches) -> {
       final Set<Direction> roles = matched.getOrDefault(content, EnumSet.noneOf(Direction.class));
       final String reason;
-      if (roles.size() > 1) reason = "Resource occurs in several recipe viewer roles: " + roles;
+      if (roles.size() > 1) reason = "Resource occurs in several recipe viewer roles: " + sourceRoles.get(content);
       else if (roles.size() == 1 && !ambiguousMultiplicity.contains(content)) reason = "";
       else if (ambiguousMultiplicity.contains(content)) reason = "Repeated value cannot be assigned to every JSON path";
       else if (seenResources.contains(withoutAmount(content))) reason = "Recipe viewer quantity differs";

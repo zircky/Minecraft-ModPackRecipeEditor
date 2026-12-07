@@ -2,6 +2,7 @@ package dev.recipeeditor.ui;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import dev.recipeeditor.companionclient.RecipeViewerHistory;
 import dev.recipeeditor.companionprotocol.ProtocolCodec;
 import dev.recipeeditor.companionprotocol.RecipeViewSlots;
 import dev.recipeeditor.companionprotocol.RecipeViewSlots.*;
@@ -64,6 +65,26 @@ final class RecipeViewerRolesTest {
     assertFalse(conflicting.editable());
     final var confirmed = slot(snapshot(List.of(recipe(0, raw, slot(Role.CATALYST, 2)))), raw);
     assertTrue(confirmed.editable());
+  }
+
+  @Test
+  void successiveCollectionsRetainBothSourcesAndRejectStalePayload() {
+    final var emi = snapshot(List.of(recipe(0, RAW, slot(Role.INPUT, 2))));
+    final var jei = snapshot(List.of(recipe(0, RAW, slot(Role.OUTPUT, 2), Source.jei, null)));
+    final var merged = RecipeViewerHistory.merge(emi, jei);
+    final var rows = merged.recipes().getFirst().properties().getAsJsonArray(RecipeViewSlots.CAPABILITY);
+    assertEquals(2, rows.size());
+    final var conflicting = slot(merged, RAW);
+    assertFalse(conflicting.editable());
+    assertTrue(conflicting.diagnostic().contains("emi=[INPUT]"));
+    assertTrue(conflicting.diagnostic().contains("jei=[OUTPUT]"));
+    assertEquals(2, RecipeViewerHistory.merge(merged, jei).recipes().getFirst().properties()
+        .getAsJsonArray(RecipeViewSlots.CAPABILITY).size());
+
+    final var changed = RAW.replace("fixture:part", "fixture:other");
+    final var changedJei = snapshot(List.of(recipe(0, changed, slot(Role.OUTPUT, 2), Source.jei, null)));
+    assertEquals(1, RecipeViewerHistory.merge(emi, changedJei).recipes().getFirst().properties()
+        .getAsJsonArray(RecipeViewSlots.CAPABILITY).size());
   }
 
   @Test

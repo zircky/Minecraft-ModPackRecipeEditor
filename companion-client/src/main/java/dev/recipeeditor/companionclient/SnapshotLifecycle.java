@@ -68,6 +68,17 @@ public final class SnapshotLifecycle {
     return store.loadLatest(candidate);
   }
 
+  /** Candidate only. RecipeViewerHistory checks environment and recipe identity before using any observations. */
+  public Optional<Snapshot> previousViewerEvidence(final ModpackDefinition pack) {
+    try {
+      final var candidate = store.previousFor(pack.gameDirectory().toRealPath());
+      return candidate.isEmpty() ? Optional.empty() : store.loadLatest(candidate.orElseThrow());
+    } catch (IOException | RuntimeException unavailable) {
+      logger.debug("Previous recipe viewer evidence could not be opened", unavailable);
+      return Optional.empty();
+    }
+  }
+
   public void retainLegacyBeforeCompanionUpdate(final ModpackDefinition pack) throws IOException {
     final var current = ModpackFingerprint.calculate(pack);
     final var legacy = ModpackFingerprint.legacy(pack, java.util.Map.of());

@@ -895,7 +895,12 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     fingerprint.thenCompose(before -> {
           if (pack != selected) return CompletableFuture.failedFuture(new CancellationException("Project changed"));
           return connection.synchronizeBase(stage -> showProgress(selected, stage))
-              .thenApplyAsync(data -> saveCollected(selected, before, retainPreviewScope(before, previousFile, previous, data), handshake), storage)
+              .thenApplyAsync(data -> {
+                final var retained = selected != null && data.viewerCollectionPending()
+                    ? dev.recipeeditor.companionclient.RecipeViewerHistory.merge(
+                        previous == null ? lifecycle.previousViewerEvidence(selected).orElse(null) : previous, data) : data;
+                return saveCollected(selected, before, retainPreviewScope(before, previousFile, previous, retained), handshake);
+              }, storage)
               .thenApply(saved -> new CollectedBase(before, saved.getKey(), saved.getValue()));
         })
         .whenComplete((result, error) -> Platform.runLater(() -> {
@@ -942,7 +947,9 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
           return base.snapshot().withViewerCollection(base.snapshot().recipes(), List.of(), "Recipe viewer collection cancelled");
         }).thenApplyAsync(data -> {
           if (pack != selected) throw new CancellationException("Project changed");
-          return saveCollected(selected, base.fingerprint(), data, handshake);
+          final var merged = selected == null ? data
+              : dev.recipeeditor.companionclient.RecipeViewerHistory.merge(base.snapshot(), data);
+          return saveCollected(selected, base.fingerprint(), merged, handshake);
         }, storage).whenComplete((saved, failure) -> Platform.runLater(() -> {
           if (closed || pack != selected) return;
           if (failure == null) accept(saved.getKey(), saved.getValue(), false);
