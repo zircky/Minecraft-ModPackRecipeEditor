@@ -51,6 +51,11 @@ public final class DynamicRecipeSource {
         && source.discoveryMethod().endsWith(" | " + digest(id + "\n" + json));
   }
 
+  public RecipeSource unvalidated(final RecipeSource source, final ResourceLocation id) {
+    if (!isDraft(source)) throw new IllegalArgumentException("Expected a dynamic draft");
+    return pendingCopy(source, id);
+  }
+
   RecipeSource pendingCopy(final RecipeSource source, final ResourceLocation target) {
     final String method = source.discoveryMethod();
     final String scope = isPending(source) ? method.substring(DRAFT.length())

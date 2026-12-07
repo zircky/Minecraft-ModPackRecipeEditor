@@ -2,6 +2,8 @@ package dev.recipeeditor.ui;
 
 import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.recipeengine.DiscoveryResult;
+import dev.recipeeditor.recipeengine.editor.ProjectDocument;
+import dev.recipeeditor.recipeengine.editor.StoredSlotCapability;
 import dev.recipeeditor.registry.ResourceKind;
 
 import java.nio.charset.StandardCharsets;
@@ -18,6 +20,23 @@ final class SlotCapabilityChecks {
   // Different stacks can have different constraints at the same serializer path.
   private record Check(Key key, String witness) {}
   private final Map<Check, CompletableFuture<Boolean>> results = new LinkedHashMap<>();
+  private final Map<StoredSlotCapability.Key, StoredSlotCapability> saved = new LinkedHashMap<>();
+  private final Runnable changed;
+  private List<StoredSlotCapability> persisted;
+
+  SlotCapabilityChecks() {
+    this(List.of(), () -> {});
+  }
+
+  SlotCapabilityChecks(final List<StoredSlotCapability> loaded, final Runnable changed) {
+    loaded.forEach(row -> saved.put(row.key(), row));
+    persisted = List.copyOf(loaded);
+    this.changed = changed;
+  }
+
+  synchronized List<StoredSlotCapability> snapshot() { return List.copyOf(saved.values()); }
+  synchronized void markSaved(final List<StoredSlotCapability> snapshot) { persisted = List.copyOf(snapshot); }
+  synchronized boolean dirty() { return !persisted.equals(snapshot()); }
 
   CompletableFuture<Set<Action>> available(final String modsHash, final dev.recipeeditor.recipeengine.RecipeDefinition recipe,
       final InferredRecipeSlots.Slot slot, final DiscoveryResult discovery,
@@ -26,7 +45,14 @@ final class SlotCapabilityChecks {
     final var id = recipe.id().toString();
     for (final var probe : probes(recipe.rawJson(), slot, discovery).entrySet()) {
       final var key = new Check(new Key(recipe.type().displayId(), slot.pointer(), probe.getKey(), modsHash),
-          digest(id + "\n" + recipe.rawJson() + "\n" + probe.getValue()));
+          digest(id + "\n" + compact(recipe.rawJson()) + "\n" + compact(probe.getValue())));
+      if (validate == null) {
+        final var savedResult = stored(key);
+        if (savedResult == null) continue;
+        if (!savedResult.accepted()) return CompletableFuture.completedFuture(Set.of());
+        checks.put(probe.getKey(), CompletableFuture.completedFuture(true));
+        continue;
+      }
       checks.put(probe.getKey(), check(key, id, probe.getValue(), validate));
     }
     return CompletableFuture.allOf(checks.values().toArray(CompletableFuture[]::new)).thenApply(ignored -> {
@@ -38,13 +64,41 @@ final class SlotCapabilityChecks {
 
   private synchronized CompletableFuture<Boolean> check(final Check key, final String id, final String candidate,
       final BiFunction<String, String, CompletableFuture<String>> validate) {
+    if (key.key().modsHash().isBlank()) return validate.apply(id, candidate).thenApply(String::isEmpty);
+    final var retained = stored(key);
+    if (retained != null) return CompletableFuture.completedFuture(retained.accepted());
     final var existing = results.get(key);
     if (existing != null) return existing;
     if (results.size() >= 4096) results.remove(results.keySet().iterator().next());
-    final var check = validate.apply(id, candidate).thenApply(String::isEmpty);
+    final var check = validate.apply(id, candidate).thenApply(diagnostic -> {
+      remember(key, diagnostic.isEmpty());
+      return diagnostic.isEmpty();
+    });
     results.put(key, check);
     check.whenComplete((ignored, failure) -> { if (failure != null) remove(key, check); });
     return check;
+  }
+
+  private static StoredSlotCapability.Key persistentKey(final Check check) {
+    final var key = check.key();
+    return key.modsHash().matches("[0-9a-f]{64}") ? new StoredSlotCapability.Key(key.serializer(), key.path(),
+        StoredSlotCapability.Action.valueOf(key.capability().name()), key.modsHash(), check.witness()) : null;
+  }
+
+  private synchronized StoredSlotCapability stored(final Check check) {
+    return saved.get(persistentKey(check));
+  }
+
+  private synchronized void remember(final Check check, final boolean accepted) {
+    final var key = persistentKey(check);
+    if (key == null) return;
+    if (saved.size() >= ProjectDocument.MAX_SLOT_CAPABILITIES) saved.remove(saved.keySet().iterator().next());
+    saved.put(key, new StoredSlotCapability(key.serializer(), key.path(), key.action(), key.fingerprint(), key.witness(), accepted));
+    changed.run();
+  }
+
+  private static String compact(final String raw) {
+    return com.google.gson.JsonParser.parseString(raw).toString();
   }
 
   private synchronized void remove(final Check key, final CompletableFuture<Boolean> check) {

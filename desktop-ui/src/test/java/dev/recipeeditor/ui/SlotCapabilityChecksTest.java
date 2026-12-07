@@ -43,6 +43,52 @@ final class SlotCapabilityChecksTest {
   }
 
   @Test
+  void keeps5707PreviouslyAcceptedSlotsAvailableAfterReopeningOffline() {
+    final var alternate = new RegistryEntry(ResourceLocation.parse("minecraft:stone"), ResourceKind.ITEM, "Stone", "",
+        Map.of(), List.of(), List.of(), DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture");
+    final var discovery = new DiscoveryResult(Path.of("."), new RegistryIndex(List.of(alternate)),
+        new RecipeIndex(List.of(), new TagIndex(List.of())), List.of(), 0);
+    final String raw = "{\"type\":\"twilightforest:drying\",\"result\":{\"id\":\"fixture:output\"}}";
+    final var slot = slot(raw);
+    final var model = recipe(raw);
+    final String fingerprint = "c".repeat(64);
+    final var samples = java.util.stream.IntStream.range(0, 5707)
+        .mapToObj(i -> new RecipeDefinition(ResourceLocation.parse("fixture:drying/" + i), model.type(), model.inputs(),
+            model.outputs(), model.layout(), model.properties(), model.source(), model.rawJson(), model.status(), model.diagnostics()))
+        .toList();
+    final var checks = new SlotCapabilityChecks();
+    for (final var recipe : samples) {
+      assertEquals(Set.of(SlotCapabilityChecks.Action.REPLACE), checks.available(fingerprint, recipe, slot, discovery,
+          (id, json) -> CompletableFuture.completedFuture("")).join());
+    }
+    final var reopened = new SlotCapabilityChecks(checks.snapshot(), () -> {});
+    assertEquals(5707, samples.stream().filter(recipe ->
+        reopened.available(fingerprint, recipe, slot, discovery, null).join().contains(SlotCapabilityChecks.Action.REPLACE)).count());
+  }
+
+  @Test
+  void checksReopenOfflineOnlyWithMatchingBuildAndWitness() {
+    final var alternate = new RegistryEntry(ResourceLocation.parse("minecraft:stone"), ResourceKind.ITEM, "Stone", "",
+        Map.of(), List.of(), List.of(), DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture");
+    final var discovery = new DiscoveryResult(Path.of("."), new RegistryIndex(List.of(alternate)),
+        new RecipeIndex(List.of(), new TagIndex(List.of())), List.of(), 0);
+    final String raw = "{\"type\":\"twilightforest:drying\",\"result\":{\"id\":\"fixture:stackable\",\"count\":1}}";
+    final String fingerprint = "a".repeat(64);
+    final var checks = new SlotCapabilityChecks();
+    final var expected = Set.of(SlotCapabilityChecks.Action.REPLACE, SlotCapabilityChecks.Action.QUANTITY);
+    assertEquals(expected, checks.available(fingerprint, recipe(raw), slot(raw), discovery,
+        (id, json) -> CompletableFuture.completedFuture("")).join());
+    final var restored = new SlotCapabilityChecks(checks.snapshot(), () -> {});
+    assertEquals(expected, restored.available(fingerprint, recipe(raw), slot(raw), discovery, null).join());
+    final var replaceOnly = checks.snapshot().stream().filter(check -> check.action().name().equals("REPLACE")).toList();
+    assertEquals(Set.of(SlotCapabilityChecks.Action.REPLACE),
+        new SlotCapabilityChecks(replaceOnly, () -> {}).available(fingerprint, recipe(raw), slot(raw), discovery, null).join());
+    assertEquals(Set.of(), restored.available("b".repeat(64), recipe(raw), slot(raw), discovery, null).join());
+    final String different = raw.replace("stackable", "other");
+    assertEquals(Set.of(), restored.available(fingerprint, recipe(different), slot(different), discovery, null).join());
+  }
+
+  @Test
   void viewerRoleDoesNotEnableMutationWithoutSuccessfulCodecProbe() {
     final var alternate = new RegistryEntry(ResourceLocation.parse("minecraft:honeycomb"), ResourceKind.ITEM, "Honeycomb", "",
         Map.of(), List.of(), List.of(), DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture");

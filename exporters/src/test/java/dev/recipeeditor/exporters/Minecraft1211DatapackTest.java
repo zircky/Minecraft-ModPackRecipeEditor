@@ -71,6 +71,46 @@ final class Minecraft1211DatapackTest {
   }
 
   @Test
+  void exportsOriginalLoaderConditionsAndWarnsWhenEditing() throws Exception {
+    final var f = new ExportFixtures(root);
+    final var jar = f.source.resolve("kubejs.jar");
+    final var kubejs = new ModMetadata("kubejs", "KubeJS", "2101.7.2-build.381", "", List.of(), List.of(),
+        ModLoaderType.NEOFORGE, "fixture", "");
+    final var scan = new ModScanResult(jar, List.of(new ModDefinition(kubejs, jar, ScanStatus.OK, List.of())), ScanStatus.OK, List.of());
+    final var pack = new ModpackDefinition(f.source, f.source, "Prism", new MinecraftVersion("1.21.1", List.of()),
+        new ModLoaderDefinition(ModLoaderType.NEOFORGE, "21.1.268", List.of()), List.of(scan));
+    final var profile = new ExportProfile("conditions", "Conditions", f.target, ExportFormat.DATAPACK,
+        OverwritePolicy.REFUSE, true, "1.21.1", "NEOFORGE");
+    final var id = dev.recipeeditor.core.ResourceLocation.parse("industrialforegoing:dissolution_chamber/lens");
+    final String path = "data/industrialforegoing/recipe/dissolution_chamber/lens.json";
+    final String json = "{\"type\":\"industrialforegoing:dissolution_chamber\",\"processingTime\":200}";
+    final String old = json.replace("200", "100").replace("{\"type\"", "{\"neoforge:conditions\":[{\"type\":\"neoforge:item_exists\","
+        + "\"item\":\"industrialforegoing:orange_laser_lens\"}],\"type\"");
+    Files.createDirectories(f.source.resolve(path).getParent());
+    Files.writeString(f.source.resolve(path), old);
+    final var format = new Minecraft1211Integration();
+    final var validator = new RecipeValidator(format.parsers(), new RegistryIndex(List.of()), format.layout());
+    final var original = validator.validate(id, old,
+        new RecipeSource(SourceType.DATAPACK, List.of(), f.source, path, "fixture")).recipe();
+    final var originals = new RecipeIndex(List.of(original), new TagIndex(List.of()));
+    final var dynamic = new DynamicRecipeSource();
+    final var replacement = validator.validate(id, json, dynamic.validated(dynamic.draft(pack, id), id, json)).recipe();
+    final var change = new RecipeChange(id, RecipeChangeType.UPDATE, List.of(OriginalRecipeReference.from(original)),
+        List.of(replacement), Instant.EPOCH, Map.of());
+    final var context = new ExportContext(pack, originals, new RecipeChangeSet(Map.of(id, change)), f.project,
+        profile, List.of(), Set.of(), false);
+    for (final RecipeExporter writer : List.of(new DatapackRecipeExporter(), new KubeJsDataExporter())) {
+      final var exported = writer.generate(List.of(change), context).values().stream().filter(raw -> raw.contains("processingTime")).findFirst().orElseThrow();
+      assertTrue(exported.contains("\"neoforge:conditions\""));
+      assertTrue(exported.contains("\"processingTime\":200"));
+    }
+    assertFalse(new KubeJsJavaScriptExporter().checkCapability(change, context).supported());
+    final var diagnostics = new ExportValidator(validator).check(change, context, false);
+    assertTrue(diagnostics.stream().anyMatch(row -> row.level() == ExportDiagnostic.Level.WARNING && row.message().contains("loader conditions")));
+    assertFalse(diagnostics.stream().anyMatch(row -> row.level() == ExportDiagnostic.Level.ERROR), diagnostics.toString());
+  }
+
+  @Test
   void dynamicExportRequiresValidationOfTheExactPayloadInTheSameInstance() throws Exception {
     final var f = new ExportFixtures(root);
     final var jar = f.source.resolve("kubejs.jar");

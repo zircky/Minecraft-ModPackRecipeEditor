@@ -51,7 +51,7 @@ final class DynamicRecipeEditor {
               final java.util.function.Function<InferredRecipeSlots.Slot,
                   java.util.concurrent.CompletableFuture<java.util.Set<SlotCapabilityChecks.Action>>> capabilities,
               final java.util.function.BiConsumer<InferredRecipeSlots.Slot, UnaryOperator<String>> editSlot,
-              final ProjectSlotRoles projectRoles, final Runnable refresh,
+              final ProjectSlotRoles projectRoles, final Runnable refresh, final boolean liveValidation,
               final java.util.Collection<dev.recipeeditor.companionprotocol.RuntimeData.Recipe> roleExamples) {
     final var root = JsonParser.parseString(recipe.rawJson()).getAsJsonObject();
     final var content = new VBox(8, new Label(recipe.type().displayId()),
@@ -99,8 +99,13 @@ final class DynamicRecipeEditor {
       view.machineSlots((slot, address) -> {
         final var target = addresses.get(address);
         if (target != null && target.editable()) capabilities.apply(target).thenAccept(allowed -> {
-          if (allowed.isEmpty()) return;
-          final Runnable enable = () -> slot.editable(() -> pickInferredResource(slot, target, discovery, language, allowed, editSlot), null);
+          final Runnable enable = () -> {
+            if (allowed.isEmpty()) {
+              if (!liveValidation) slot.describeTooltip("", "\nNo matching saved successful check. Verify in Minecraft.");
+              return;
+            }
+            slot.editable(() -> pickInferredResource(slot, target, discovery, language, allowed, editSlot), null);
+          };
           if (javafx.application.Platform.isFxApplicationThread()) enable.run();
           else javafx.application.Platform.runLater(enable);
         });

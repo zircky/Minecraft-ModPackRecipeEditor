@@ -51,7 +51,7 @@ public final class KubeJsDataExporter implements RecipeExporter {
     for (final var change : changes) {
       final var capability = checkCapability(change, context);
       if (!capability.supported()) throw new IllegalArgumentException(capability.reason());
-      if (files.putIfAbsent(targetFile(change, context), change.replacement().getFirst().rawJson() + "\n") != null)
+      if (files.putIfAbsent(targetFile(change, context), ExportConditions.json(change, context) + "\n") != null)
         throw new IllegalArgumentException("Duplicate KUBEJS_DATA target for " + change.id());
     }
     return files;

@@ -40,7 +40,7 @@ public final class DatapackRecipeExporter implements RecipeExporter {
     for (final var change : changes) {
       if (!checkCapability(change, context).supported())
         throw new IllegalArgumentException("Unsupported datapack operation");
-      files.put(root + new RecipeDataPathResolver().resolve(context.modpack().minecraftVersion().value(), change.id()), change.replacement().getFirst().rawJson() + "\n");
+      files.put(root + new RecipeDataPathResolver().resolve(context.modpack().minecraftVersion().value(), change.id()), ExportConditions.json(change, context) + "\n");
     }
     return files;
   }

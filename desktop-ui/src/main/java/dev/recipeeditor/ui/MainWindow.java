@@ -54,6 +54,7 @@ public final class MainWindow {
   private RecipeEditorService editor;
   private Path projectFile, pendingProjectFile;
   private ProjectSlotRoles projectSlotRoles = new ProjectSlotRoles(List.of(), this::slotRolesChanged);
+  private SlotCapabilityChecks projectSlotCapabilities = newSlotCapabilities(List.of());
   private ProjectDocument pendingProject;
   private boolean projectSaving;
   private boolean runtimePreparing;
@@ -419,6 +420,7 @@ public final class MainWindow {
       appliedRuntime = null;
       projectFile = null;
       projectSlotRoles = new ProjectSlotRoles(List.of(), this::slotRolesChanged);
+      projectSlotCapabilities = newSlotCapabilities(List.of());
       analyze();
     }));
   }
@@ -468,6 +470,7 @@ public final class MainWindow {
         appliedRuntime = null;
         if (pendingProject != null) {
           projectSlotRoles = new ProjectSlotRoles(pendingProject.slotRoles(), this::slotRolesChanged);
+          projectSlotCapabilities = newSlotCapabilities(pendingProject.slotCapabilities());
           projectFile = pendingProjectFile;
           pendingProject = null;
           pendingProjectFile = null;
@@ -476,6 +479,7 @@ public final class MainWindow {
         materials = new MaterialsBrowserView(result, textures, this::forForm);
         recipes = new RecipeBrowserView(result, editor, editorTasks, this::openExport, dev.recipeeditor.integrations.api.IntegrationContext.from(imported.modpack()));
         recipes.projectSlotRoles(projectSlotRoles);
+        recipes.slotCapabilities(projectSlotCapabilities);
         recipes.creationPack(imported.modpack());
         org.slf4j.LoggerFactory.getLogger(MainWindow.class).debug("Shared recipe browser opened for Minecraft {} with authoring={}", version, editable);
         recipeStatus.textProperty().unbind();
@@ -648,7 +652,13 @@ public final class MainWindow {
   }
 
   private boolean projectDirty() {
-    return editor != null && (editor.dirty() || projectSlotRoles.dirty());
+    return editor != null && (editor.dirty() || projectSlotRoles.dirty() || projectSlotCapabilities.dirty());
+  }
+
+  private SlotCapabilityChecks newSlotCapabilities(final List<StoredSlotCapability> saved) {
+    return new SlotCapabilityChecks(saved, () -> Platform.runLater(() -> {
+      if (!closed) slotRolesChanged();
+    }));
   }
 
   private void slotRolesChanged() {
@@ -671,7 +681,8 @@ public final class MainWindow {
     final var destination = target;
     final var current = editor;
     final var snapshot = current.persistentSnapshot();
-    final var document = ProjectDocument.capture(imported.modpack().selectedDirectory(), snapshot, projectSlotRoles.values());
+    final var document = ProjectDocument.capture(imported.modpack().selectedDirectory(), snapshot,
+        projectSlotRoles.values(), projectSlotCapabilities.snapshot());
     projectSaving = true;
     setBusy(true);
     status.setText("Saving project...");
@@ -687,6 +698,7 @@ public final class MainWindow {
       if (editor == current) {
         current.markPersisted(snapshot);
         projectSlotRoles.markSaved(document.slotRoles());
+        projectSlotCapabilities.markSaved(document.slotCapabilities());
         projectFile = destination;
         recipes.updateTracking();
         updateProjectState();
@@ -729,7 +741,7 @@ public final class MainWindow {
   private record RuntimeMerge(RegistryMergeService.Result registry, RecipeMergeService.Result recipes,
                               RuntimeRecipeCatalog.Catalog catalog,
                               List<dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog.Machine> machines,
-                              String fingerprint,
+                              String fingerprint, String validationFingerprint,
                               List<dev.recipeeditor.companionprotocol.ItemPreviewRequest> variantPreviews,
                               DiscoveryResult discovery,
                               RecipeDisplayNameResolver names, WorldRegistryIndex worldRegistry,
@@ -793,12 +805,13 @@ public final class MainWindow {
       performance.debug("Runtime recipe normalization and indexing: recipes={}, elapsedMs={}", snapshot.recipes().size(),
           java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - normalizationStarted));
       final String fingerprint = previewFingerprint(pack, file, snapshot);
+      final String validationFingerprint = slotValidationFingerprint(pack, snapshot);
       current.applyRuntimeCatalog(registry.preferred(), catalog.visible(), catalog.authorable(), catalog.incompatible(), catalog.externalRuntimeIds(),
           snapshot.environment().sourceInstance() + " @ " + snapshot.environment().collectedAt());
       final var machines = new dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog().load(snapshot);
       final var unified = new DiscoveryResult(source.selectedRoot(), registry.preferred(), new RecipeIndex(source.recipes().recipes(),
           registry.runtimeTags()), source.diagnostics(), source.elapsedMillis(), source.installedMods());
-      return new RuntimeMerge(registry, recipes, catalog, machines, fingerprint,
+      return new RuntimeMerge(registry, recipes, catalog, machines, fingerprint, validationFingerprint,
           new RecipePreviewVariants().collect(current.effective().recipes(), catalog.visible().recipes()),
           unified, RecipeBrowserView.names(unified, machines, snapshot.registries()),
           WorldRegistryIndex.build(unified.registry(), snapshot, java.util.Locale.getDefault().getLanguage().equals("ru") ? "ru_ru" : "en_us"),
@@ -821,7 +834,7 @@ public final class MainWindow {
       mountedResources.ifPresent(this::select);
       recipes.runtimeRegistries(merged.worldRegistry(), merged.recipeTypes());
       recipes.dynamicValidation((id, raw) -> runtime.validateRecipe(snapshot, id, raw), runtime::recipeValidationAvailable,
-          merged.fingerprint());
+          merged.validationFingerprint());
       recipes.runtime(merged.catalog(), unified, merged.machines(), merged.names());
       performance.info("Runtime recipe catalog mounted: recipes={}, preparationMs={}", snapshot.recipes().size(),
           java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - preparationStarted));
@@ -858,6 +871,20 @@ public final class MainWindow {
       return ModpackFingerprint.calculate(pack).value();
     } catch (java.io.IOException failure) {
       throw new java.io.UncheckedIOException("Cannot fingerprint preview cache", failure);
+    }
+  }
+
+  private String slotValidationFingerprint(final ModpackDefinition pack, final RuntimeData.Snapshot snapshot) {
+    try {
+      final String identity = ModpackFingerprint.calculate(pack).value() + "\n" + new DynamicRecipeSource().scope(pack)
+          + "\n" + snapshot.environment().companionVersion();
+      return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+          .digest(identity.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    } catch (java.io.IOException invalid) {
+      org.slf4j.LoggerFactory.getLogger(MainWindow.class).warn("Could not verify the offline slot-check fingerprint", invalid);
+      return "";
+    } catch (java.security.NoSuchAlgorithmException impossible) {
+      throw new IllegalStateException(impossible);
     }
   }
 

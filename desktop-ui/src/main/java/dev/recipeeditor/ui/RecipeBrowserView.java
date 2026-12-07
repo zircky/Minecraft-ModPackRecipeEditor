@@ -373,8 +373,11 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
                          final java.util.function.BooleanSupplier available, final String modsHash) {
     dynamicValidation = validation;
     dynamicValidationAvailable = available;
-    inferredCapabilities = new SlotCapabilityChecks();
     inferredModsHash = modsHash;
+  }
+
+  void slotCapabilities(final SlotCapabilityChecks capabilities) {
+    inferredCapabilities = capabilities;
   }
 
   private boolean dynamicRecipe(final RecipeDefinition recipe) {
@@ -1006,7 +1009,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     statusSummary.set(String.format(Locale.getDefault(), "%,d / %,d recipes · %d modified · %d created · %d deleted · %d conflicts · %s%s",
         filteredRecipes, editor.effective().recipes().size(), counts.getOrDefault(RecipeChangeType.UPDATE, 0),
         counts.getOrDefault(RecipeChangeType.CREATE, 0), counts.getOrDefault(RecipeChangeType.DELETE, 0), editor.conflicts().size(),
-        editor.dirty() || projectFile == null || projectSlotRoles != null && projectSlotRoles.dirty()
+        editor.dirty() || projectFile == null || projectSlotRoles != null && projectSlotRoles.dirty() || inferredCapabilities.dirty()
             ? "Project unsaved" : "Project saved", runtime == null ? "" : " · Offline ready"));
     if (historyButtons.size() == 2) {
       availability(historyButtons.get(0), editor.canUndo(), "No project change to undo");
@@ -1377,6 +1380,30 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
 
   private boolean canEdit(final RecipeDefinition recipe) {
     return !runtimePreparing && editor.canChange(recipe.id()) && !readOnlyModRecipe(recipe);
+  }
+
+  String editorUnavailableReason(final RecipeDefinition recipe) {
+    if (canEdit(recipe)) return "";
+    if (runtimePreparing) return "Waiting for the runtime catalog.";
+    if (!authoringSupported) return "The selected Minecraft version has no authoring support.";
+    if (editor.hasConflict(recipe.id())) return "Resolve the source conflict before editing.";
+    if (runtime != null) {
+      final var observed = runtime.evidence().get(recipe.id());
+      if (observed != null) {
+        final var state = observed.runtime().properties();
+        if (state.has("runtimeVariants")) return "Several runtime variants share this ID.";
+        if (!state.has("codecPayload") && editor.authoringBases().findById(recipe.id()).isEmpty())
+          return "The snapshot has no serializer JSON for a verified editing base.";
+        if (runtime.incompatible().contains(recipe.id()))
+          return "The source JSON and the effective recipe differ, or the original source is ambiguous.";
+        if (!observed.runtime().diagnostics().isEmpty() && editor.authoringBases().findById(recipe.id()).isEmpty())
+          return "The game reported serializer errors. Open Diagnostics for the details.";
+        if (observed.runtime().serializer().startsWith("gtceu:") && editor.authoringBases().findById(recipe.id()).isEmpty())
+          return "This GregTech serializer needs a verified adapter. Its runtime JSON is available for inspection.";
+      }
+    }
+    if (readOnlyModRecipe(recipe)) return "No verified authoring adapter for this recipe in the current build.";
+    return "No verified original or dynamic editing base for this recipe.";
   }
 
   private boolean canDuplicate(final RecipeDefinition recipe) {
@@ -1855,7 +1882,9 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       }
     }
     final var saveRecipe = new Button("Save recipe");
-    availability(saveRecipe, false, "Select a slot to edit this recipe");
+    final String unavailable = editorUnavailableReason(recipe);
+    availability(saveRecipe, false, unavailable.isEmpty() ? "Select a slot to edit this recipe" : unavailable);
+    if (!unavailable.isEmpty()) viewer.getChildren().add(label(unavailable));
     final var settings = new Button(dynamicRecipe(recipe) ? "Edit recipe" : "Edit recipe settings");
     settings.setOnAction(event -> edit(recipe));
     final boolean hasSettings = canEdit(recipe) && (dynamicRecipe(recipe)
@@ -1926,6 +1955,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     if (displayNames.derivedName(recipe.type().displayId(), language.getValue()))
       messages.add("Display name derived from recipe type ID: " + recipe.type().displayId());
     messages.add("Edit: " + canEdit(recipe) + " · Duplicate: " + canDuplicate(recipe) + " · Delete: " + canDelete(recipe));
+    final String unavailable = editorUnavailableReason(recipe);
+    if (!unavailable.isEmpty()) messages.add(unavailable);
     messages.add("Generated export is validated for the chosen format in the Export Wizard.");
     if (gregTech && !canEdit(recipe)) messages.addAll(new dev.recipeeditor.integrations.gregtech.GregTechIntegration()
         .capabilities(integration).diagnostics());

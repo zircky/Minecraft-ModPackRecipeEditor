@@ -116,12 +116,21 @@ final class RuntimeRecipeCatalog {
           && !state.has("runtimeVariants") && (specialized.isEmpty() && projected.isPresent()
             ? codecMatchesStatic(entry, state) : compatibleStatic(entry, observed, state));
       if (projected.isPresent()) {
-        final var verified = projected.get();
+        var verified = projected.get();
+        if (singleStatic && prior.isEmpty()) {
+          final var original = entry.staticDefinitions().getFirst();
+          final String retained = RecipeLoadConditions.preserve(original.rawJson(), verified.rawJson());
+          if (!retained.equals(verified.rawJson())) {
+            verified = new RecipeDefinition(verified.id(), verified.type(), verified.inputs(), verified.outputs(),
+                verified.layout(), verified.properties(), verified.source(), retained, verified.status(), verified.diagnostics());
+          }
+        }
+        final var definition = verified;
         final var visual = gregTech.project(entry.id(), observed, state, verified.source(), metadata);
         if (singleStatic && prior.isEmpty() && AdditionalRecipeSchema.find(observed.serializer()).isPresent())
           visible.add(entry.staticDefinitions().getFirst());
-        else visible.add(visual.map(view -> new RecipeDefinition(verified.id(), verified.type(), verified.inputs(), view.outputs(),
-            view.layout(), view.properties(), verified.source(), verified.rawJson(), verified.status(), view.diagnostics())).orElse(verified));
+        else visible.add(visual.map(view -> new RecipeDefinition(definition.id(), definition.type(), definition.inputs(), view.outputs(),
+            view.layout(), view.properties(), definition.source(), definition.rawJson(), definition.status(), view.diagnostics())).orElse(definition));
         if (!prior.isEmpty()) {
           bases.addAll(prior);
         } else if (entry.staticDefinitions().isEmpty()) bases.add(projected.get());
@@ -282,7 +291,10 @@ final class RuntimeRecipeCatalog {
   private boolean codecMatchesStatic(final RecipeMergeService.Entry entry, final JsonObject state) {
     try {
       final var codec = state.get("codecPayload");
-      return codec != null && codec.equals(com.google.gson.JsonParser.parseString(entry.staticDefinitions().getFirst().rawJson()));
+      if (codec == null) return false;
+      final var original = entry.staticDefinitions().getFirst().rawJson();
+      return codec.equals(com.google.gson.JsonParser.parseString(original))
+          || RecipeLoadConditions.present(original) && RecipeLoadConditions.matchesObservation(original, codec.toString());
     } catch (com.google.gson.JsonParseException invalid) {
       return false;
     }
