@@ -136,6 +136,11 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       1, 1, 0, java.util.concurrent.TimeUnit.MILLISECONDS, new java.util.concurrent.ArrayBlockingQueue<>(1),
       Thread.ofVirtual().name("recipe-catalog-filter").factory());
   private java.nio.file.Path projectFile;
+  private ProjectSlotRoles projectSlotRoles;
+
+  void projectSlotRoles(final ProjectSlotRoles roles) {
+    projectSlotRoles = roles;
+  }
   private final java.util.prefs.Preferences viewPreferences;
   private boolean explicitViewMode, applyingViewMode;
 
@@ -495,6 +500,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     if (closed || runtimePreparing || !allowLeaveDraft()) return;
     final var next = new RecipeEditorSidebar(editorDiscovery, editor, tasks, session, creating, integration);
     next.dynamicValidation(dynamicValidation, dynamicValidationAvailable, inferredCapabilities, inferredModsHash);
+    next.projectSlotRoles(projectSlotRoles);
     if (runtime != null) next.viewerRoles(runtime.viewerRoles());
     next.machines(machines);
     next.worldRegistry(worldRegistry);
@@ -996,7 +1002,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     statusSummary.set(String.format(Locale.getDefault(), "%,d / %,d recipes · %d modified · %d created · %d deleted · %d conflicts · %s%s",
         filteredRecipes, editor.effective().recipes().size(), counts.getOrDefault(RecipeChangeType.UPDATE, 0),
         counts.getOrDefault(RecipeChangeType.CREATE, 0), counts.getOrDefault(RecipeChangeType.DELETE, 0), editor.conflicts().size(),
-        editor.dirty() || projectFile == null ? "Project unsaved" : "Project saved", runtime == null ? "" : " · Offline ready"));
+        editor.dirty() || projectFile == null || projectSlotRoles != null && projectSlotRoles.dirty()
+            ? "Project unsaved" : "Project saved", runtime == null ? "" : " · Offline ready"));
     if (historyButtons.size() == 2) {
       availability(historyButtons.get(0), editor.canUndo(), "No project change to undo");
       availability(historyButtons.get(1), editor.canRedo(), "No project change to redo");

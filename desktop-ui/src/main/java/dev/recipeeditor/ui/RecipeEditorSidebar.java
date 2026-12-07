@@ -30,6 +30,11 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
   private java.util.function.BooleanSupplier dynamicValidationAvailable = () -> false;
   private final Set<String> rejectedInferredSlots = new HashSet<>();
   private SlotCapabilityChecks inferredCapabilities;
+  private ProjectSlotRoles projectSlotRoles;
+
+  void projectSlotRoles(final ProjectSlotRoles roles) {
+    projectSlotRoles = roles;
+  }
   private String inferredModsHash = "";
   private RecipeViewerRoles viewerRoles = RecipeViewerRoles.EMPTY;
 
@@ -398,7 +403,8 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
               slot -> dynamicValidationAvailable.getAsBoolean() && !rejectedInferredSlots.contains(slot.pointer())
                   ? inferredCapabilities.available(inferredModsHash, value.validation().recipe(),
                       slot, discovery, dynamicValidation)
-                  : java.util.concurrent.CompletableFuture.completedFuture(Set.of()), this::validateInferredSlot));
+                  : java.util.concurrent.CompletableFuture.completedFuture(Set.of()), this::validateInferredSlot,
+              projectSlotRoles, () -> render(value)));
       return;
     }
     if (!value.visualSupported()) {

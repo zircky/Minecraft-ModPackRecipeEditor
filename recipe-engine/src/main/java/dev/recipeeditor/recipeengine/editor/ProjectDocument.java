@@ -10,19 +10,31 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
 
-public record ProjectDocument(int version, Path modpackDirectory, List<StoredRecipeChange> changes) {
+public record ProjectDocument(int version, Path modpackDirectory, List<StoredRecipeChange> changes, List<StoredSlotRole> slotRoles) {
+  public ProjectDocument(final int version, final Path modpackDirectory, final List<StoredRecipeChange> changes) {
+    this(version, modpackDirectory, changes, List.of());
+  }
+
   public ProjectDocument {
     if (version != 1) throw new IllegalArgumentException("Unsupported project format version: " + version);
     Objects.requireNonNull(modpackDirectory);
     if (!modpackDirectory.isAbsolute()) throw new IllegalArgumentException("Absolute source directory required");
     changes = List.copyOf(changes);
+    slotRoles = List.copyOf(slotRoles);
+    if (slotRoles.size() > 10000 || slotRoles.stream().map(StoredSlotRole::key).distinct().count() != slotRoles.size())
+      throw new IllegalArgumentException("Invalid/duplicate confirmed slot roles");
     if (changes.size() > 10000 || changes.stream().map(StoredRecipeChange::id).distinct().count() != changes.size())
       throw new IllegalArgumentException("Invalid/duplicate change IDs");
   }
 
   public static ProjectDocument capture(final Path modpack, final RecipeChangeSet changes) {
+    return capture(modpack, changes, List.of());
+  }
+
+  public static ProjectDocument capture(final Path modpack, final RecipeChangeSet changes, final List<StoredSlotRole> slotRoles) {
     return new ProjectDocument(1, modpack, changes.changes().values().stream().map(change -> new StoredRecipeChange(change.id(), change.type(), change.originals(),
-        change.replacement().stream().map(RecipeDefinition::rawJson).toList(), change.timestamp(), change.metadata(), change.replacement().stream().map(RecipeDefinition::source).toList())).toList());
+        change.replacement().stream().map(RecipeDefinition::rawJson).toList(), change.timestamp(), change.metadata(), change.replacement().stream().map(RecipeDefinition::source).toList())).toList(),
+        slotRoles);
   }
 
   public RecipeChangeSet materialize(final RecipeValidator validator, final Path projectFile) {

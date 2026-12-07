@@ -89,7 +89,7 @@ final class ModdedRuntimeReconciliationTest {
             FxLayoutTestSupport.discovery(), textures, 64, "en_us", RecipeViewerRoles.EMPTY, false,
             change -> fail("Rendering cannot mutate the recipe"),
             slot -> java.util.concurrent.CompletableFuture.completedFuture(Set.of(SlotCapabilityChecks.Action.REPLACE)),
-            (slot, change) -> fail("Rendering cannot mutate a slot"));
+            (slot, change) -> fail("Rendering cannot mutate a slot"), null, () -> {});
         final var layout = editor.getChildren().stream().filter(RecipeLayoutRenderer.class::isInstance)
             .map(RecipeLayoutRenderer.class::cast).findFirst().orElseThrow();
         final var slots = new java.util.HashSet<String>();

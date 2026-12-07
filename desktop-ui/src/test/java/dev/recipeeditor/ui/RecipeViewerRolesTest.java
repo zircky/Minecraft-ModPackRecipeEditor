@@ -24,13 +24,13 @@ final class RecipeViewerRolesTest {
 
   @Test
   void singleWitnessConfirmsExistingRecipeButTenAreRequiredForCreation() {
-    final var recipes = IntStream.range(0, 10).mapToObj(i -> recipe(i, RAW, slot(Role.OUTPUT, 2))).toList();
+    final var recipes = IntStream.range(0, 10).mapToObj(i -> recipe(i, RAW, slot(Role.INPUT, 2))).toList();
     final var insufficient = new ArrayList<>(recipes.subList(0, 9));
-    assertEquals(Direction.OUTPUT, slot(snapshot(insufficient), RAW).role());
+    assertEquals(Direction.INPUT, slot(snapshot(insufficient), RAW).role());
     assertFalse(template(snapshot(insufficient)).editable());
     assertTrue(template(snapshot(recipes)).editable());
     final var slot = slot(snapshot(recipes), RAW);
-    assertEquals(Direction.OUTPUT, slot.role());
+    assertEquals(Direction.INPUT, slot.role());
     assertEquals(InferredRecipeSlots.RoleSource.EMI_OR_CODEC, slot.roleSource());
     assertTrue(slot.editable());
   }
@@ -45,11 +45,12 @@ final class RecipeViewerRolesTest {
     assertFalse(conflict.editable());
     assertTrue(conflict.diagnostic().contains("several recipe viewer roles"));
 
-    final var agree = recipe(0, RAW, slot(Role.OUTPUT, 2), Source.emi, Role.OUTPUT);
+    final var agree = recipe(0, RAW, slot(Role.INPUT, 2), Source.emi, Role.INPUT);
     final var agreed = slot(snapshot(List.of(agree)), RAW);
-    assertEquals(Direction.OUTPUT, agreed.role());
+    assertEquals(Direction.INPUT, agreed.role());
     assertTrue(agreed.editable());
-    final var mismatchingContract = contract.find(payload(RAW), RecipeViewerRoles.from(snapshot(List.of(agree)), inferred),
+    final var outputOnly = recipe(0, RAW, slot(Role.OUTPUT, 2));
+    final var mismatchingContract = contract.find(payload(RAW), RecipeViewerRoles.from(snapshot(List.of(outputOnly)), inferred),
         "fixture:recipe_0").getFirst();
     assertFalse(mismatchingContract.editable());
     assertTrue(mismatchingContract.diagnostic().contains("contradicts serializer contract"));
@@ -88,11 +89,48 @@ final class RecipeViewerRolesTest {
   }
 
   @Test
+  void coverageCountsSourcesAndMissingRecipesByRuntimeType() {
+    final var withBoth = recipe(0, RAW, slot(Role.INPUT, 2), Source.emi, Role.INPUT);
+    final var without = recipe(1, RAW, List.of());
+    final var row = RecipeViewerCoverage.count(snapshot(List.of(withBoth, without))).getFirst();
+    assertEquals(SERIALIZER, row.type());
+    assertEquals("EMI + JEI", row.sources());
+    assertEquals(1, row.emi());
+    assertEquals(1, row.jei());
+    assertEquals(1, row.both());
+    assertEquals(1, row.missing());
+  }
+
+  @Test
   void anUnrelatedRecipeCannotVetoOrConfirmTheCurrentValue() {
-    final var snapshot = snapshot(List.of(recipe(0, RAW, slot(Role.OUTPUT, 2)), recipe(1, RAW, slot(Role.INPUT, 2))));
-    assertEquals(Direction.OUTPUT, slot(snapshot, RAW).role());
+    final var snapshot = snapshot(List.of(recipe(0, RAW, slot(Role.INPUT, 2)), recipe(1, RAW, slot(Role.OUTPUT, 2))));
+    assertTrue(slot(snapshot, RAW).editable());
+    assertFalse(slot(snapshot(List.of(recipe(0, RAW, slot(Role.OUTPUT, 2)))), RAW).editable());
     assertFalse(slot(snapshot, RAW.replace("fixture:part", "fixture:new_part")).editable());
     assertFalse(template(snapshot).editable());
+  }
+
+  @Test
+  void explicitFieldNamesResolveResourcesUsedOnBothSidesByOneViewer() {
+    final var raw = RAW.replace("\"input\"", "\"output\":{\"item\":\"fixture:part\",\"count\":2},\"input\"");
+    final var recipe = recipe(0, raw, List.of(new RecipeViewSlots(Source.jei, "fixture:category", "fixture:recipe_0",
+        List.of(slot(Role.INPUT, 2), slot(Role.OUTPUT, 2)))));
+    final var projected = inferred.find(payload(raw), RecipeViewerRoles.from(snapshot(List.of(recipe)), inferred), recipe.id());
+    assertEquals(List.of(Direction.OUTPUT, Direction.INPUT), projected.stream().map(InferredRecipeSlots.Slot::role).toList());
+    assertTrue(projected.stream().allMatch(InferredRecipeSlots.Slot::editable));
+  }
+
+  @Test
+  void uncraftingKeyCannotBecomeAnInputFromViewerEvidence() {
+    final var raw = """
+        {"type":"twilightforest:uncrafting","pattern":["A"],"key":{"A":{"item":"fixture:part"}}}
+        """;
+    final var recipe = recipe(0, raw, slot(Role.INPUT, 1));
+    final var contracts = new InferredRecipeSlots();
+    final var projected = contracts.find(payload(raw), RecipeViewerRoles.from(snapshot(List.of(recipe)), contracts), recipe.id()).getFirst();
+    assertEquals(Direction.OUTPUT, projected.role());
+    assertFalse(projected.editable());
+    assertEquals(InferredRecipeSlots.Confidence.LOW, projected.confidence());
   }
 
   @Test
@@ -157,10 +195,16 @@ final class RecipeViewerRolesTest {
     rows.add(new RecipeViewSlots(source, "fixture:category", id, List.of(slot)));
     if (other != null) rows.add(new RecipeViewSlots(Source.jei, "fixture:category", id,
         List.of(new Slot(other, slot.kind(), slot.amount(), slot.variants()))));
+    return recipe(index, raw, rows);
+  }
+
+  private static RuntimeData.Recipe recipe(final int index, final String raw, final List<RecipeViewSlots> rows) {
+    final String id = "fixture:recipe_" + index;
     final var properties = new JsonObject();
     properties.add("codecPayload", payload(raw));
     properties.add(RecipeViewSlots.CAPABILITY, ProtocolCodec.GSON.toJsonTree(rows));
-    return new RuntimeData.Recipe(id, SERIALIZER, SERIALIZER, "fixture", "fixture",
+    final var serializer = payload(raw).get("type").getAsString();
+    return new RuntimeData.Recipe(id, serializer, serializer, "fixture", "fixture",
         RuntimeData.Support.PARTIALLY_SUPPORTED, properties, "fixture", List.of());
   }
 

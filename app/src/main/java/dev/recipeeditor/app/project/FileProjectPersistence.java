@@ -101,7 +101,13 @@ public final class FileProjectPersistence implements ProjectPersistence {
       final String directory = payload.path("modpackDirectory").asText();
       if (directory.isBlank() || !Path.of(directory).isAbsolute())
         throw new IOException("Project must reference an absolute modpack directory");
-      return new ProjectDocument(1, Path.of(directory), result);
+      final var roles = new ArrayList<StoredSlotRole>();
+      if (payload.has("slotRoles")) {
+        final var savedRoles = payload.path("slotRoles");
+        if (!savedRoles.isArray() || savedRoles.size() > 10000) throw new IOException("Invalid confirmed slot roles list");
+        for (final var role : savedRoles) roles.add(mapper.treeToValue(role, StoredSlotRole.class));
+      }
+      return new ProjectDocument(1, Path.of(directory), result, roles);
     } catch (RuntimeException error) {
       throw new IOException("Invalid project: " + error.getMessage(), error);
     }
@@ -154,6 +160,7 @@ public final class FileProjectPersistence implements ProjectPersistence {
     payload.put("modpackDirectory", sourceRoot.toString());
     final var array = payload.putArray("changes");
     project.changes().forEach(change -> array.add(encode(change)));
+    if (!project.slotRoles().isEmpty()) payload.set("slotRoles", mapper.valueToTree(project.slotRoles()));
     final var envelope = mapper.createObjectNode();
     envelope.put("formatVersion", 1);
     envelope.put("sha256", hash(payload));

@@ -44,6 +44,22 @@ final class ProjectPersistenceTest {
   }
 
   @Test
+  void confirmedSlotRoleSurvivesReopeningAndCanBeRevoked() throws Exception {
+    final var directory = source();
+    final var file = root.resolve("slot-roles.json");
+    final var role = new StoredSlotRole("test:machine", "/inputs/*", "a".repeat(64),
+        dev.recipeeditor.recipeengine.RecipeMachineLayout.Direction.INPUT, StoredSlotRole.Source.USER_CONFIRMED);
+    try (final var store = new FileProjectPersistence()) {
+      store.save(file, new ProjectDocument(1, directory, List.of(), List.of(role))).join();
+    }
+    try (final var reopened = new FileProjectPersistence()) {
+      assertEquals(List.of(role), reopened.load(file).join().slotRoles());
+      reopened.save(file, new ProjectDocument(1, directory, List.of())).join();
+      assertTrue(reopened.load(file).join().slotRoles().isEmpty());
+    }
+  }
+
+  @Test
   void archiveProvenanceSurvivesDiskSaveAndReopenWithDifferentNamespace() throws Exception {
     final var directory = source();
     final var id = ResourceLocation.parse("minecraft:tnt");

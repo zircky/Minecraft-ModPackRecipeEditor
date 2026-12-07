@@ -13,6 +13,8 @@ import dev.recipeeditor.registry.TextureResourceService;
 import dev.recipeeditor.registry.ResourceKind;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
+import javafx.scene.control.ChoiceDialog;
+import javafx.scene.control.Tooltip;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
@@ -46,12 +48,44 @@ final class DynamicRecipeEditor {
               final Consumer<UnaryOperator<String>> edit,
               final java.util.function.Function<InferredRecipeSlots.Slot,
                   java.util.concurrent.CompletableFuture<java.util.Set<SlotCapabilityChecks.Action>>> capabilities,
-              final java.util.function.BiConsumer<InferredRecipeSlots.Slot, UnaryOperator<String>> editSlot) {
+              final java.util.function.BiConsumer<InferredRecipeSlots.Slot, UnaryOperator<String>> editSlot,
+              final ProjectSlotRoles projectRoles, final Runnable refresh) {
     final var root = JsonParser.parseString(recipe.rawJson()).getAsJsonObject();
     final var content = new VBox(8, new Label(recipe.type().displayId()),
         new Label("Fields observed in this recipe · Save checks the game serializer"));
     final var inference = new InferredRecipeSlots();
-    final var inferred = inference.find(root, viewerRoles, recipe.id().toString(), creating);
+    final var roleActions = new FlowPane(8, 6);
+    final var shownActions = new java.util.HashSet<dev.recipeeditor.recipeengine.editor.StoredSlotRole.Key>();
+    final var inferred = new java.util.ArrayList<InferredRecipeSlots.Slot>();
+    final String serializer = root.get("type") instanceof com.google.gson.JsonPrimitive type && type.isString()
+        ? type.getAsString() : "";
+    for (final var slot : inference.find(root, viewerRoles, recipe.id().toString(), creating)) {
+      if (projectRoles == null || serializer.isEmpty() || slot.referenceKey().isEmpty()) {
+        inferred.add(slot);
+        continue;
+      }
+      final var key = ProjectSlotRoles.key(serializer, slot, root);
+      final var saved = projectRoles.get(key);
+      inferred.add(saved != null && slot.confidence() == InferredRecipeSlots.Confidence.LOW ? slot.withUserRole(saved.role()) : slot);
+      if (!creating && (saved != null || slot.confidence() == InferredRecipeSlots.Confidence.LOW) && shownActions.add(key)) {
+        final var button = new Button((saved == null ? "Confirm role " : "Revoke confirmed role ") + key.pointer());
+        button.setTooltip(new Tooltip("Applies to matching slots in " + key.serializer() + " throughout this project"));
+        button.setOnAction(event -> {
+          if (saved == null) {
+            final var dialog = new ChoiceDialog<>(slot.role(), dev.recipeeditor.recipeengine.RecipeMachineLayout.Direction.values());
+            dialog.initOwner(button.getScene().getWindow());
+            dialog.setTitle("Confirm slot role");
+            dialog.setHeaderText(key.serializer() + " · " + key.pointer());
+            dialog.setContentText("Role for matching recipes in this project");
+            final var selected = new UiTheme().apply(dialog).showAndWait();
+            if (selected.isEmpty()) return;
+            projectRoles.confirm(key, selected.orElseThrow());
+          } else projectRoles.revert(key);
+          refresh.run();
+        });
+        roleActions.getChildren().add(button);
+      }
+    }
     final var readOnlyFields = new java.util.HashSet<String>();
     // Resource edits go through the guarded slot actions, including when every probe fails.
     for (final var slot : inferred) readOnlyFields.add(slot.address().getFirst().key());
@@ -74,6 +108,7 @@ final class DynamicRecipeEditor {
       });
       content.getChildren().add(view);
     });
+    if (!roleActions.getChildren().isEmpty()) content.getChildren().add(roleActions);
     root.entrySet().stream().filter(entry -> !entry.getKey().equals("type")).forEach(entry ->
         content.getChildren().add(readOnlyFields.contains(entry.getKey())
             ? readOnlyField(entry.getKey() + " · read-only selector", entry.getValue())

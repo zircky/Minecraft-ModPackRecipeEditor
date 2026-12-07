@@ -568,6 +568,11 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
     return capabilityIds.contains(RecipeViewSlots.AVAILABILITY_CAPABILITY) ? "Waiting for recipe viewer" : "";
   }
 
+  public boolean viewerDiscoveryAvailable() {
+    return (status == CompanionConnectionStatus.CONNECTED || status == CompanionConnectionStatus.SYNCHRONIZING)
+        && (capabilityIds.contains(RecipeViewSlots.AVAILABILITY_CAPABILITY) || viewerReady());
+  }
+
   public boolean canRetryViewer(final Snapshot base) {
     final var current = credentials;
     return current != null && current.sessionId().equals(base.environment().sessionId())

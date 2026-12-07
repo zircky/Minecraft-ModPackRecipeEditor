@@ -51,7 +51,7 @@ final class InferredRecipeSlots {
   enum Confidence { HIGH, LOW }
 
   // Codec acceptance of JSON mutations does not establish role. A provider must report a role explicitly.
-  enum RoleSource { GENERAL_RULE, EXPLICIT_FIELD, SERIALIZER_CONTRACT, EMI_OR_CODEC }
+  enum RoleSource { GENERAL_RULE, EXPLICIT_FIELD, SERIALIZER_CONTRACT, EMI_OR_CODEC, USER_CONFIRMED }
 
   record Slot(String group, int index, List<Step> address, List<Step> valueAddress, List<Step> amountAddress,
               Direction role, SlotKind kind, Confidence confidence, RoleSource roleSource,
@@ -68,10 +68,26 @@ final class InferredRecipeSlots {
           referenceKey, amountKey, display, diagnostic);
     }
     boolean editable() {
-      return confidence == Confidence.HIGH && !referenceKey.isEmpty();
+      return (confidence == Confidence.HIGH || roleSource == RoleSource.USER_CONFIRMED) && !referenceKey.isEmpty();
+    }
+
+    Slot withUserRole(final Direction selected) {
+      return new Slot(role == selected ? group : group + " · " + selected, index, address, valueAddress, amountAddress,
+          selected, kind, Confidence.LOW, RoleSource.USER_CONFIRMED, referenceKey, amountKey, display, diagnostic);
+    }
+
+    boolean hasExplicitFieldRole() {
+      if (roleSource == RoleSource.EXPLICIT_FIELD) return true;
+      if (roleSource != RoleSource.GENERAL_RULE) return false;
+      String name = "";
+      for (final var step : address) if (step.key() != null) name = step.key();
+      final var field = generalField(name, false, false);
+      return field != null && field.role() == role;
     }
 
     String roleHint() {
+      if (roleSource == RoleSource.USER_CONFIRMED) return "Role confirmed by user · game validation required"
+          + (diagnostic.isEmpty() ? "" : " · " + diagnostic);
       if (!diagnostic.isEmpty()) return diagnostic + " · read-only";
       if (confidence == Confidence.LOW) return roleSource == RoleSource.SERIALIZER_CONTRACT
           ? "Role depends on recipe mode · read-only" : "Role unknown · read-only";
@@ -473,7 +489,7 @@ final class InferredRecipeSlots {
     }
   }
 
-  private Field generalField(final String name, final boolean pairedFluidRecipe, final boolean fluidBlockConversion) {
+  private static Field generalField(final String name, final boolean pairedFluidRecipe, final boolean fluidBlockConversion) {
     final String key = fieldKey(name);
     if (isReagent(name)) return new Field(Direction.INPUT, SlotKind.ITEM);
     if (pairedFluidRecipe && key.equals("input")) return new Field(Direction.INPUT, SlotKind.FLUID);

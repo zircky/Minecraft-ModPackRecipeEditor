@@ -53,6 +53,7 @@ public final class MainWindow {
   private final Button exportButton = new Button("Export All Changes");
   private RecipeEditorService editor;
   private Path projectFile, pendingProjectFile;
+  private ProjectSlotRoles projectSlotRoles = new ProjectSlotRoles(List.of(), this::slotRolesChanged);
   private ProjectDocument pendingProject;
   private boolean projectSaving;
   private boolean runtimePreparing;
@@ -129,7 +130,7 @@ public final class MainWindow {
       if (projectSaving) {
         e.consume();
         status.setText("Wait for project save to finish");
-      } else if ((editor != null && editor.dirty()) || (recipes != null && recipes.hasUncommittedDraft())) {
+      } else if (projectDirty() || (recipes != null && recipes.hasUncommittedDraft())) {
         e.consume();
         confirmLeave(stage::hide);
       }
@@ -417,6 +418,7 @@ public final class MainWindow {
       editor = null;
       appliedRuntime = null;
       projectFile = null;
+      projectSlotRoles = new ProjectSlotRoles(List.of(), this::slotRolesChanged);
       analyze();
     }));
   }
@@ -465,6 +467,7 @@ public final class MainWindow {
         authoringSupported = editable;
         appliedRuntime = null;
         if (pendingProject != null) {
+          projectSlotRoles = new ProjectSlotRoles(pendingProject.slotRoles(), this::slotRolesChanged);
           projectFile = pendingProjectFile;
           pendingProject = null;
           pendingProjectFile = null;
@@ -472,6 +475,7 @@ public final class MainWindow {
         resources = createResources(result);
         materials = new MaterialsBrowserView(result, textures, this::forForm);
         recipes = new RecipeBrowserView(result, editor, editorTasks, this::openExport, dev.recipeeditor.integrations.api.IntegrationContext.from(imported.modpack()));
+        recipes.projectSlotRoles(projectSlotRoles);
         recipes.creationPack(imported.modpack());
         org.slf4j.LoggerFactory.getLogger(MainWindow.class).debug("Shared recipe browser opened for Minecraft {} with authoring={}", version, editable);
         recipeStatus.textProperty().unbind();
@@ -624,7 +628,7 @@ public final class MainWindow {
     saveProjectButton.setDisable(busy || editor == null || !authoringSupported);
     exportButton.setDisable(busy || editor == null || !authoringSupported);
     if (editor != null)
-      project.setText((projectFile == null ? "Unsaved project" : projectFile.getFileName().toString()) + (editor.dirty() ? " *" : "") + " · " + editor.conflicts().size() + " conflicts");
+      project.setText((projectFile == null ? "Unsaved project" : projectFile.getFileName().toString()) + (projectDirty() ? " *" : "") + " · " + editor.conflicts().size() + " conflicts");
   }
 
   private void confirmLeave(final Runnable continuation) {
@@ -632,7 +636,7 @@ public final class MainWindow {
       recipes.leaveDraftFor(() -> confirmLeave(continuation));
       return;
     }
-    if (editor == null || !editor.dirty()) {
+    if (!projectDirty()) {
       continuation.run();
       return;
     }
@@ -641,6 +645,15 @@ public final class MainWindow {
     final var answer = new UiTheme().apply(new Alert(Alert.AlertType.CONFIRMATION, "Project changes have not been saved to disk. Save before leaving to keep them.", save, discard, ButtonType.CANCEL)).showAndWait().orElse(ButtonType.CANCEL);
     if (answer == save) saveProject(continuation);
     else if (answer == discard) continuation.run();
+  }
+
+  private boolean projectDirty() {
+    return editor != null && (editor.dirty() || projectSlotRoles.dirty());
+  }
+
+  private void slotRolesChanged() {
+    if (recipes != null) recipes.updateTracking();
+    updateProjectState();
   }
 
   private void saveProject(final Runnable after) {
@@ -658,7 +671,7 @@ public final class MainWindow {
     final var destination = target;
     final var current = editor;
     final var snapshot = current.persistentSnapshot();
-    final var document = ProjectDocument.capture(imported.modpack().selectedDirectory(), snapshot);
+    final var document = ProjectDocument.capture(imported.modpack().selectedDirectory(), snapshot, projectSlotRoles.values());
     projectSaving = true;
     setBusy(true);
     status.setText("Saving project...");
@@ -673,6 +686,7 @@ public final class MainWindow {
       }
       if (editor == current) {
         current.markPersisted(snapshot);
+        projectSlotRoles.markSaved(document.slotRoles());
         projectFile = destination;
         recipes.updateTracking();
         updateProjectState();

@@ -66,6 +66,9 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   private final SqliteSnapshotStore store = new SqliteSnapshotStore(ApplicationDirectories.current().cache());
   private final SnapshotLifecycle lifecycle = new SnapshotLifecycle(store);
   private final RecipeTypeCatalogView recipeTypes = new RecipeTypeCatalogView();
+  private final TableView<RecipeViewerCoverage.Row> viewerCoverage = new TableView<>();
+  private final Label viewerCoverageSummary = new Label("Open a snapshot to measure recipe viewer coverage.");
+  private final Label viewerAvailability = new Label();
   private final Button offline = new Button("Open Cached Snapshot");
   private final Button retryViewer = new Button("Retry Recipe Viewers");
   private final Button refreshGregTech = new Button("Refresh GregTech Data");
@@ -204,7 +207,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     diagnosticTab.setClosable(false);
     final var typeTab = new Tab("Recipe Types", recipeTypes);
     typeTab.setClosable(false);
-    setCenter(new TabPane(registryTab, typeTab, clientPreviewTab(previews), previewCollectionTab(), diagnosticTab));
+    setCenter(new TabPane(registryTab, typeTab, viewerCoverageTab(), clientPreviewTab(previews), previewCollectionTab(), diagnosticTab));
     previews.revisionProperty().addListener((javafx.beans.WeakInvalidationListener) new javafx.beans.WeakInvalidationListener(previewRevision));
     connection.addListener(value -> Platform.runLater(() -> {
       if (!closed) {
@@ -212,10 +215,52 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
           environment.setText("Companion " + connection.companionVersion() + " authenticated. Open a world and synchronize for environment details.");
         status.setText(value + " — " + (snapshot == null ? "no snapshot" : "snapshot is historical evidence from " + snapshot.environment().collectedAt()));
         buttons();
+        updateViewerAvailability();
         if (value == CompanionConnectionStatus.CONNECTED) collectPendingViewer();
       }
     }));
     buttons();
+  }
+
+  private Tab viewerCoverageTab() {
+    viewerCoverage.getColumns().add(viewerColumn("Recipe type", RecipeViewerCoverage.Row::type));
+    viewerCoverage.getColumns().add(viewerColumn("Observed sources", RecipeViewerCoverage.Row::sources));
+    viewerCoverage.getColumns().add(viewerColumn("EMI recipes", RecipeViewerCoverage.Row::emi));
+    viewerCoverage.getColumns().add(viewerColumn("JEI recipes", RecipeViewerCoverage.Row::jei));
+    viewerCoverage.getColumns().add(viewerColumn("Both", RecipeViewerCoverage.Row::both));
+    viewerCoverage.getColumns().add(viewerColumn("Without viewer", RecipeViewerCoverage.Row::missing));
+    viewerCoverage.getColumns().add(viewerColumn("Next collection", row -> row.guidance(installedViewers())));
+    viewerCoverage.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
+    final var content = new VBox(8, viewerAvailability, viewerCoverageSummary, viewerCoverage);
+    VBox.setVgrow(viewerCoverage, Priority.ALWAYS);
+    final var tab = new Tab("Recipe Viewer Coverage", content);
+    tab.setClosable(false);
+    updateViewerAvailability();
+    return tab;
+  }
+
+  private <T> TableColumn<RecipeViewerCoverage.Row, T> viewerColumn(
+      final String title, final java.util.function.Function<RecipeViewerCoverage.Row, T> value) {
+    final var column = new TableColumn<RecipeViewerCoverage.Row, T>(title);
+    column.setCellValueFactory(cell -> new javafx.beans.property.ReadOnlyObjectWrapper<>(value.apply(cell.getValue())));
+    return column;
+  }
+
+  private Set<String> installedViewers() {
+    final var ids = snapshot != null ? snapshot.mods().stream().map(RuntimeData.Mod::id)
+        : pack == null ? java.util.stream.Stream.<String>empty() : pack.mods().stream().map(mod -> mod.metadata().id());
+    return ids.filter(id -> id.equals("emi") || id.equals("jei")).collect(java.util.stream.Collectors.toUnmodifiableSet());
+  }
+
+  private void updateViewerAvailability() {
+    final String available = installedViewers().stream().sorted().map(id -> id.toUpperCase(Locale.ROOT))
+        .collect(java.util.stream.Collectors.joining(", "));
+    final String live = connection.viewerStatus();
+    viewerAvailability.setText((snapshot == null ? "Imported pack: " : "Snapshot mod list: ")
+        + (available.isEmpty() ? "no EMI or JEI detected" : available)
+        + (connection.viewerDiscoveryAvailable() ? " · Companion checks EMI and JEI" : "")
+        + " · " + (live.isBlank() ? "No live viewer reported by Companion" : live));
+    viewerCoverage.refresh();
   }
 
   private final javafx.beans.InvalidationListener previewRevision = ignored -> {
@@ -527,6 +572,9 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     registries.getItems().clear();
     recipeTypes.show(List.of());
     diagnostics.clear();
+    viewerCoverage.getItems().clear();
+    viewerCoverageSummary.setText("Open a snapshot to measure recipe viewer coverage.");
+    updateViewerAvailability();
     environment.setText("No runtime environment received");
     counts.setText("No complete snapshot");
     lastSync.setText("Last sync: not available");
@@ -1075,6 +1123,17 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         && data.registries().stream().noneMatch(row -> "GTCEU".equals(row.metadata().get("gt.registry")));
     snapshot = data;
     snapshotFile = file;
+    updateViewerAvailability();
+    viewerCoverage.getItems().clear();
+    viewerCoverageSummary.setText("Counting recipes with linked viewer slots…");
+    CompletableFuture.supplyAsync(() -> RecipeViewerCoverage.count(data), storage).thenAccept(rows -> Platform.runLater(() -> {
+      if (closed || snapshot != data) return;
+      viewerCoverage.getItems().setAll(rows);
+      viewerCoverageSummary.setText(rows.stream().filter(row -> row.emi() == 0 && row.jei() == 0).count()
+          + " of " + rows.size() + " types have no viewer coverage · "
+          + rows.stream().mapToInt(RecipeViewerCoverage.Row::missing).sum() + " of " + data.recipes().size()
+          + " recipes have no linked slots");
+    }));
     snapshotStatus.setText(data.viewerCollectionFailure().map(reason -> "Snapshot: PARTIALLY_COLLECTED - " + reason)
         .orElse("Snapshot: COLLECTED - " + file));
     status.setText(connection.status() + " — snapshot captured at " + data.environment().collectedAt()
