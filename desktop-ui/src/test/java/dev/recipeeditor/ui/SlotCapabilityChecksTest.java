@@ -15,6 +15,38 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 final class SlotCapabilityChecksTest {
   @Test
+  void batchReportsCodecRefusalsAndReusesOnlyExactPersistedResponses() {
+    final var alternate = new RegistryEntry(ResourceLocation.parse("minecraft:stone"), ResourceKind.ITEM, "Stone", "",
+        Map.of(), List.of(), List.of(), DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture");
+    final var discovery = new DiscoveryResult(Path.of("."), new RegistryIndex(List.of(alternate)),
+        new RecipeIndex(List.of(), new TagIndex(List.of())), List.of(), 0);
+    final String raw = """
+        {"type":"twilightforest:drying","result":{"id":"fixture:unstackable","count":1}}
+        """;
+    final var samples = List.of(new SlotValidationBatch.Candidate(recipe(raw), slot(raw)));
+    final var batch = new SlotValidationBatch();
+    final var checks = new SlotCapabilityChecks();
+    final String fingerprint = "e".repeat(64);
+    final var incomplete = batch.run(samples, fingerprint, discovery, checks, () -> true,
+        (id, json) -> json.contains("unstackable")
+            ? CompletableFuture.failedFuture(new java.util.concurrent.TimeoutException())
+            : CompletableFuture.completedFuture(""));
+    assertEquals(1, incomplete.accepted());
+    assertEquals(1, incomplete.noResponse());
+    assertEquals(1, checks.snapshot().size());
+
+    final var restored = new SlotCapabilityChecks(checks.snapshot(), () -> {});
+    final var completed = batch.run(samples, fingerprint, discovery, restored, () -> true,
+        (id, json) -> CompletableFuture.completedFuture("Stack size exceeds 1"));
+    assertEquals(0, completed.available());
+    assertEquals(0, completed.accepted());
+    assertEquals(1, completed.rejected());
+    assertEquals(Map.of("Stack size exceeds 1", 1), completed.reasons());
+    assertEquals(2, restored.snapshot().size());
+    assertEquals(Set.of(), restored.available(fingerprint, recipe(raw), slot(raw), discovery, null).join());
+  }
+
+  @Test
   void cachesWitnessesAndDisablesWholeSlotAfterARejectedProbe() {
     final var alternate = new RegistryEntry(ResourceLocation.parse("minecraft:stone"), ResourceKind.ITEM, "Stone", "",
         Map.of(), List.of(), List.of(), DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture");

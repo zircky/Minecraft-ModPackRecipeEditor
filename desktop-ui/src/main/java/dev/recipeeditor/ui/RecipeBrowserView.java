@@ -1062,8 +1062,64 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       choice.setHeaderText("Review a saved change whose original source changed/disappeared");
       choice.showAndWait().ifPresent(this::reviewConflict);
     });
-    more.getItems().setAll(actionItem(editButton), actionItem(resetButton), actionItem(conflicts));
+    final var validateSlots = new MenuItem("Validate all dynamic slots");
+    validateSlots.setOnAction(event -> validateAllDynamicSlots(validateSlots));
+    more.getItems().setAll(actionItem(editButton), actionItem(resetButton), actionItem(conflicts), validateSlots);
     return List.of(create, duplicateButton, deleteButton, undo, redo);
+  }
+
+  private void validateAllDynamicSlots(final MenuItem action) {
+    if (runtime == null || !dynamicValidationAvailable.getAsBoolean() || inferredModsHash.isBlank()) {
+      new UiTheme().apply(new Alert(Alert.AlertType.INFORMATION,
+          "Connect Minecraft and collect a matching runtime snapshot before validating slots.", ButtonType.OK)).showAndWait();
+      return;
+    }
+    final var recipes = editor.effective().recipes().stream().filter(this::canEdit).filter(this::dynamicRecipe).toList();
+    final var roles = runtime.viewerRoles();
+    final var discovery = editorDiscovery;
+    final var checks = inferredCapabilities;
+    final var fingerprint = inferredModsHash;
+    final var validate = dynamicValidation;
+    final var connected = dynamicValidationAvailable;
+    final var confirmed = projectSlotRoles == null ? List.<dev.recipeeditor.recipeengine.editor.StoredSlotRole>of() : projectSlotRoles.values();
+    action.setDisable(true);
+    tasks.submit(() -> {
+      final var candidates = new ArrayList<SlotValidationBatch.Candidate>();
+      final var inference = new InferredRecipeSlots();
+      final var decisions = confirmed.stream().collect(java.util.stream.Collectors.toMap(
+          dev.recipeeditor.recipeengine.editor.StoredSlotRole::key, role -> role));
+      for (final var recipe : recipes) {
+        dev.recipeeditor.core.io.SafeFiles.checkCancelled();
+        final var raw = com.google.gson.JsonParser.parseString(recipe.rawJson()).getAsJsonObject();
+        for (final var inferred : inference.find(raw, roles, recipe.id().toString())) {
+          var slot = inferred;
+          if (!slot.editable() && !slot.referenceKey().isEmpty() && !decisions.isEmpty()) {
+            final var role = decisions.get(ProjectSlotRoles.key(recipe.type().displayId(), slot, raw));
+            if (role != null) slot = slot.withUserRole(role.role());
+          }
+          if (slot.editable() && !checks.probes(recipe.rawJson(), slot, discovery).isEmpty())
+            candidates.add(new SlotValidationBatch.Candidate(recipe, slot));
+        }
+      }
+      return new SlotValidationBatch().run(candidates, fingerprint, discovery, checks, connected, validate);
+    }, result -> {
+      action.setDisable(false);
+      if (closed) return;
+      final var detail = new TextArea("Candidate slots: " + result.slots() + "\nAvailable slots: " + result.available()
+          + "\nAccepted new probes: " + result.accepted() + "\nRejected new probes: " + result.rejected()
+          + "\nSlots without an exact response: " + result.noResponse() + "\nSlots not run: " + result.notRun()
+          + "\n\n" + result.reasons().entrySet().stream().map(entry -> entry.getValue() + " · " + entry.getKey())
+              .collect(java.util.stream.Collectors.joining("\n")) + "\n\nSave Project to retain the slot-check cache.");
+      detail.setEditable(false);
+      detail.setWrapText(true);
+      final var dialog = new Alert(Alert.AlertType.INFORMATION);
+      dialog.setTitle("Dynamic slot validation");
+      dialog.getDialogPane().setContent(detail);
+      new UiTheme().apply(dialog).showAndWait();
+    }, failure -> {
+      action.setDisable(false);
+      if (!closed) error(failure);
+    });
   }
 
   private Button historyButton(final String icon, final String name) {
