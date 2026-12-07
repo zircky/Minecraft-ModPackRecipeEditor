@@ -131,6 +131,27 @@ final class RecipeViewerRolesTest {
     assertEquals(Direction.OUTPUT, projected.role());
     assertFalse(projected.editable());
     assertEquals(InferredRecipeSlots.Confidence.LOW, projected.confidence());
+    final var shape = contracts.find(payload(raw)).getFirst();
+    final var key = ProjectSlotRoles.key(recipe.serializer(),shape,payload(raw));
+    final var review = RoleConfirmationReview.inspect(key, List.of(recipe), RecipeViewerRoles.from(snapshot(List.of(recipe)), contracts));
+    assertEquals(List.of(recipe.id()), review.conflicts(Direction.INPUT));
+    assertEquals(List.of(recipe.id()), review.conflicts(Direction.OUTPUT));
+  }
+
+  @Test
+  void roleConfirmationReviewsOppositeViewerRoleInAnotherRecipeAndWarnsAboutModes() {
+    final var press = RAW.replace("fixture:reverse", "ae2:inscriber").replaceFirst("\\{", "{\"mode\":\"press\",");
+    final var inscribe = press.replace("\"press\"", "\"inscribe\"");
+    final var a = recipe(0, press, slot(Role.INPUT, 2));
+    final var b = recipe(1, inscribe, slot(Role.OUTPUT, 2));
+    final var captured = snapshot(List.of(a,b));
+    final var slot = inferred.find(payload(press)).getFirst();
+    final var key = ProjectSlotRoles.key(a.serializer(),slot,payload(press));
+    final var review = RoleConfirmationReview.inspect(key,captured.recipes(),RecipeViewerRoles.from(captured,inferred));
+    assertEquals(Set.of("mode \"press\"", "mode \"inscribe\""),review.modes());
+    assertEquals(List.of(b.id()),review.conflicts(Direction.INPUT));
+    assertTrue(review.recipes().getFirst().slots().getFirst().affected());
+    assertFalse(review.recipes().getLast().slots().getFirst().affected());
   }
 
   @Test

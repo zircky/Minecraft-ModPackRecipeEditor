@@ -13,7 +13,9 @@ import dev.recipeeditor.registry.TextureResourceService;
 import dev.recipeeditor.registry.ResourceKind;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
-import javafx.scene.control.ChoiceDialog;
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.Dialog;
+import javafx.scene.control.ListView;
 import javafx.scene.control.Tooltip;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
@@ -49,7 +51,8 @@ final class DynamicRecipeEditor {
               final java.util.function.Function<InferredRecipeSlots.Slot,
                   java.util.concurrent.CompletableFuture<java.util.Set<SlotCapabilityChecks.Action>>> capabilities,
               final java.util.function.BiConsumer<InferredRecipeSlots.Slot, UnaryOperator<String>> editSlot,
-              final ProjectSlotRoles projectRoles, final Runnable refresh) {
+              final ProjectSlotRoles projectRoles, final Runnable refresh,
+              final java.util.Collection<dev.recipeeditor.companionprotocol.RuntimeData.Recipe> roleExamples) {
     final var root = JsonParser.parseString(recipe.rawJson()).getAsJsonObject();
     final var content = new VBox(8, new Label(recipe.type().displayId()),
         new Label("Fields observed in this recipe · Save checks the game serializer"));
@@ -72,12 +75,8 @@ final class DynamicRecipeEditor {
         button.setTooltip(new Tooltip("Applies to matching slots in " + key.serializer() + " throughout this project"));
         button.setOnAction(event -> {
           if (saved == null) {
-            final var dialog = new ChoiceDialog<>(slot.role(), dev.recipeeditor.recipeengine.RecipeMachineLayout.Direction.values());
-            dialog.initOwner(button.getScene().getWindow());
-            dialog.setTitle("Confirm slot role");
-            dialog.setHeaderText(key.serializer() + " · " + key.pointer());
-            dialog.setContentText("Role for matching recipes in this project");
-            final var selected = new UiTheme().apply(dialog).showAndWait();
+            final var review = RoleConfirmationReview.inspect(key, roleExamples, viewerRoles);
+            final var selected = confirmRole(button, key, slot, review);
             if (selected.isEmpty()) return;
             projectRoles.confirm(key, selected.orElseThrow());
           } else projectRoles.revert(key);
@@ -114,6 +113,49 @@ final class DynamicRecipeEditor {
             ? readOnlyField(entry.getKey() + " · read-only selector", entry.getValue())
             : field(entry.getKey(), entry.getValue(), List.of(new Field(entry.getKey(), -1)), discovery, language, edit)));
     return content;
+  }
+
+  private Optional<dev.recipeeditor.recipeengine.RecipeMachineLayout.Direction> confirmRole(final Button owner,
+      final dev.recipeeditor.recipeengine.editor.StoredSlotRole.Key key, final InferredRecipeSlots.Slot slot,
+      final RoleConfirmationReview.Review review) {
+    final var dialog = new Dialog<dev.recipeeditor.recipeengine.RecipeMachineLayout.Direction>();
+    if (owner.getScene() != null && owner.getScene().getWindow() != null) dialog.initOwner(owner.getScene().getWindow());
+    dialog.setTitle("Confirm slot role");
+    dialog.setHeaderText(key.serializer() + " · " + key.pointer());
+    final var choice = new ComboBox<dev.recipeeditor.recipeengine.RecipeMachineLayout.Direction>();
+    choice.getItems().setAll(dev.recipeeditor.recipeengine.RecipeMachineLayout.Direction.values());
+    choice.setValue(slot.role());
+    final var rows = new ListView<RoleConfirmationReview.Row>();
+    rows.getItems().setAll(review.recipes());
+    rows.setPrefHeight(170);
+    final var examples = new ListView<String>();
+    examples.setPrefHeight(125);
+    rows.getSelectionModel().selectedItemProperty().addListener((ignored, previous, row) -> {
+      if (row == null) examples.getItems().clear();
+      else examples.getItems().setAll(row.slots().stream().map(example ->
+          example.pointer() + " · " + example.resource() + " · "
+              + (example.affected() ? "matches schema" : "different schema")
+              + (example.viewerRoles().isEmpty() ? "" : " · recorded roles " + example.viewerRoles())).toList());
+    });
+    rows.getSelectionModel().selectFirst();
+    final var warning = new Label();
+    warning.setWrapText(true);
+    final Runnable updateWarning = () -> {
+      final var conflicts = review.conflicts(choice.getValue());
+      warning.setText((review.modes().size() > 1 ? "Recipe modes differ: " + String.join(", ", new java.util.TreeSet<>(review.modes())) + ". " : "")
+          + (conflicts.isEmpty() ? "" : "Conflicting recorded roles in " + conflicts.size() + " recipes, including "
+              + String.join(", ", conflicts.stream().limit(3).toList()) + "."));
+    };
+    choice.valueProperty().addListener((ignored, before, after) -> updateWarning.run());
+    updateWarning.run();
+    final var panel = new VBox(8, new Label("Role for matching recipes in this project"), choice, warning,
+        new Label("Recipes with this serializer · " + review.recipes().size()), rows, new Label("Slot examples"), examples);
+    panel.setPrefWidth(610);
+    dialog.getDialogPane().setContent(panel);
+    final var confirm = new ButtonType("Confirm role", javafx.scene.control.ButtonBar.ButtonData.OK_DONE);
+    dialog.getDialogPane().getButtonTypes().setAll(confirm, ButtonType.CANCEL);
+    dialog.setResultConverter(button -> button == confirm ? choice.getValue() : null);
+    return new UiTheme().apply(dialog).showAndWait();
   }
 
   Node createMixing(final RecipeDefinition recipe, final DiscoveryResult discovery, final TextureResourceService textures,

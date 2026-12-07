@@ -260,6 +260,11 @@ final class RecipeViewerRoles {
     return slot -> apply(byPath.get(key(serializer, slot)), slot);
   }
 
+  Set<Direction> observedRoles(final String serializer, final String recipeId, final InferredRecipeSlots.Slot slot) {
+    final var witness = recipes.getOrDefault(recipeId, Map.of()).get(key(serializer, slot));
+    return witness == null || !witness.observedValue().equals(slot.display().toString()) ? Set.of() : witness.roles();
+  }
+
   private InferredRecipeSlots.Slot apply(final Witness witness, final InferredRecipeSlots.Slot slot) {
     if (!slot.diagnostic().isEmpty() && slot.referenceKey().isEmpty()) return slot;
     if (witness == null) return slot.confidence() == InferredRecipeSlots.Confidence.LOW && this != EMPTY

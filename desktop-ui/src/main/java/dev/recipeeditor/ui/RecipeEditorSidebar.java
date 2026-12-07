@@ -31,9 +31,14 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
   private final Set<String> rejectedInferredSlots = new HashSet<>();
   private SlotCapabilityChecks inferredCapabilities;
   private ProjectSlotRoles projectSlotRoles;
+  private Collection<dev.recipeeditor.companionprotocol.RuntimeData.Recipe> roleExamples = List.of();
 
   void projectSlotRoles(final ProjectSlotRoles roles) {
     projectSlotRoles = roles;
+  }
+
+  void roleExamples(final Collection<dev.recipeeditor.companionprotocol.RuntimeData.Recipe> recipes) {
+    roleExamples = recipes;
   }
   private String inferredModsHash = "";
   private RecipeViewerRoles viewerRoles = RecipeViewerRoles.EMPTY;
@@ -404,7 +409,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
                   ? inferredCapabilities.available(inferredModsHash, value.validation().recipe(),
                       slot, discovery, dynamicValidation)
                   : java.util.concurrent.CompletableFuture.completedFuture(Set.of()), this::validateInferredSlot,
-              projectSlotRoles, () -> render(value)));
+              projectSlotRoles, () -> render(value), roleExamples));
       return;
     }
     if (!value.visualSupported()) {

@@ -501,7 +501,11 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final var next = new RecipeEditorSidebar(editorDiscovery, editor, tasks, session, creating, integration);
     next.dynamicValidation(dynamicValidation, dynamicValidationAvailable, inferredCapabilities, inferredModsHash);
     next.projectSlotRoles(projectSlotRoles);
-    if (runtime != null) next.viewerRoles(runtime.viewerRoles());
+    if (runtime != null) {
+      next.viewerRoles(runtime.viewerRoles());
+      next.roleExamples(runtime.evidence().values().stream().map(dev.recipeeditor.companionclient.RecipeMergeService.Entry::runtime)
+          .filter(Objects::nonNull).toList());
+    }
     next.machines(machines);
     next.worldRegistry(worldRegistry);
     next.language(language.getValue());
