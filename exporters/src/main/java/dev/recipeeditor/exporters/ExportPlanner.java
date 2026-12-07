@@ -143,6 +143,14 @@ public final class ExportPlanner {
       logger.debug("Export target directory resolved: {}", target);
       final var game = context.modpack().gameDirectory().toRealPath();
       final var imported = context.modpack().selectedDirectory().toRealPath();
+      try {
+        diagnostics.addAll(new RecipeLoadOrder().check(context, game, target, planned));
+      } catch (java.io.IOException unreadable) {
+        logger.debug("Could not inspect competing JSON recipe definitions", unreadable);
+        diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING, ExportDiagnostic.Code.RECIPE_LOAD_ORDER,
+            "Some installed packs could not be checked for competing recipe definitions.", List.of(),
+            context.profile().preferredFormat(), "Review the world's enabled packs before installing the export"));
+      }
       for (final var row : planned) {
         if (row.targetFiles().isEmpty()) continue;
         final String relative = row.targetFiles().getFirst();

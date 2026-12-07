@@ -12,6 +12,8 @@
 ### Fixed
 
 - Generate the Companion identity resources without retaining a Gradle script reference in the task action.
+- Preserve the original Forge and NeoForge loader conditions when exporting runtime-backed recipes as Datapack JSON or KubeJS JSON. Re-export older affected recipes to restore conditions that were omitted.
+- Warn when the imported instance contains a competing datapack or KubeJS JSON definition for the same recipe ID.
 
 ## 1.20.0-alpha — Unreleased
 

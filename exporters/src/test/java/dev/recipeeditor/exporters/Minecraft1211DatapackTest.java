@@ -31,6 +31,39 @@ final class Minecraft1211DatapackTest {
   Path root;
 
   @Test
+  void validatesVanillaCodecSeparatelyFromLoaderConditions() throws Exception {
+    final var f = new ExportFixtures(root);
+    final var jar = f.source.resolve("kubejs.jar");
+    final var metadata = new ModMetadata("kubejs", "KubeJS", "2101.7.2-build.381", "", List.of(), List.of(),
+        ModLoaderType.NEOFORGE, "fixture", "");
+    final var scan = new ModScanResult(jar, List.of(new ModDefinition(metadata, jar, ScanStatus.OK, List.of())), ScanStatus.OK, List.of());
+    final var pack = new ModpackDefinition(f.source, f.source, "Prism", new MinecraftVersion("1.21.1", List.of()),
+        new ModLoaderDefinition(ModLoaderType.NEOFORGE, "21.1.268", List.of()), List.of(scan));
+    final var format = new Minecraft1211Integration();
+    final var validator = new RecipeValidator(format.parsers(), new RegistryIndex(List.of()), format.layout());
+    final var id = dev.recipeeditor.core.ResourceLocation.parse("test:conditional_paper");
+    final var raw = """
+        {"type":"minecraft:crafting_shapeless","ingredients":[{"item":"minecraft:stick"}],
+         "result":{"id":"minecraft:paper","count":2},
+         "neoforge:conditions":[{"type":"neoforge:item_exists","item":"test:missing"}]}
+        """;
+    final var source = new RecipeSource(SourceType.LOCAL_RESOURCE, List.of(), root, "changes", "test");
+    final var recipe = validator.validate(id, raw, source).recipe();
+    final var change = new RecipeChange(id, RecipeChangeType.CREATE, List.of(), List.of(recipe), Instant.EPOCH, Map.of());
+    final var profile = new ExportProfile("conditions", "Conditions", f.target, ExportFormat.DATAPACK,
+        OverwritePolicy.REFUSE, true, "1.21.1", "NEOFORGE");
+    final var context = new ExportContext(pack, new RecipeIndex(List.of(), new TagIndex(List.of())),
+        new RecipeChangeSet(Map.of(id, change)), f.project, profile, List.of(), Set.of(), false);
+    for (final RecipeExporter exporter : List.of(new DatapackRecipeExporter(), new KubeJsDataExporter())) {
+      assertTrue(exporter.checkCapability(change, context).supported());
+      final var emitted = exporter.generate(List.of(change), context).entrySet().stream()
+          .filter(file -> file.getKey().endsWith(".json")).findFirst().orElseThrow().getValue();
+      assertEquals(new ExportText().json(raw), new ExportText().json(emitted));
+    }
+    assertFalse(new KubeJsJavaScriptExporter().checkCapability(change, context).supported());
+  }
+
+  @Test
   void exportsAe2AndSpecialCraftingWithTheirExactCodecFields() throws Exception {
     final var f = new ExportFixtures(root);
     final var format = new Minecraft1211Integration();

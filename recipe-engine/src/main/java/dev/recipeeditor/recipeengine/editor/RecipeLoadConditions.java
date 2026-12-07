@@ -18,6 +18,16 @@ public final class RecipeLoadConditions {
     return object != null && KEYS.stream().anyMatch(object::has);
   }
 
+  public static ObjectNode serializerPayload(final ObjectNode recipe) {
+    final var payload = recipe.deepCopy();
+    for (final var key : KEYS) {
+      final var conditions = payload.remove(key);
+      if (conditions != null && !conditions.isArray())
+        throw new IllegalArgumentException(key + " must be an array of loader conditions");
+    }
+    return payload;
+  }
+
   public static boolean matchesObservation(final String original, final String observed) {
     final var source = parse(original);
     final var runtime = parse(observed);

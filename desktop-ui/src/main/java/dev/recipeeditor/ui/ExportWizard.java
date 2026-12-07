@@ -1297,6 +1297,7 @@ public final class ExportWizard {
     final long quarantined = plan.recipes().stream().filter(row -> blocked.contains(row.change().id())).count();
     final long unsupported = plan.recipes().stream().filter(row -> row.resolvedFormat().isEmpty()
         && !blocked.contains(row.change().id())).count();
+    final long loadOrderWarnings = plan.diagnostics().stream().filter(d -> d.code() == ExportDiagnostic.Code.RECIPE_LOAD_ORDER).count();
     status.setText(plan.recipes().size() + " recipes · " + updates + " updates · " + plan.files().size() + " target files · "
         + preview.creates() + " new · " + preview.updates() + " replaced · " + preview.unchanged() + " unchanged · "
         + plan.obsoleteFiles().size() + " to remove · " + preview.conflicts() + " file conflicts · " + sourceCount + " source conflicts · "
@@ -1305,6 +1306,7 @@ public final class ExportWizard {
         + (plan.diagnostics().stream().anyMatch(d -> d.code() == ExportDiagnostic.Code.EXPORT_MISSING_DEPENDENCY)
         ? " · GENERATED — DEPENDENCY REQUIRED" : "")
         + (configurationErrors == 0 ? "" : " · " + configurationErrors + " configuration error(s)")
+        + (loadOrderWarnings == 0 ? "" : " · " + loadOrderWarnings + " recipe load-order warning(s) · See Diagnostics")
         + (plan.valid() ? " · Review generated files before Export." : errors.isEmpty() ? "" : "\n"
         + errors.stream().map(ExportDiagnostic::message).distinct().limit(4).collect(Collectors.joining("\n• ", "• ", ""))));
     if (manual) tabs.getSelectionModel().select(1);

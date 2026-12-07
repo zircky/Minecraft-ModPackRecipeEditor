@@ -33,6 +33,32 @@ final class ExportPlannerTest {
   Path root;
 
   @Test
+  void warnsAboutCompetingDatapackAndKubeJsJsonWithoutBlockingStaging() throws Exception {
+    final var f = new ExportFixtures(root);
+    final String path = "data/test/recipes/shared.json";
+    final var packs = f.source.resolve("saves/test-world/datapacks");
+    final var worldPack = packs.resolve("other-pack").resolve(path);
+    Files.createDirectories(worldPack.getParent());
+    Files.writeString(worldPack, f.raw);
+    final var kube = f.source.resolve("kubejs").resolve(path);
+    Files.createDirectories(kube.getParent());
+    Files.writeString(kube, f.raw);
+    final var archive = packs.resolve("also-installed.zip");
+    try (final var zip = new java.util.zip.ZipOutputStream(Files.newOutputStream(archive))) {
+      zip.putNextEntry(new java.util.zip.ZipEntry(path));
+      zip.write(f.raw.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+    final var plan = f.plan(List.of(f.create("test:shared", f.raw), f.create("test:unique", f.raw)), ExportFormat.DATAPACK);
+    assertTrue(plan.valid(), plan.diagnostics().toString());
+    final var warnings = plan.diagnostics().stream().filter(d -> d.code() == ExportDiagnostic.Code.RECIPE_LOAD_ORDER).toList();
+    assertEquals(3, warnings.size());
+    assertTrue(warnings.stream().allMatch(warning -> warning.recipeIds().equals(List.of(ResourceLocation.parse("test:shared")))));
+    assertTrue(warnings.stream().anyMatch(warning -> warning.target().contains("other-pack")));
+    assertTrue(warnings.stream().anyMatch(warning -> warning.target().contains("kubejs")));
+    assertTrue(warnings.stream().anyMatch(warning -> warning.target().contains("also-installed.zip")));
+  }
+
+  @Test
   void autoPrefersDatapackButExposesAlternativesAndPerRecipeChoice() throws Exception {
     final var f = new ExportFixtures(root);
     final var c = f.create("crafttweaker:new", f.raw);
