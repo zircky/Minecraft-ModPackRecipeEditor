@@ -1082,13 +1082,38 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final var validate = dynamicValidation;
     final var connected = dynamicValidationAvailable;
     final var confirmed = projectSlotRoles == null ? List.<dev.recipeeditor.recipeengine.editor.StoredSlotRole>of() : projectSlotRoles.values();
+    final var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+    final var cancelButton = new ButtonType("Cancel validation", ButtonBar.ButtonData.CANCEL_CLOSE);
+    final var progress = new ProgressBar();
+    progress.setMaxWidth(Double.MAX_VALUE);
+    final var status = new Label("Finding dynamic slots…");
+    final var working = new UiTheme().apply(new Alert(Alert.AlertType.NONE, "", cancelButton));
+    working.initOwner(getScene().getWindow());
+    working.setTitle("Validating dynamic slots");
+    working.getDialogPane().setContent(new VBox(8, status, progress));
+    final var cancelControl = working.getDialogPane().lookupButton(cancelButton);
+    final Runnable requestCancellation = () -> {
+      cancelled.set(true);
+      cancelControl.setDisable(true);
+      status.setText("Cancelling after the current slot…");
+    };
+    cancelControl.addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
+      event.consume();
+      requestCancellation.run();
+    });
+    working.setOnCloseRequest(event -> {
+      event.consume();
+      requestCancellation.run();
+    });
     action.setDisable(true);
+    working.show();
     tasks.submit(() -> {
       final var candidates = new ArrayList<SlotValidationBatch.Candidate>();
       final var inference = new InferredRecipeSlots();
       final var decisions = confirmed.stream().collect(java.util.stream.Collectors.toMap(
           dev.recipeeditor.recipeengine.editor.StoredSlotRole::key, role -> role));
       for (final var recipe : recipes) {
+        if (cancelled.get()) break;
         dev.recipeeditor.core.io.SafeFiles.checkCancelled();
         final var raw = com.google.gson.JsonParser.parseString(recipe.rawJson()).getAsJsonObject();
         for (final var inferred : inference.find(raw, roles, recipe.id().toString())) {
@@ -1101,11 +1126,21 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
             candidates.add(new SlotValidationBatch.Candidate(recipe, slot));
         }
       }
-      return new SlotValidationBatch().run(candidates, fingerprint, discovery, checks, connected, validate);
+      final int total = candidates.size();
+      return new SlotValidationBatch().run(candidates, fingerprint, discovery, checks, connected, validate, cancelled::get, completed -> {
+        if (completed == 1 || completed % 25 == 0 || completed == total) Platform.runLater(() -> {
+          if (!working.isShowing() || cancelled.get()) return;
+          status.setText("Checked " + completed + " of " + total + " slots");
+          progress.setProgress((double) completed / total);
+        });
+      });
     }, result -> {
+      working.setOnCloseRequest(null);
+      working.close();
       action.setDisable(false);
       if (closed) return;
-      final var detail = new TextArea("Candidate slots: " + result.slots() + "\nAvailable slots: " + result.available()
+      final var detail = new TextArea((cancelled.get() ? "Cancelled. Completed results are retained.\n\n" : "")
+          + "Candidate slots: " + result.slots() + "\nAvailable slots: " + result.available()
           + "\nAccepted new probes: " + result.accepted() + "\nRejected new probes: " + result.rejected()
           + "\nSlots without an exact response: " + result.noResponse() + "\nSlots not run: " + result.notRun()
           + "\n\n" + result.reasons().entrySet().stream().map(entry -> entry.getValue() + " · " + entry.getKey())
@@ -1117,6 +1152,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       dialog.getDialogPane().setContent(detail);
       new UiTheme().apply(dialog).showAndWait();
     }, failure -> {
+      working.setOnCloseRequest(null);
+      working.close();
       action.setDisable(false);
       if (!closed) error(failure);
     });

@@ -15,6 +15,28 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 final class SlotCapabilityChecksTest {
   @Test
+  void cancellingBatchStopsBeforeTheNextSlotAndRetainsFinishedProofs() {
+    final var alternate = new RegistryEntry(ResourceLocation.parse("minecraft:stone"), ResourceKind.ITEM, "Stone", "",
+        Map.of(), List.of(), List.of(), DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture");
+    final var discovery = new DiscoveryResult(Path.of("."), new RegistryIndex(List.of(alternate)),
+        new RecipeIndex(List.of(), new TagIndex(List.of())), List.of(), 0);
+    final String raw = """
+        {"type":"twilightforest:drying","result":{"id":"fixture:output"}}
+        """;
+    final var candidate = new SlotValidationBatch.Candidate(recipe(raw), slot(raw));
+    final var checks = new SlotCapabilityChecks();
+    final var progress = new AtomicInteger();
+    final String fingerprint = "a".repeat(64);
+    final var result = new SlotValidationBatch().run(List.of(candidate, candidate), fingerprint, discovery, checks,
+        () -> true, (id, json) -> CompletableFuture.completedFuture(""), () -> progress.get() > 0, progress::set);
+    assertEquals(1, result.available());
+    assertEquals(1, result.notRun());
+    assertEquals(1, progress.get());
+    assertEquals(Set.of(SlotCapabilityChecks.Action.REPLACE),
+        new SlotCapabilityChecks(checks.snapshot(), () -> {}).available(fingerprint, recipe(raw), slot(raw), discovery, null).join());
+  }
+
+  @Test
   void batchReportsCodecRefusalsAndReusesOnlyExactPersistedResponses() {
     final var alternate = new RegistryEntry(ResourceLocation.parse("minecraft:stone"), ResourceKind.ITEM, "Stone", "",
         Map.of(), List.of(), List.of(), DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture");

@@ -12,6 +12,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
+import java.util.function.IntConsumer;
 
 /** Runs the same guarded slot probes as the editor and records their results in the project cache. */
 final class SlotValidationBatch {
@@ -21,10 +22,17 @@ final class SlotValidationBatch {
   Result run(final List<Candidate> candidates, final String fingerprint, final DiscoveryResult discovery,
              final SlotCapabilityChecks checks, final BooleanSupplier connected,
              final BiFunction<String, String, CompletableFuture<String>> validator) {
+    return run(candidates, fingerprint, discovery, checks, connected, validator, () -> false, ignored -> {});
+  }
+
+  Result run(final List<Candidate> candidates, final String fingerprint, final DiscoveryResult discovery,
+             final SlotCapabilityChecks checks, final BooleanSupplier connected,
+             final BiFunction<String, String, CompletableFuture<String>> validator,
+             final BooleanSupplier cancelled, final IntConsumer progress) {
     final Map<String, Integer> reasons = new TreeMap<>();
     int visited = 0, available = 0, accepted = 0, rejected = 0, noResponse = 0;
     for (final var candidate : candidates) {
-      if (!connected.getAsBoolean() || Thread.currentThread().isInterrupted()) break;
+      if (cancelled.getAsBoolean() || !connected.getAsBoolean() || Thread.currentThread().isInterrupted()) break;
       visited++;
       final List<String> responses = java.util.Collections.synchronizedList(new ArrayList<>());
       try {
@@ -49,6 +57,7 @@ final class SlotValidationBatch {
           reasons.merge(diagnostic, 1, Integer::sum);
         }
       }
+      progress.accept(visited);
     }
     return new Result(candidates.size(), available, accepted, rejected, noResponse, candidates.size() - visited, Map.copyOf(reasons));
   }
