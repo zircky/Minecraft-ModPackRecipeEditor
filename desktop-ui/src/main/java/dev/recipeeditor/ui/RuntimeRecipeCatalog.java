@@ -92,7 +92,7 @@ final class RuntimeRecipeCatalog {
       final var ae2Projection = ModdedRecipeSchema.neoForgeProjection(observed.serializer());
       final var specialized = verified(entry.id(), observed, instance, validator, gtEditing, verified753, verifiedGt8,
           ae2Projection.isPresent() ? moddedPayload : "");
-      final var projected = specialized.or(() -> dynamicProjection(entry, observed, state, instance, validator));
+      final var projected = specialized.or(() -> dynamicProjection(entry, observed, state, instance, validator, verifiedGt8));
       final String raw = projected.map(RecipeDefinition::rawJson).orElseGet(() ->
           moddedPayload.isEmpty() ? nativeBuilderPayload(observed) : moddedPayload);
       final var change = saved.changes().get(entry.id());
@@ -301,15 +301,20 @@ final class RuntimeRecipeCatalog {
   }
 
   private Optional<RecipeDefinition> dynamicProjection(final RecipeMergeService.Entry entry,
-      final RuntimeData.Recipe observed, final JsonObject state, final Path instance, final RecipeValidator validator) {
+      final RuntimeData.Recipe observed, final JsonObject state, final Path instance, final RecipeValidator validator,
+      final boolean verifiedGt8) {
+    final boolean strictCrafting = verifiedGt8 && observed.serializer().equals("gtceu:crafting_shaped_strict")
+        && observed.type().equals("minecraft:crafting");
     if (!observed.adapter().equals("neoforge-1.21.1-codec")
         || observed.type().equals("UNKNOWN") || observed.serializer().equals("UNKNOWN")
-        || observed.serializer().startsWith("gtceu:") || observed.type().startsWith("gtceu:")
+        || !strictCrafting && (observed.serializer().startsWith("gtceu:") || observed.type().startsWith("gtceu:"))
         || ModdedRecipeSchema.declared(observed.serializer())
         || !observed.diagnostics().isEmpty() || state.has("runtimeVariants")) return Optional.empty();
     final var payload = state.get("codecPayload");
     if (!(payload instanceof JsonObject json)
         || !new com.google.gson.JsonPrimitive(observed.serializer()).equals(json.get("type"))) return Optional.empty();
+    if (strictCrafting && (!(json.get("pattern") instanceof com.google.gson.JsonArray)
+        || !(json.get("key") instanceof JsonObject) || !(json.get("result") instanceof JsonObject))) return Optional.empty();
     final var source = new RuntimeRecipeBase().source(instance,
         dev.recipeeditor.recipeengine.editor.DynamicRecipeSource.ADAPTER, observed.type(), observed.serializer());
     try {

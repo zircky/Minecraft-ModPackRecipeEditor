@@ -1967,6 +1967,18 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       messages.addAll(observed.diagnostics());
       messages.addAll(observed.runtime().diagnostics());
       final var properties = observed.runtime().properties();
+      if (!unavailable.isEmpty() && properties.get("codecPayload") instanceof com.google.gson.JsonObject codec) {
+        for (final var original : observed.staticDefinitions()) {
+          try {
+            new dev.recipeeditor.recipeengine.editor.RecipeDiffService().compare(original.rawJson(), codec.toString())
+                .stream().findFirst().ifPresent(delta -> messages.add("First JSON difference at " + delta.path()
+                    + " · " + original.source().type() + " · " + original.source().internalPath()
+                    + " · original " + delta.before() + " · runtime " + delta.after()));
+          } catch (IllegalArgumentException invalid) {
+            messages.add("The original JSON could not be compared.");
+          }
+        }
+      }
       if (runtime != null && properties.get("codecPayload") instanceof com.google.gson.JsonObject payload) {
         new InferredRecipeSlots().find(payload, runtime.viewerRoles(), recipe.id().toString()).stream()
             .filter(slot -> !slot.diagnostic().isEmpty())

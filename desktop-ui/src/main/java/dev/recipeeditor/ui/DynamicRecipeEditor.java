@@ -114,7 +114,7 @@ final class DynamicRecipeEditor {
     });
     if (!roleActions.getChildren().isEmpty()) content.getChildren().add(roleActions);
     root.entrySet().stream().filter(entry -> !entry.getKey().equals("type")).forEach(entry ->
-        content.getChildren().add(readOnlyFields.contains(entry.getKey())
+        content.getChildren().add((serializer.equals("gtceu:crafting_shaped_strict") || readOnlyFields.contains(entry.getKey()))
             ? readOnlyField(entry.getKey() + " · read-only selector", entry.getValue())
             : field(entry.getKey(), entry.getValue(), List.of(new Field(entry.getKey(), -1)), discovery, language, edit)));
     return content;

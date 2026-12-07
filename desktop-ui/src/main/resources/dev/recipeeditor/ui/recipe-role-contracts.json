@@ -1,4 +1,8 @@
 {
+  "gtceu:crafting_shaped_strict": {
+    "key": {"role": "INPUT", "kind": "ITEM", "shape": "PATTERN_KEYS"},
+    "result": {"role": "OUTPUT", "kind": "ITEM"}
+  },
   "ae2:crafting_unit_transform": {
     "upgrade_item": {"role": "INPUT", "kind": "ITEM"},
     "upgraded_block": {"role": "OUTPUT", "kind": "BLOCK"}

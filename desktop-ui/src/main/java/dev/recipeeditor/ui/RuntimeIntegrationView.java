@@ -123,6 +123,11 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     return connection.recipeValidationAvailable();
   }
 
+  java.util.concurrent.CompletableFuture<String> validateRecipeForExport(final String id, final String json) {
+    return snapshot == null ? java.util.concurrent.CompletableFuture.completedFuture("Collect a matching runtime snapshot first")
+        : validateRecipe(snapshot, id, json);
+  }
+
   java.util.concurrent.CompletableFuture<String> validateRecipe(final RuntimeData.Snapshot snapshot, final String id, final String json) {
     return connection.validateRecipe(snapshot, id, json);
   }
@@ -1143,6 +1148,11 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     lastSync.setText((cached ? "Cached snapshot collected: " : "Last sync: ") + data.environment().collectedAt());
     registries.getItems().setAll(data.registries());
     diagnostics.setText(String.join("\n", data.diagnostics()) + "\nSnapshot: " + file + "\nRuntime confidence applies only to this environment/time. Original source JSON is not inferred.");
+    final var excluded = data.recipes().stream().filter(recipe ->
+        !dev.recipeeditor.recipeengine.RecipeTypeDefinition.isRecipe(recipe.type())
+            || !dev.recipeeditor.recipeengine.RecipeTypeDefinition.isRecipe(recipe.serializer()))
+        .map(recipe -> recipe.id() + " · " + recipe.serializer() + " · excluded by the recipe type filter").toList();
+    if (!excluded.isEmpty()) addDiagnostics(excluded);
     buttons();
     apply.accept(data, file);
   }

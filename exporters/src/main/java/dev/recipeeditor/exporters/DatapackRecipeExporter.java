@@ -16,12 +16,15 @@ public final class DatapackRecipeExporter implements RecipeExporter {
 
   @Override
   public ExportCapability checkCapability(final RecipeChange change, final ExportContext context) {
-    if (new ModdedExportSupport().requiresRuntimeValidation(change, context))
+    final var dynamic = new ModdedExportSupport();
+    final boolean acknowledged = dynamic.acknowledgedJson(change, context);
+    if (dynamic.requiresRuntimeValidation(change, context) && !acknowledged)
       return ExportCapability.unsupported("Validate this dynamic recipe revision in the current Minecraft instance before export.");
     if (change.type() == RecipeChangeType.DELETE)
       return ExportCapability.unsupported("An ordinary datapack cannot universally delete recipes. Select a compatible script exporter.");
     final var gt8 = new GregTech8Export();
-    final String error = gt8.recognizes(change, context) ? gt8.checkJson(change, context)
+    final String error = acknowledged || dynamic.verifiedDynamic(change, context) ? ""
+        : gt8.recognizes(change, context) ? gt8.checkJson(change, context)
         : new ModdedExportSupport().supports(change, context) ? "" : new VanillaExportSupport().check(change, context);
     return error.isEmpty() ? new ExportCapability(ExportSupportStatus.SUPPORTED, "JSON override by recipe ID; pack load priority still matters", Set.of(RecipeChangeType.CREATE, RecipeChangeType.UPDATE), Map.of()) : ExportCapability.unsupported(error);
   }

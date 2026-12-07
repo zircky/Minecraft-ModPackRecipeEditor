@@ -19,15 +19,17 @@ public final class KubeJsDataExporter implements RecipeExporter {
 
   @Override
   public ExportCapability checkCapability(final RecipeChange change, final ExportContext context) {
-    if (new ModdedExportSupport().requiresRuntimeValidation(change, context))
+    final var dynamic = new ModdedExportSupport();
+    final boolean acknowledged = dynamic.acknowledgedJson(change, context);
+    if (dynamic.requiresRuntimeValidation(change, context) && !acknowledged)
       return ExportCapability.unsupported("Validate this dynamic recipe revision in the current Minecraft instance before export.");
     final String version = KubeJsCompatibility.check(context);
     if (!version.isEmpty()) return ExportCapability.unsupported(version);
     if (change.type() == RecipeChangeType.DELETE)
       return ExportCapability.unsupported("KUBEJS_DATA cannot delete recipes with ordinary JSON. Choose JAVASCRIPT, or explicitly select AUTO/COMBINED.");
     final var gt8 = new GregTech8Export();
-    final boolean gt8Definition = gt8.recognizes(change, context);
-    final String error = gt8Definition ? gt8.checkJson(change, context)
+    final boolean gt8Definition = !dynamic.verifiedDynamic(change, context) && !acknowledged && gt8.recognizes(change, context);
+    final String error = acknowledged || dynamic.verifiedDynamic(change, context) ? "" : gt8Definition ? gt8.checkJson(change, context)
         : new ModdedExportSupport().supports(change, context) ? "" : new VanillaExportSupport().checkKubeJs(change, context);
     if (!error.isEmpty()) return ExportCapability.unsupported(error);
     try {

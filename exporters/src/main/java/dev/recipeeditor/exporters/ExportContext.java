@@ -16,7 +16,15 @@ public record ExportContext(ModpackDefinition modpack, RecipeIndex originals, Re
                             Path projectFile,
                             ExportProfile profile, List<ExportManifest> previousManifests,
                             Set<dev.recipeeditor.core.ResourceLocation> blockedIds,
-                            boolean allowSourceDirectory, Map<String, String> gregTechSchemas, boolean stagingKubeJs) {
+                            boolean allowSourceDirectory, Map<String, String> gregTechSchemas, boolean stagingKubeJs,
+                            Set<dev.recipeeditor.core.ResourceLocation> acceptedUnverifiedJson) {
+  public ExportContext(final ModpackDefinition modpack, final RecipeIndex originals, final RecipeChangeSet savedChanges,
+                       final Path projectFile, final ExportProfile profile, final List<ExportManifest> previousManifests,
+                       final Set<dev.recipeeditor.core.ResourceLocation> blockedIds, final boolean allowSourceDirectory,
+                       final Map<String, String> gregTechSchemas, final boolean stagingKubeJs) {
+    this(modpack, originals, savedChanges, projectFile, profile, previousManifests, blockedIds, allowSourceDirectory,
+        gregTechSchemas, stagingKubeJs, Set.of());
+  }
   public ExportContext(final ModpackDefinition modpack, final RecipeIndex originals, final RecipeChangeSet savedChanges,
                        final Path projectFile, final ExportProfile profile, final List<ExportManifest> previousManifests,
                        final Set<dev.recipeeditor.core.ResourceLocation> blockedIds, final boolean allowSourceDirectory,
@@ -34,6 +42,7 @@ public record ExportContext(ModpackDefinition modpack, RecipeIndex originals, Re
     previousManifests = List.copyOf(previousManifests);
     blockedIds = Set.copyOf(blockedIds);
     gregTechSchemas = Map.copyOf(gregTechSchemas);
+    acceptedUnverifiedJson = Set.copyOf(acceptedUnverifiedJson);
   }
 
   public String modVersion(final String id) {

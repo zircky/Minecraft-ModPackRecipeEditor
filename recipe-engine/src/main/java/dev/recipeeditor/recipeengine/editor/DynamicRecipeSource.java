@@ -67,6 +67,10 @@ public final class DynamicRecipeSource {
     return source.type() == SourceType.LOCAL_RESOURCE && source.discoveryMethod().startsWith(DRAFT);
   }
 
+  public boolean isPending(final RecipeSource source, final ModpackDefinition pack) {
+    return isPending(source) && source.discoveryMethod().equals(DRAFT + scope(pack));
+  }
+
   public boolean isDraft(final RecipeSource source) {
     return source.discoveryMethod().startsWith(DRAFT) || source.discoveryMethod().startsWith(VALIDATED);
   }

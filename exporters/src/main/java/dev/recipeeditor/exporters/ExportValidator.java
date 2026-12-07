@@ -55,6 +55,10 @@ public final class ExportValidator {
             "JSON export preserves the original loader conditions. Minecraft loads this recipe only when they pass.",
             List.of(change.id()), context.profile().preferredFormat(), "Review loader conditions in the generated JSON"));
       }
+      if (new ModdedExportSupport().acknowledgedJson(change, context))
+        diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING, ExportDiagnostic.Code.EXPORT_RUNTIME_UNVERIFIED,
+            "Serializer validation was explicitly waived for this JSON revision.", List.of(change.id()),
+            context.profile().preferredFormat(), "Validate this revision in Minecraft before using it"));
     } catch (Exception error) {
       if (error instanceof java.util.concurrent.CancellationException cancelled) throw cancelled;
       diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.ERROR, ExportDiagnostic.Code.EXPORT_SOURCE_CONFLICT, error.getMessage(), List.of(change.id()), context.profile().preferredFormat(), "Validate recipe and re-open project / resolve source conflicts"));

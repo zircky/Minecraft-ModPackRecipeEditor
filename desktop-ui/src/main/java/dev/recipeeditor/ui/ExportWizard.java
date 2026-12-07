@@ -1,5 +1,7 @@
 package dev.recipeeditor.ui;
 
+import java.util.concurrent.CompletableFuture;
+
 import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.core.importing.ModpackDefinition;
 import dev.recipeeditor.exporters.*;
@@ -37,7 +39,10 @@ public final class ExportWizard {
   private final RecipeExportService service;
   private final ModpackDefinition modpack;
   private final RecipeIndex originals;
-  private final RecipeChangeSet saved;
+  private RecipeChangeSet saved;
+  private Set<ResourceLocation> acceptedUnverifiedJson = Set.of();
+  private java.util.function.BooleanSupplier canValidateBatch = () -> false;
+  private java.util.function.BiFunction<String, String, CompletableFuture<String>> validateBatch;
   private final Path project;
   private final Set<ResourceLocation> blocked;
   private final List<RecipeDefinition> copies;
@@ -318,7 +323,9 @@ public final class ExportWizard {
     reviewed.selectedProperty().addListener((o, a, b) -> updateButtons());
     progress.setMaxWidth(Double.MAX_VALUE);
     status.setWrapText(true);
-    final var actions = new FlowPane(dryRun, preview, export, saveProfile, open, cancel);
+    final var unverified = new Button("Review unverified drafts");
+    unverified.setOnAction(event -> reviewUnverified());
+    final var actions = new FlowPane(dryRun, preview, export, unverified, saveProfile, open, cancel);
     actions.getStyleClass().add("filter-row");
     final var bottom = new VBox(8, notifications, reviewed, progress, status, actions);
     final var root = new BorderPane(tabs, settings, null, bottom, null);
@@ -1061,9 +1068,89 @@ public final class ExportWizard {
     final boolean prepareKubeJs = stageKubeJs.isSelected()
         && (selected == ExportFormat.AUTO || selected == ExportFormat.KUBEJS_JAVASCRIPT || selected == ExportFormat.KUBEJS_JSON);
     final var context = new ExportContext(modpack, originals, saved, project, profile(selectedOverrides),
-        workspace.manifests(), blocked, sourceConsent.isSelected(), gregTechSchemas, prepareKubeJs);
+        workspace.manifests(), blocked, sourceConsent.isSelected(), gregTechSchemas, prepareKubeJs, acceptedUnverifiedJson);
     return new ExportRequest(context, changes.getSelectionModel().getSelectedItems().stream().filter(c -> !dismissed(c)).map(RecipeChange::id)
         .collect(Collectors.toSet()), Map.of(), copies, selected, scriptMode.getValue(), adoptScript.isSelected());
+  }
+
+  void unverifiedValidation(final java.util.function.BooleanSupplier available,
+      final java.util.function.BiFunction<String, String, CompletableFuture<String>> validate) {
+    canValidateBatch = available;
+    validateBatch = validate;
+  }
+
+  private void reviewUnverified() {
+    if (busy) return;
+    final var dynamic = new dev.recipeeditor.recipeengine.editor.DynamicRecipeSource();
+    final var pending = changes.getSelectionModel().getSelectedItems().stream()
+        .map(row -> saved.changes().get(row.id())).filter(java.util.Objects::nonNull)
+        .filter(row -> row.replacement().stream().anyMatch(recipe -> dynamic.isPending(recipe.source(), modpack))).toList();
+    if (pending.isEmpty()) {
+      status.setText("Select saved unverified recipe drafts.");
+      return;
+    }
+    final var details = new TextArea();
+    final var diff = new dev.recipeeditor.recipeengine.editor.RecipeDiffService();
+    final var listing = new ArrayList<String>();
+    for (final var change : pending) {
+      final var recipe = change.replacement().getFirst();
+      final var bases = originals.findById(change.id());
+      if (bases.size() != 1 || change.type() == dev.recipeeditor.recipeengine.editor.RecipeChangeType.CREATE) {
+        listing.add(change.id() + " · $ · " + change.type());
+        continue;
+      }
+      final var paths = diff.compare(bases.getFirst().rawJson(), recipe.rawJson());
+      if (paths.isEmpty()) listing.add(change.id() + " · $ · saved revision");
+      for (final var path : paths) listing.add(change.id() + " · " + path.path() + " · "
+          + (path.before().equals("<absent>") ? "add" : path.after().equals("<absent>") ? "remove"
+              : path.path().matches(".*\\/(count|amount)$") ? "change quantity" : "replace"));
+    }
+    details.setText(String.join("\n", listing));
+    details.setEditable(false);
+    final var allow = new ButtonType("Allow unverified JSON for this selection");
+    final var batch = new ButtonType("Validate selected drafts in Minecraft");
+    final var dialog = new Alert(Alert.AlertType.WARNING);
+    dialog.setTitle("Unverified serializer changes");
+    dialog.setHeaderText("Review recipe, slot path and action before exporting.");
+    dialog.initOwner(stage);
+    dialog.getDialogPane().setContent(details);
+    dialog.getButtonTypes().setAll(allow, ButtonType.CANCEL);
+    if (canValidateBatch.getAsBoolean()) dialog.getButtonTypes().addFirst(batch);
+    final var result = new UiTheme().apply(dialog).showAndWait().orElse(ButtonType.CANCEL);
+    if (result == allow) {
+      acceptedUnverifiedJson = pending.stream().map(RecipeChange::id).collect(Collectors.toUnmodifiableSet());
+      invalidate();
+      status.setText("Unverified JSON allowed for the reviewed selection. Build a new preview.");
+    } else if (result == batch) {
+      setBusy(true);
+      final var updated = new java.util.LinkedHashMap<>(saved.changes());
+      final var failures = new ArrayList<String>();
+      CompletableFuture<Void> work = CompletableFuture.completedFuture(null);
+      for (final var change : pending) {
+        final var recipe = change.replacement().getFirst();
+        work = work.thenCompose(ignored -> validateBatch.apply(recipe.id().toString(), recipe.rawJson())
+            .orTimeout(12, java.util.concurrent.TimeUnit.SECONDS).handle((message, error) -> {
+              if (error != null || !message.isEmpty())
+                failures.add(recipe.id() + " · " + (error != null ? error.getMessage() : message));
+              else {
+                final var verified = new RecipeDefinition(recipe.id(), recipe.type(), recipe.inputs(), recipe.outputs(),
+                    recipe.layout(), recipe.properties(), dynamic.validated(recipe.source(), recipe.id(), recipe.rawJson()),
+                    recipe.rawJson(), recipe.status(), recipe.diagnostics());
+                updated.put(change.id(), new RecipeChange(change.id(), change.type(), change.originals(),
+                    List.of(verified), change.timestamp(), change.metadata()));
+              }
+              return null;
+            }));
+      }
+      work.whenComplete((ignored, error) -> Platform.runLater(() -> {
+        saved = new RecipeChangeSet(updated);
+        acceptedUnverifiedJson = Set.of();
+        setBusy(false);
+        invalidate();
+        status.setText((pending.size() - failures.size()) + " drafts validated for this export preview. "
+            + (failures.isEmpty() ? "" : String.join("\n", failures)));
+      }));
+    }
   }
 
   private record Preview(ExportPlan plan, long creates, long updates, long unchanged, long conflicts,

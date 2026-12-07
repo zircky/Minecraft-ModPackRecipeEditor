@@ -45,6 +45,22 @@ final class ModdedRuntimeReconciliationTest {
       Map.of("ad_astra", "1.15.21"), Map.of());
 
   @Test
+  void strictGregTechCraftingProjectsSlotsWithoutConvertingTheSerializer() {
+    final var raw = JsonParser.parseString("""
+        {"type":"gtceu:crafting_shaped_strict","pattern":["X"],"key":{"X":{"item":"minecraft:stone"}},
+         "result":{"id":"minecraft:stick","count":1},"show_notification":false,"category":"misc","opaque":{"mode":2}}
+        """).getAsJsonObject();
+    final var slot = new InferredRecipeSlots().find(raw).stream().filter(row -> row.pointer().equals("/key/X"))
+        .findFirst().orElseThrow();
+    assertTrue(slot.editable());
+    final var edited = JsonParser.parseString(slot.replace(raw.toString(), ResourceLocation.parse("minecraft:glass"), 1, false))
+        .getAsJsonObject();
+    assertEquals("minecraft:glass", edited.getAsJsonObject("key").getAsJsonObject("X").get("item").getAsString());
+    edited.add("key", raw.get("key"));
+    assertEquals(raw, edited);
+  }
+
+  @Test
   void unknownSerializerUsesItsOwnCodecPayloadWithoutInferringTheManagerType() {
     final var id = ResourceLocation.parse("fixture:machine/recipe");
     final String serializer = "fixture:compact";

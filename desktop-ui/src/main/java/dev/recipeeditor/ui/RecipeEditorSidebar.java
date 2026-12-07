@@ -304,7 +304,8 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       issues.setText((new RecipeValidationPresenter().format(value) + "\n" + String.join("\n", checked.migration().issues())).strip());
       saveButton.setDisable(saving || migrationSaved || !creating && !session.dirty() && !savedPending() || !canAuthor(value.validation().recipe()) || !value.validation().valid()
           || !pendingAdvanced.isEmpty() || !checked.migration().issues().isEmpty());
-      raw.setEditable(!migrationSaved && canAuthor(value.validation().recipe()));
+      raw.setEditable(!migrationSaved && canAuthor(value.validation().recipe())
+          && !value.type().equals("gtceu:crafting_shaped_strict"));
       state.setText(!pendingAdvanced.isEmpty() ? "Unapplied Advanced fields: " + pendingAdvanced.keySet() + ". Apply them or Reset draft before Save." : session.dirty() ? "Unsaved editor changes" : "Draft matches last Apply/Save · project file may still need Save Project");
       render(value);
       diff.setText(value.diffError().isEmpty() ? value.differences().stream().map(d -> d.path() + "\n- " + d.before() + "\n+ " + d.after()).collect(java.util.stream.Collectors.joining("\n\n")) : value.diffError());
@@ -359,7 +360,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       layoutResolver.resolve(value.validation().recipe()).ifPresent(model -> visual.getChildren().add(new RecipeLayoutRenderer(model, discovery, textures, slotSize, language, RecipeLayoutRenderer.Mode.VIEWER, null)));
       return;
     }
-    if (modEditor.supports(value.validation().recipe(), integration)) {
+    if (!dynamicSource.isDraft(session.source()) && modEditor.supports(value.validation().recipe(), integration)) {
       final var selected = ResourceLocation.parse(value.type());
       final var selector = machineSelector(value.type(), machines, integration, this::convertMachine);
       if (!migrationSaved && selector != null) visual.getChildren().add(selector);

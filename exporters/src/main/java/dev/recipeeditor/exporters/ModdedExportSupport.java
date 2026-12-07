@@ -16,6 +16,16 @@ final class ModdedExportSupport {
         && !dynamic.verified(recipe.source(), context.modpack(), recipe.id(), recipe.rawJson()));
   }
 
+  boolean acknowledgedJson(final RecipeChange change, final ExportContext context) {
+    return context.acceptedUnverifiedJson().contains(change.id()) && !change.replacement().isEmpty()
+        && change.replacement().stream().allMatch(recipe -> dynamic.isPending(recipe.source(), context.modpack()));
+  }
+
+  boolean verifiedDynamic(final RecipeChange change, final ExportContext context) {
+    return !change.replacement().isEmpty() && change.replacement().stream()
+        .allMatch(recipe -> dynamic.verified(recipe.source(), context.modpack(), recipe.id(), recipe.rawJson()));
+  }
+
   boolean supports(final RecipeChange change, final ExportContext context) {
     final var definitions = context.definitions(change);
     final var integration = IntegrationContext.from(context.modpack());

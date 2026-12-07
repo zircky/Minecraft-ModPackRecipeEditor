@@ -143,6 +143,13 @@ final class Minecraft1211DatapackTest {
     assertEquals(json, pending.replacement().getFirst().rawJson());
     final var kubeData = new KubeJsDataExporter();
     final var kubeScript = new KubeJsJavaScriptExporter();
+    final var acknowledged = new ExportContext(pack, context.originals(), new RecipeChangeSet(Map.of(id, pending)),
+        f.project, profile, List.of(), Set.of(), false, Map.of(), false, Set.of(id));
+    assertTrue(exporter.checkCapability(pending, acknowledged).supported());
+    assertTrue(kubeData.checkCapability(pending, acknowledged).supported());
+    assertFalse(kubeScript.checkCapability(pending, acknowledged).supported());
+    assertTrue(exporter.generate(List.of(pending), acknowledged).values().stream()
+        .anyMatch(payload -> payload.equals(json + "\n")));
     for (final RecipeExporter formatExporter : List.of(exporter, kubeData, kubeScript)) {
       final var result = formatExporter.checkCapability(pending, context);
       assertFalse(result.supported());
