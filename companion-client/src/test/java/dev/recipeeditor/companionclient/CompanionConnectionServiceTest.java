@@ -43,6 +43,7 @@ final class CompanionConnectionServiceTest {
     state.add("codecPayload", output);
     final var observed = new RuntimeData.Recipe(recipe.id(), recipe.type(), recipe.serializer(), recipe.runtimeClass(),
         recipe.adapter(), recipe.status(), state, recipe.sourceInformation(), recipe.diagnostics());
+    final var captures = new java.util.concurrent.atomic.AtomicInteger();
     final var provider = new SnapshotProvider() {
       public long generation() {
         return 1;
@@ -72,7 +73,7 @@ final class CompanionConnectionServiceTest {
                                                              final java.util.function.Consumer<String> progress) {
         final var env = new RuntimeData.Environment(session, source.toString(), "1.21.1", "NEOFORGE", "21.1.268", "0.1.0", 1,
             java.time.Instant.now().toString());
-        return CompletableFuture.completedFuture(new RuntimeData.Snapshot(1, "sample", true, env,
+        return CompletableFuture.completedFuture(new RuntimeData.Snapshot(1, "sample-" + captures.incrementAndGet(), true, env,
             java.util.List.of(), java.util.List.of(), java.util.List.of(observed), java.util.List.of(), java.util.List.of()));
       }
     };
@@ -89,6 +90,7 @@ final class CompanionConnectionServiceTest {
       assertFalse(client.gregTechRefreshAvailable());
       final var snapshot = client.synchronize(ignored -> {
       }).get(5, TimeUnit.SECONDS);
+      assertTrue(client.recipeValidationAvailable(snapshot));
       assertEquals("", client.validateRecipe(snapshot, "example:copy", output.toString()).get(5, TimeUnit.SECONDS));
       assertEquals("Invalid serializer payload", client.validateRecipe(snapshot, "example:copy", "{}").get(5, TimeUnit.SECONDS));
       assertTrue(client.validateRecipe(snapshot, "bad id", output.toString()).get(5, TimeUnit.SECONDS).contains("namespaced"));
@@ -98,6 +100,14 @@ final class CompanionConnectionServiceTest {
       client.disconnect();
       final var loaded = store.load(target);
       assertEquals(output, com.google.gson.JsonParser.parseString(new VanillaRuntimeDraft().copy(loaded.recipes().getFirst())));
+      client.connectToProject(file, modern).get(5, TimeUnit.SECONDS);
+      assertFalse(client.recipeValidationAvailable(loaded));
+      assertTrue(client.validateRecipe(loaded, "example:copy", output.toString()).get(5, TimeUnit.SECONDS)
+          .startsWith("Connect and synchronize"));
+      final var readback = client.synchronizeBase(ignored -> {}).get(5, TimeUnit.SECONDS);
+      assertNotEquals(loaded.snapshotId(), readback.snapshotId());
+      assertTrue(client.recipeValidationAvailable(loaded));
+      assertEquals("", client.validateRecipe(loaded, "example:copy", output.toString()).get(5, TimeUnit.SECONDS));
     }
   }
 

@@ -42,6 +42,9 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
   private volatile Map<String, String> connectionEnvironment = Map.of();
   private volatile int connectionProtocol;
   private volatile boolean snapshotReady;
+  private volatile ValidationBasis validationBasis;
+
+  private record ValidationBasis(Socket socket, Environment environment, String snapshotId) {}
   private final java.util.concurrent.atomic.AtomicLong previewRequested = new java.util.concurrent.atomic.AtomicLong(), previewSent = new java.util.concurrent.atomic.AtomicLong(), previewTransferred = new java.util.concurrent.atomic.AtomicLong(), previewFailed = new java.util.concurrent.atomic.AtomicLong();
 
   public String previewStatistics() {
@@ -479,17 +482,31 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
     return status == CompanionConnectionStatus.CONNECTED && capabilityIds.contains("recipe-validation-v1");
   }
 
+  public boolean recipeValidationAvailable(final Snapshot snapshot) {
+    return recipeValidationAvailable() && matchingValidationBasis(snapshot) != null;
+  }
+
+  private ValidationBasis matchingValidationBasis(final Snapshot snapshot) {
+    final var basis = validationBasis;
+    if (snapshot == null || basis == null || basis.socket() != socket) return null;
+    final var environment = snapshot.environment();
+    return basis.environment().sessionId().equals(environment.sessionId())
+        && basis.environment().generation() == environment.generation() ? basis : null;
+  }
+
   public CompletableFuture<String> validateRecipe(final Snapshot snapshot, final String id, final String json) {
     final long revision = connectionRevision.get();
     return CompletableFuture.supplyAsync(() -> {
       if (revision != connectionRevision.get() || !recipeValidationAvailable())
         return "Connect and synchronize with a Companion that supports recipe validation";
+      final var basis = matchingValidationBasis(snapshot);
+      if (basis == null) return "Connect and synchronize the current world before validating recipes";
       try {
         if (!Path.of(snapshot.environment().sourceInstance()).toRealPath().equals(previewInstance))
           return "The connected instance differs from the project snapshot";
         final var payload = new JsonObject();
         payload.addProperty("generation", snapshot.environment().generation());
-        payload.addProperty("snapshotId", snapshot.snapshotId());
+        payload.addProperty("snapshotId", basis.snapshotId());
         payload.addProperty("id", id);
         payload.add("recipe", com.google.gson.JsonParser.parseString(json).getAsJsonObject());
         final var response = request(MessageType.VALIDATE_RECIPE, payload, MessageType.RECIPE_VALIDATION);
@@ -545,6 +562,7 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
         logger.info("Runtime snapshot collected: {} registry records, {} tags, {} recipes, {} mods, {} materials in {} ms",
             result.registries().size(), result.tags().size(), result.recipes().size(), result.mods().size(), result.materials().size(),
             TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+        validationBasis = new ValidationBasis(socket, environment, result.snapshotId());
         connected();
         return result;
       } catch (Exception failure) {
@@ -595,6 +613,7 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
         final var ping = request(MessageType.PING, new JsonObject(), MessageType.PONG);
         if (!ping.get("ready").getAsBoolean() || ping.get("generation").getAsLong() != base.environment().generation())
           throw new ProtocolException("Runtime reloaded during recipe viewer collection");
+        validationBasis = new ValidationBasis(socket, base.environment(), base.snapshotId());
         connected();
         final String incomplete = diagnostics.stream().filter(note ->
                 note.contains(" viewer unavailable during collection = ") || note.contains(" size limit = ")
@@ -813,6 +832,7 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
   private void closeSocket() {
     final var current = socket;
     socket = null;
+    validationBasis = null;
     if (current != null) try {
       current.close();
     } catch (IOException ignored) {

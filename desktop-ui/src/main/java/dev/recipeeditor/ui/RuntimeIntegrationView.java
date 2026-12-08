@@ -120,7 +120,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   private boolean busy, closed;
 
   boolean recipeValidationAvailable() {
-    return connection.recipeValidationAvailable();
+    return connection.recipeValidationAvailable(snapshot);
   }
 
   java.util.concurrent.CompletableFuture<String> validateRecipeForExport(final String id, final String json) {
@@ -133,7 +133,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   }
 
   java.util.concurrent.CompletableFuture<RuntimeData.Snapshot> collectForExportVerification(final Path expectedGame) {
-    if (!recipeValidationAvailable())
+    if (!connection.recipeValidationAvailable())
       return java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("Connect to the matching Minecraft world first"));
     final var selected = pack;
     return connection.synchronizeBase(ignored -> {}).thenApply(fresh -> {
