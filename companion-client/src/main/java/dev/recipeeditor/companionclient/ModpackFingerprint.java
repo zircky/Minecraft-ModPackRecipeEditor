@@ -103,6 +103,9 @@ public record ModpackFingerprint(String value) {
       public FileVisitResult visitFile(final Path file, final BasicFileAttributes attributes) throws IOException {
         if (file.equals(root.resolve("config/mre_companion/session.json"))) return FileVisitResult.CONTINUE;
         rejectLink(file);
+        // JEI writes per-world lookup history while resolving viewer slots.
+        if (file.startsWith(root.resolve("config/jei/world"))
+            && file.getFileName().toString().equals("lookupHistory.json")) return FileVisitResult.CONTINUE;
         if (attributes.isRegularFile()) files.put(root.relativize(file).toString().replace('\\', '/'), file);
         return FileVisitResult.CONTINUE;
       }

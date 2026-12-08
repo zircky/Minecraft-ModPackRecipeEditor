@@ -35,6 +35,19 @@ final class SnapshotFingerprintTest {
   }
 
   @Test
+  void ignoresJeiLookupHistoryButKeepsJeiConfigurationInFingerprint() throws Exception {
+    final var pack = pack(root);
+    final var before = ModpackFingerprint.calculate(pack);
+    final String history = "config/jei/world/local/Test World/lookupHistory.json";
+    write(root, history, "[]");
+    assertEquals(before, ModpackFingerprint.calculate(pack));
+    write(root, history, "[{\"version\":1}]");
+    assertEquals(before, ModpackFingerprint.calculate(pack));
+    write(root, "config/jei/jei-client.ini", "JEI configuration");
+    assertNotEquals(before, ModpackFingerprint.calculate(pack));
+  }
+
+  @Test
   void relocationPreservesIdentityAndEachRelevantContentChangeInvalidatesIt() throws Exception {
     final Path first = Files.createDirectory(root.resolve("first"));
     final Path second = Files.createDirectory(root.resolve("second"));
