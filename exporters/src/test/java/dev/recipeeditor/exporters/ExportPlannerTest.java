@@ -48,14 +48,18 @@ final class ExportPlannerTest {
       zip.putNextEntry(new java.util.zip.ZipEntry(path));
       zip.write(f.raw.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
+    final var script = f.source.resolve("kubejs/server_scripts/overrides/remove.js");
+    Files.createDirectories(script.getParent());
+    Files.writeString(script, "ServerEvents.recipes(event => { event.remove({id: 'test:shared'}); });");
     final var plan = f.plan(List.of(f.create("test:shared", f.raw), f.create("test:unique", f.raw)), ExportFormat.DATAPACK);
     assertTrue(plan.valid(), plan.diagnostics().toString());
     final var warnings = plan.diagnostics().stream().filter(d -> d.code() == ExportDiagnostic.Code.RECIPE_LOAD_ORDER).toList();
-    assertEquals(3, warnings.size());
+    assertEquals(4, warnings.size());
     assertTrue(warnings.stream().allMatch(warning -> warning.recipeIds().equals(List.of(ResourceLocation.parse("test:shared")))));
     assertTrue(warnings.stream().anyMatch(warning -> warning.target().contains("other-pack")));
     assertTrue(warnings.stream().anyMatch(warning -> warning.target().contains("kubejs")));
     assertTrue(warnings.stream().anyMatch(warning -> warning.target().contains("also-installed.zip")));
+    assertTrue(warnings.stream().anyMatch(warning -> warning.message().contains("remove.js") && warning.message().contains("explicit")));
   }
 
   @Test

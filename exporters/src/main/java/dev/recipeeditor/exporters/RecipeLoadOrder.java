@@ -7,11 +7,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 import java.util.zip.ZipFile;
 
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
-/** Detects competing on-disk JSON definitions. Which packs are enabled is a world property. */
+/** Detects competing JSON definitions and explicit KubeJS recipe operations. */
 final class RecipeLoadOrder {
   private record Destination(PlannedRecipe row, String recipePath, Path output) {}
 
@@ -62,6 +63,32 @@ final class RecipeLoadOrder {
           }
         } catch (java.util.zip.ZipException unreadable) {
           // Minecraft cannot load an invalid archive.
+        }
+      }
+    }
+    final var scripts = kube.resolve("server_scripts");
+    if (Files.isDirectory(scripts, NOFOLLOW_LINKS) && !Files.isSymbolicLink(kube)) {
+      final var byId = destinations.stream().collect(Collectors.groupingBy(destination -> destination.row().change().id()));
+      try (final var paths = Files.walk(scripts)) {
+        final var files = paths.filter(path -> path.toString().endsWith(".js") && Files.isRegularFile(path, NOFOLLOW_LINKS)).iterator();
+        while (files.hasNext()) {
+          SafeFiles.checkCancelled();
+          final var file = files.next();
+          if (!present(scripts, file) || Files.size(file) > 2L * 1024 * 1024) continue;
+          final String raw = new String(SafeFiles.read(scripts, file, 2 * 1024 * 1024), java.nio.charset.StandardCharsets.UTF_8);
+          final ScriptRecipeIndex index;
+          try {
+            index = new ScriptRecipeIndex(raw, context.gregTechSchemas().keySet());
+          } catch (IllegalArgumentException | org.mozilla.javascript.EvaluatorException invalid) {
+            continue;
+          }
+          for (final var id : index.operations.stream().map(ScriptRecipeIndex.Operation::id).distinct().toList()) {
+            final String path = game.relativize(file).toString();
+            for (final var destination : byId.getOrDefault(id, List.of()))
+              diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING, ExportDiagnostic.Code.RECIPE_LOAD_ORDER,
+                  "KubeJS script " + path + " has an explicit recipe operation for " + id + " and may override this JSON.",
+                  List.of(id), destination.row().format(), "Review the recipe operation before installing the export", path));
+          }
         }
       }
     }
