@@ -136,25 +136,16 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     if (!recipeValidationAvailable())
       return java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("Connect to the matching Minecraft world first"));
     final var selected = pack;
-    final var previous = snapshot;
-    final var previousFile = snapshotFile;
-    final var handshake = companionHandshake();
-    return connection.synchronizeBase(ignored -> {}).thenApplyAsync(fresh -> {
+    return connection.synchronizeBase(ignored -> {}).thenApply(fresh -> {
       try {
         if (!Path.of(fresh.environment().sourceInstance()).toRealPath().equals(expectedGame.toRealPath()))
           throw new IllegalStateException("Connected Minecraft belongs to another instance");
         if (selected != pack) throw new CancellationException("Project changed");
-        final var key = selected == null ? null : fingerprint(selected);
-        final var merged = dev.recipeeditor.companionclient.RecipeViewerHistory.merge(previous, fresh);
-        final var saved = saveCollected(selected, key, retainPreviewScope(key, previousFile, previous, merged), handshake);
-        Platform.runLater(() -> {
-          if (!closed && pack == selected) accept(saved.getKey(), saved.getValue(), false);
-        });
-        return saved.getKey();
+        return fresh;
       } catch (java.io.IOException invalid) {
         throw new java.util.concurrent.CompletionException(invalid);
       }
-    }, storage);
+    });
   }
 
   public RuntimeIntegrationView(final CompanionConnectionService connection, final RuntimeSnapshotService snapshots, final BiConsumer<RuntimeData.Snapshot, Path> apply) {
