@@ -76,6 +76,9 @@ public final class ExportWizard {
   private final NotificationBanner notifications = new NotificationBanner();
   private final Button dryRun = new Button("Dry Run"), preview = new Button("Preview"), export = new Button("Export"), cancel = new Button("Cancel"), saveProfile = new Button("Save Profile");
   private final MenuButton open = new MenuButton("Open export folder");
+  private final Button verifyRuntime = new Button("Verify in Minecraft");
+  private ExportPlan lastSuccessfulExport;
+  private java.util.function.Supplier<CompletableFuture<dev.recipeeditor.companionprotocol.RuntimeData.Snapshot>> collectForVerification;
   private final ProgressBar progress = new ProgressBar(0);
 
   private enum TargetKind {
@@ -325,7 +328,8 @@ public final class ExportWizard {
     status.setWrapText(true);
     final var unverified = new Button("Review unverified drafts");
     unverified.setOnAction(event -> reviewUnverified());
-    final var actions = new FlowPane(dryRun, preview, export, unverified, saveProfile, open, cancel);
+    verifyRuntime.setOnAction(event -> verifyRuntimeExport());
+    final var actions = new FlowPane(dryRun, preview, export, verifyRuntime, unverified, saveProfile, open, cancel);
     actions.getStyleClass().add("filter-row");
     final var bottom = new VBox(8, notifications, reviewed, progress, status, actions);
     final var root = new BorderPane(tabs, settings, null, bottom, null);
@@ -1079,6 +1083,32 @@ public final class ExportWizard {
     validateBatch = validate;
   }
 
+  void runtimeVerification(final java.util.function.Supplier<CompletableFuture<dev.recipeeditor.companionprotocol.RuntimeData.Snapshot>> collect) {
+    collectForVerification = collect;
+  }
+
+  private void verifyRuntimeExport() {
+    final var exported = lastSuccessfulExport;
+    if (exported == null || busy || collectForVerification == null) return;
+    if (!canValidateBatch.getAsBoolean()) {
+      status.setText("Connect to Minecraft in Runtime, then retry verification.");
+      return;
+    }
+    setBusy(true);
+    status.setText("Reading the current Minecraft recipe manager…");
+    collectForVerification.get().thenApply(snapshot -> new ExportRuntimeCheck().describe(exported, snapshot))
+        .whenComplete((result, failure) -> Platform.runLater(() -> {
+          setBusy(false);
+          if (failure != null) {
+            failed(failure);
+            return;
+          }
+          diagnostics.setText(result);
+          tabs.getSelectionModel().select(2);
+          status.setText("Minecraft verification completed for " + exported.recipes().size() + " recipes. See Diagnostics.");
+        }));
+  }
+
   private void reviewUnverified() {
     if (busy) return;
     final var dynamic = new dev.recipeeditor.recipeengine.editor.DynamicRecipeSource();
@@ -1384,7 +1414,10 @@ public final class ExportWizard {
       reviewed.setSelected(false);
       export.setDisable(true);
       tabs.getSelectionModel().select(2);
-      if (result.status() == ExportResult.Status.SUCCESS) showResultDirectories(lastPreview.plan());
+      if (result.status() == ExportResult.Status.SUCCESS) {
+        lastSuccessfulExport = lastPreview.plan();
+        showResultDirectories(lastPreview.plan());
+      }
       // Ownership information must be refreshed before the next export in this window.
       notifications.show(result.status() == ExportResult.Status.SUCCESS ? NotificationBanner.Kind.SUCCESS : result.status() == ExportResult.Status.CANCELLED ? NotificationBanner.Kind.INFO : NotificationBanner.Kind.ERROR, status.getText());
       service.workspace(project).whenComplete((fresh, failure) -> Platform.runLater(() -> {
@@ -1496,6 +1529,7 @@ public final class ExportWizard {
     export.setDisable(busy || plan == null || !plan.valid() || !reviewed.isSelected());
     reviewed.setDisable(busy || plan == null || !plan.valid());
     cancel.setDisable(busy && operation == null);
+    verifyRuntime.setDisable(busy || lastSuccessfulExport == null || collectForVerification == null);
   }
 
   private boolean noExportSelection() {
