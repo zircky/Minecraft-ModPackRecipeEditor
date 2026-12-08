@@ -250,6 +250,7 @@ final class RecipeViewerCapture {
         count("linked");
       } catch (RuntimeException | LinkageError unavailable) {
         count("slots unavailable");
+        count("slot capture failure in " + candidate.category() + " (" + unavailable.getClass().getSimpleName() + ")");
       }
     }
   }

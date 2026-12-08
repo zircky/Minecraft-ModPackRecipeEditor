@@ -596,9 +596,13 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
         if (!ping.get("ready").getAsBoolean() || ping.get("generation").getAsLong() != base.environment().generation())
           throw new ProtocolException("Runtime reloaded during recipe viewer collection");
         connected();
-        final boolean incomplete = diagnostics.stream().anyMatch(note ->
-            note.contains("viewer unavailable during collection") || note.contains("size limit") || note.contains("slots unavailable"));
-        return base.withViewerCollection(verifiedRecipes, diagnostics, incomplete ? "Recipe viewer returned incomplete data" : "");
+        final String incomplete = diagnostics.stream().filter(note ->
+                note.contains(" viewer unavailable during collection = ") || note.contains(" size limit = ")
+                    || note.contains(" slots unavailable = "))
+            .map(note -> note.replace(RecipeViewSlots.CAPABILITY + " ", ""))
+            .collect(java.util.stream.Collectors.joining("; "));
+        return base.withViewerCollection(verifiedRecipes, diagnostics,
+            incomplete.isEmpty() ? "" : "Recipe viewer returned incomplete data: " + incomplete);
       } catch (IOException | RuntimeException failure) {
         if (cancelled || failure instanceof CancellationException)
           throw new CompletionException(new CancellationException("Recipe viewer collection cancelled"));
