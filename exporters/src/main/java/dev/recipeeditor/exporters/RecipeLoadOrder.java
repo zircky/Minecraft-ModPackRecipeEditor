@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.zip.ZipFile;
 
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
@@ -23,7 +24,9 @@ final class RecipeLoadOrder {
             || row.exportMode().equals(KubeJsRecipePlan.Mechanism.KUBEJS_DATA.name()))
         .map(row -> new Destination(row, new RecipeDataPathResolver().resolve(context.modpack().minecraftVersion().value(),
             row.change().id()), target.resolve(row.targetFiles().getFirst()).normalize())).toList();
-    if (destinations.isEmpty()) return List.of();
+    final var scriptTargets = rows.stream().filter(row -> !row.targetFiles().isEmpty())
+        .collect(Collectors.groupingBy(row -> row.change().id()));
+    if (scriptTargets.isEmpty()) return List.of();
     final var diagnostics = new ArrayList<ExportDiagnostic>();
     final var kube = game.resolve("kubejs");
     final var saves = game.resolve("saves");
@@ -68,12 +71,13 @@ final class RecipeLoadOrder {
     }
     final var scripts = kube.resolve("server_scripts");
     if (Files.isDirectory(scripts, NOFOLLOW_LINKS) && !Files.isSymbolicLink(kube)) {
-      final var byId = destinations.stream().collect(Collectors.groupingBy(destination -> destination.row().change().id()));
+      boolean scriptsFound = false;
       try (final var paths = Files.walk(scripts)) {
         final var files = paths.filter(path -> path.toString().endsWith(".js") && Files.isRegularFile(path, NOFOLLOW_LINKS)).iterator();
         while (files.hasNext()) {
           SafeFiles.checkCancelled();
           final var file = files.next();
+          scriptsFound = true;
           if (!present(scripts, file) || Files.size(file) > 2L * 1024 * 1024) continue;
           final String raw = new String(SafeFiles.read(scripts, file, 2 * 1024 * 1024), java.nio.charset.StandardCharsets.UTF_8);
           final ScriptRecipeIndex index;
@@ -82,15 +86,26 @@ final class RecipeLoadOrder {
           } catch (IllegalArgumentException | org.mozilla.javascript.EvaluatorException invalid) {
             continue;
           }
-          for (final var id : index.operations.stream().map(ScriptRecipeIndex.Operation::id).distinct().toList()) {
+          final var operations = Stream.concat(index.operations.stream(), index.replacements.stream())
+              .collect(Collectors.groupingBy(ScriptRecipeIndex.Operation::id));
+          for (final var entry : operations.entrySet()) {
+            final var id = entry.getKey();
             final String path = game.relativize(file).toString();
-            for (final var destination : byId.getOrDefault(id, List.of()))
+            final String methods = entry.getValue().stream().map(ScriptRecipeIndex.Operation::method)
+                .distinct().sorted().collect(Collectors.joining(", "));
+            for (final var row : scriptTargets.getOrDefault(id, List.of())) {
+              if (row.targetFiles().stream().anyMatch(output -> target.resolve(output).normalize().equals(file))) continue;
               diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING, ExportDiagnostic.Code.RECIPE_LOAD_ORDER,
-                  "KubeJS script " + path + " has an explicit recipe operation for " + id + " and may override this JSON.",
-                  List.of(id), destination.row().format(), "Review the recipe operation before installing the export", path));
+                  "KubeJS script " + path + " has an explicit recipe operation for " + id + " (" + methods + ").",
+                  List.of(id), row.format(), "Review the recipe operation before installing the export", path));
+            }
           }
         }
       }
+      if (scriptsFound) diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING,
+          ExportDiagnostic.Code.KUBEJS_SCRIPT_COVERAGE,
+          "KubeJS scan finds explicit recipe IDs. It cannot resolve remove by output, mod or type, or computed IDs and dynamic script logic.",
+          List.of(), ExportFormat.AUTO, "Review broad filters and dynamic scripts before installing the export"));
     }
     return List.copyOf(diagnostics);
   }
