@@ -322,13 +322,18 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
                                 final AtomicBoolean cancelled, final AtomicReference<String> stage, final ProtocolCodec codec,
                                 final OutputStream output, final ProtocolMessage request) throws Exception {
     pending.set(capture);
-    final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(300);
+    final boolean viewer = request.messageType() == MessageType.GET_RECIPE_VIEW_SLOTS;
+    final long interval = TimeUnit.SECONDS.toNanos(viewer ? 90 : 300);
+    final var activity = new dev.recipeeditor.companionprotocol.ViewerProgress();
+    long deadline = System.nanoTime() + interval;
     while (!cancelled.get() && System.nanoTime() < deadline) {
       try {
         return capture.get(500, TimeUnit.MILLISECONDS);
       } catch (TimeoutException waiting) {
         final var progress = new JsonObject();
-        progress.addProperty("stage", stage.get());
+        final String current = stage.get();
+        if (viewer && activity.advances(current)) deadline = System.nanoTime() + interval;
+        progress.addProperty("stage", current);
         codec.write(output, new ProtocolMessage(MessageType.SYNC_PROGRESS, request.requestId(), progress));
       }
     }

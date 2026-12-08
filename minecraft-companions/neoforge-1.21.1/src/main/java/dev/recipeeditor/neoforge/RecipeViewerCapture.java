@@ -69,7 +69,8 @@ final class RecipeViewerCapture {
     if (viewers.isEmpty()) return CompletableFuture.completedFuture(Result.EMPTY);
     final var client = Minecraft.getInstance();
     final var result = new CompletableFuture<Result>();
-    client.execute(() -> new Job(client, query, viewers, result).run());
+    final long queued = System.nanoTime();
+    client.execute(() -> new Job(client, query, viewers, result).run(queued));
     return result;
   }
 
@@ -86,6 +87,7 @@ final class RecipeViewerCapture {
     private RecipeViewSlots.Source source;
     private long bytes;
     private long total, processed, reportAt;
+    private long clientSlices, clientWorkNanos, clientWaitNanos;
     private long nextTimingReport = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
 
     Job(final Minecraft client, final Query query,
@@ -97,10 +99,21 @@ final class RecipeViewerCapture {
       this.result = result;
     }
 
-    void run() {
+    void run(final long queued) {
       if (stopped()) return;
+      final long started = System.nanoTime();
+      clientSlices++;
+      clientWaitNanos += started - queued;
+      try {
+        runSlice(started);
+      } finally {
+        clientWorkNanos += System.nanoTime() - started;
+      }
+    }
+
+    private void runSlice(final long started) {
       // Cheap unbacked display entries can be skipped in bulk, even at a low client frame rate.
-      final long deadline = System.nanoTime() + 12_000_000;
+      final long deadline = started + 12_000_000;
       for (int i = 0; i < 2048 && System.nanoTime() < deadline; i++) {
         try {
           if (entries.hasNext()) {
@@ -121,7 +134,7 @@ final class RecipeViewerCapture {
               return;
             }
           } else {
-            finish();
+            finish(System.nanoTime() - started);
             return;
           }
         } catch (RuntimeException | LinkageError unavailable) {
@@ -130,7 +143,8 @@ final class RecipeViewerCapture {
         }
       }
       report();
-      CompletableFuture.delayedExecutor(5, TimeUnit.MILLISECONDS).execute(() -> client.execute(this::run));
+      // Keep one queued slice at a time and yield outside the client executor between slices.
+      CompletableFuture.delayedExecutor(2, TimeUnit.MILLISECONDS).execute(this::queueClient);
     }
 
     private void scanEmi() {
@@ -146,8 +160,13 @@ final class RecipeViewerCapture {
       }
       if (stopped()) return;
       entries = Collections.emptyIterator();
-      if (viewers.hasNext()) client.execute(this::run);
-      else finish();
+      if (viewers.hasNext()) queueClient();
+      else finish(0);
+    }
+
+    private void queueClient() {
+      final long queued = System.nanoTime();
+      client.execute(() -> run(queued));
     }
 
     private boolean stopped() {
@@ -172,10 +191,12 @@ final class RecipeViewerCapture {
           .limit(10).map(row -> "JEI timing " + row.getValue().describe(row.getKey())).toList();
     }
 
-    private void finish() {
+    private void finish(final long currentSliceNanos) {
       final var notes = new ArrayList<>(counts.entrySet().stream()
           .map(e -> RecipeViewSlots.CAPABILITY + " " + e.getKey() + " = " + e.getValue()).toList());
       notes.addAll(jeiTimingSummary());
+      notes.add("Viewer client slices=" + clientSlices + " work=" + TimeUnit.NANOSECONDS.toMillis(clientWorkNanos + currentSliceNanos)
+          + "ms waiting for client executor=" + TimeUnit.NANOSECONDS.toMillis(clientWaitNanos) + "ms");
       result.complete(new Result(recipes, notes));
     }
 

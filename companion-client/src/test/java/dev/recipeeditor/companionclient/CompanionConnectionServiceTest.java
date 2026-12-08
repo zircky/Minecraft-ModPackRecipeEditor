@@ -214,6 +214,42 @@ final class CompanionConnectionServiceTest {
   }
 
   @Test
+  void viewerKeepsReceivingWhileTheProcessedCountAdvances() throws Exception {
+    final var provider = new SnapshotProvider() {
+      public long generation() { return 1; }
+      public boolean ready() { return true; }
+      public java.util.List<String> datasetCapabilities() { return java.util.List.of(RecipeViewSlots.STAGED_CAPABILITY); }
+
+      public CompletableFuture<RuntimeData.Snapshot> capture(final String session,
+          final java.util.function.BooleanSupplier cancel, final java.util.function.Consumer<String> progress) {
+        return CompletableFuture.completedFuture(new RuntimeFixtures().snapshot(source, session, 1));
+      }
+
+      public CompletableFuture<RecipeViews> captureRecipeViews(final RuntimeData.Snapshot data,
+          final java.util.function.BooleanSupplier cancel, final java.util.function.Consumer<String> progress) {
+        final var result = new CompletableFuture<RecipeViews>();
+        for (int step = 1; step <= 8; step++) {
+          final int count = step;
+          CompletableFuture.delayedExecutor(step * 300L, TimeUnit.MILLISECONDS)
+              .execute(() -> progress.accept("jei recipe viewer slots: " + count + " entries"));
+        }
+        CompletableFuture.delayedExecutor(2600, TimeUnit.MILLISECONDS)
+            .execute(() -> result.complete(new RecipeViews(java.util.List.of(), java.util.List.of("viewer finished"))));
+        return result;
+      }
+    };
+    try (final var server = new ReadOnlyCompanionServer(provider);
+         final var client = new CompanionConnectionService(java.time.Duration.ofSeconds(30),
+             CompanionRuntimeProfile.supported(), java.time.Duration.ofMillis(1200))) {
+      server.start();
+      client.connect(server.credentials()).get(5, TimeUnit.SECONDS);
+      final var snapshot = client.synchronize(ignored -> {}).get(7, TimeUnit.SECONDS);
+      assertTrue(snapshot.viewerCollectionFailure().isEmpty());
+      assertTrue(snapshot.diagnostics().contains("viewer finished"));
+    }
+  }
+
+  @Test
   void viewerTimeoutPreservesSavedBaseAndCanRetryWithoutRecapturing() throws Exception {
     final var entered = new CountDownLatch(1);
     final var attempts = new java.util.concurrent.atomic.AtomicInteger();
