@@ -204,7 +204,9 @@ final class CompanionConnectionServiceTest {
         final var row = new RecipeViewSlots(RecipeViewSlots.Source.emi, "sample:category", recipe.id(),
             java.util.List.of(RecipeViewSlots.Slot.of(RecipeViewSlots.Role.OUTPUT, RecipeViewSlots.Kind.ITEM,
                 java.util.List.of(new RecipeViewSlots.Variant("minecraft:stone", 1, false)))));
-        return CompletableFuture.completedFuture(new RecipeViews(java.util.List.of(row), java.util.List.of("viewer finished")));
+        return CompletableFuture.completedFuture(new RecipeViews(java.util.List.of(row), java.util.List.of("viewer finished",
+            "recipe-view-slots-v1 jei no Recipe ID in example:display = 4",
+            "recipe-view-slots-v1 jei no normalized slots = 2")));
       }
     };
     try (final var server = new ReadOnlyCompanionServer(provider); final var client = new CompanionConnectionService()) {
@@ -215,6 +217,7 @@ final class CompanionConnectionServiceTest {
       assertTrue(stages.indexOf("Receiving GET_RECIPE_VIEW_SLOTS") > stages.indexOf("Receiving GET_RECIPES"));
       assertEquals(1, data.recipes().getFirst().properties().getAsJsonArray(RecipeViewSlots.CAPABILITY).size());
       assertTrue(data.diagnostics().contains("viewer finished"));
+      assertTrue(data.viewerCollectionFailure().isEmpty());
       final var next = client.synchronize(ignored -> {});
       assertTrue(entered.await(3, TimeUnit.SECONDS));
       client.cancelSynchronization();

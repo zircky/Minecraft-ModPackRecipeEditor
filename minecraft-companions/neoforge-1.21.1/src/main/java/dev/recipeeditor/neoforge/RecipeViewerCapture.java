@@ -2,6 +2,10 @@ package dev.recipeeditor.neoforge;
 
 import dev.recipeeditor.companionprotocol.RecipeViewSlots;
 import net.minecraft.client.Minecraft;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
 
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -13,6 +17,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
+@EventBusSubscriber(modid = "mre_companion", value = Dist.CLIENT)
 final class RecipeViewerCapture {
   static final long MAX_VIEW_BYTES = 64L * 1024 * 1024;
   static final int MAX_ROW_BYTES = 64 * 1024;
@@ -48,8 +53,16 @@ final class RecipeViewerCapture {
   }
 
   private static final Map<RecipeViewSlots.Source, Supplier<Stream<Candidate>>> sources = new ConcurrentHashMap<>();
-  private static final java.util.concurrent.Executor EMI_WORKER =
-      Executors.newSingleThreadExecutor(Thread.ofVirtual().name("mre-emi-snapshot").factory());
+  private static final java.util.concurrent.Executor WORKER =
+      Executors.newSingleThreadExecutor(Thread.ofVirtual().name("mre-viewer-snapshot").factory());
+  private static final Queue<Job> RENDER_JOBS = new java.util.concurrent.ConcurrentLinkedQueue<>();
+  private static final long FRAME_BUDGET_NANOS = TimeUnit.MILLISECONDS.toNanos(10);
+
+  @SubscribeEvent
+  static void renderFrame(final RenderFrameEvent.Pre event) {
+    final var job = RENDER_JOBS.poll();
+    if (job != null) job.runFrame();
+  }
 
   static void register(final RecipeViewSlots.Source source, final Supplier<Stream<Candidate>> viewer) {
     sources.put(source, viewer);
@@ -69,8 +82,7 @@ final class RecipeViewerCapture {
     if (viewers.isEmpty()) return CompletableFuture.completedFuture(Result.EMPTY);
     final var client = Minecraft.getInstance();
     final var result = new CompletableFuture<Result>();
-    final long queued = System.nanoTime();
-    client.execute(() -> new Job(client, query, viewers, result).run(queued));
+    client.execute(() -> new Job(client, query, viewers, result).queueFrame());
     return result;
   }
 
@@ -81,13 +93,17 @@ final class RecipeViewerCapture {
     private final Iterator<Map.Entry<RecipeViewSlots.Source, Supplier<Stream<Candidate>>>> viewers;
     private final CompletableFuture<Result> result;
     private final Map<String, List<RecipeViewSlots>> recipes = new HashMap<>();
-    private final Map<String, Integer> counts = new TreeMap<>();
+    private final Map<String, Integer> counts = new java.util.concurrent.ConcurrentSkipListMap<>();
     private final Map<String, CategoryTiming> jeiTimings = new TreeMap<>();
     private Iterator<Candidate> entries = Collections.emptyIterator();
     private RecipeViewSlots.Source source;
     private long bytes;
     private long total, processed, reportAt;
     private long clientSlices, clientWorkNanos, clientWaitNanos;
+    private long queuedAt, activeFrames, backgroundFrames, fpsSamples, tickNanos, workerNanos;
+    private final long[] activeWait = new long[6], backgroundWait = new long[6];
+    private final java.util.concurrent.atomic.AtomicInteger batches = new java.util.concurrent.atomic.AtomicInteger();
+    private List<RecipeViewSlots> rows = new ArrayList<>();
     private long nextTimingReport = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
 
     Job(final Minecraft client, final Query query,
@@ -99,22 +115,30 @@ final class RecipeViewerCapture {
       this.result = result;
     }
 
-    void run(final long queued) {
+    void runFrame() {
       if (stopped()) return;
+      if (batches.get() >= 8) {
+        RENDER_JOBS.add(this);
+        return;
+      }
       final long started = System.nanoTime();
       clientSlices++;
-      clientWaitNanos += started - queued;
-      try {
-        runSlice(started);
-      } finally {
-        clientWorkNanos += System.nanoTime() - started;
-      }
+      final long wait = started - queuedAt;
+      clientWaitNanos += wait;
+      final boolean active = client.isWindowActive();
+      if (active) activeFrames++; else backgroundFrames++;
+      final long ms = TimeUnit.NANOSECONDS.toMillis(wait);
+      (active ? activeWait : backgroundWait)[ms < 17 ? 0 : ms < 34 ? 1 : ms < 100 ? 2 : ms < 250 ? 3 : ms < 1000 ? 4 : 5]++;
+      fpsSamples += client.getFps();
+      final var server = client.getSingleplayerServer();
+      if (server != null) tickNanos += server.getAverageTickTimeNanos();
+      runSlice(started);
     }
 
     private void runSlice(final long started) {
       // Cheap unbacked display entries can be skipped in bulk, even at a low client frame rate.
-      final long deadline = started + 12_000_000;
-      for (int i = 0; i < 2048 && System.nanoTime() < deadline; i++) {
+      final long deadline = started + FRAME_BUDGET_NANOS;
+      while (System.nanoTime() < deadline) {
         try {
           if (entries.hasNext()) {
             add(entries.next());
@@ -130,11 +154,15 @@ final class RecipeViewerCapture {
             reportAt = 0;
             if (source == RecipeViewSlots.Source.emi) {
               // The baked list is acquired on the client thread. Its data getters do not build GUI layouts.
-              EMI_WORKER.execute(this::scanEmi);
+              flush();
+              clientWorkNanos += System.nanoTime() - started;
+              WORKER.execute(this::scanEmi);
               return;
             }
           } else {
-            finish(System.nanoTime() - started);
+            flush();
+            clientWorkNanos += System.nanoTime() - started;
+            WORKER.execute(this::finish);
             return;
           }
         } catch (RuntimeException | LinkageError unavailable) {
@@ -143,8 +171,9 @@ final class RecipeViewerCapture {
         }
       }
       report();
-      // Keep one queued slice at a time and yield outside the client executor between slices.
-      CompletableFuture.delayedExecutor(2, TimeUnit.MILLISECONDS).execute(this::queueClient);
+      flush();
+      clientWorkNanos += System.nanoTime() - started;
+      queueFrame();
     }
 
     private void scanEmi() {
@@ -152,6 +181,7 @@ final class RecipeViewerCapture {
         while (entries.hasNext()) {
           if (stopped()) return;
           add(entries.next());
+          if (!rows.isEmpty()) encode(rows.removeLast());
           processed++;
           report();
         }
@@ -160,13 +190,29 @@ final class RecipeViewerCapture {
       }
       if (stopped()) return;
       entries = Collections.emptyIterator();
-      if (viewers.hasNext()) queueClient();
-      else finish(0);
+      if (viewers.hasNext()) queueFrame();
+      else finish();
     }
 
-    private void queueClient() {
-      final long queued = System.nanoTime();
-      client.execute(() -> run(queued));
+    private void queueFrame() {
+      queuedAt = System.nanoTime();
+      RENDER_JOBS.add(this);
+    }
+
+    private void flush() {
+      if (rows.isEmpty()) return;
+      final var batch = rows;
+      rows = new ArrayList<>();
+      batches.incrementAndGet();
+      WORKER.execute(() -> {
+        final long start = System.nanoTime();
+        try {
+          if (!stopped()) batch.forEach(this::encode);
+        } finally {
+          workerNanos += System.nanoTime() - start;
+          batches.decrementAndGet();
+        }
+      });
     }
 
     private boolean stopped() {
@@ -191,12 +237,17 @@ final class RecipeViewerCapture {
           .limit(10).map(row -> "JEI timing " + row.getValue().describe(row.getKey())).toList();
     }
 
-    private void finish(final long currentSliceNanos) {
+    private void finish() {
       final var notes = new ArrayList<>(counts.entrySet().stream()
           .map(e -> RecipeViewSlots.CAPABILITY + " " + e.getKey() + " = " + e.getValue()).toList());
       notes.addAll(jeiTimingSummary());
-      notes.add("Viewer client slices=" + clientSlices + " work=" + TimeUnit.NANOSECONDS.toMillis(clientWorkNanos + currentSliceNanos)
+      notes.add("Viewer client slices=" + clientSlices + " work=" + TimeUnit.NANOSECONDS.toMillis(clientWorkNanos)
           + "ms waiting for client executor=" + TimeUnit.NANOSECONDS.toMillis(clientWaitNanos) + "ms");
+      notes.add("Viewer frame wait (ms <17/<34/<100/<250/<1000/1000+) active=" + Arrays.toString(activeWait)
+          + " background=" + Arrays.toString(backgroundWait) + " frames=" + activeFrames + "/" + backgroundFrames
+          + " mean FPS=" + fpsSamples / Math.max(1, clientSlices) + " mean server tick ms="
+          + TimeUnit.NANOSECONDS.toMillis(tickNanos / Math.max(1, clientSlices))
+          + " encode worker ms=" + TimeUnit.NANOSECONDS.toMillis(workerNanos));
       result.complete(new Result(recipes, notes));
     }
 
@@ -235,23 +286,34 @@ final class RecipeViewerCapture {
           count("no normalized slots");
           return;
         }
-        final var row = new RecipeViewSlots(source, candidate.category(), candidate.id(), slots);
-        final int size = dev.recipeeditor.companionprotocol.ProtocolCodec.GSON.toJson(row)
-            .getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
-        final var previous = recipes.get(candidate.id());
-        final long wireSize = size + 64L; // Property name, array punctuation and framing.
-        if (size > MAX_ROW_BYTES || bytes + wireSize > query.maxBytes()
-            || previous != null && previous.size() >= MAX_VIEWS_PER_RECIPE) {
-          count("size limit");
-          return;
-        }
-        recipes.computeIfAbsent(candidate.id(), ignored -> new ArrayList<>()).add(row);
-        bytes += wireSize;
-        count("linked");
+        rows.add(new RecipeViewSlots(source, candidate.category(), candidate.id(), slots));
       } catch (RuntimeException | LinkageError unavailable) {
         count("slots unavailable");
         count("slot capture failure in " + candidate.category() + " (" + unavailable.getClass().getSimpleName() + ")");
       }
+    }
+
+    private void encode(final RecipeViewSlots row) {
+      try {
+        final int size = dev.recipeeditor.companionprotocol.ProtocolCodec.GSON.toJson(row)
+            .getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        final var previous = recipes.get(row.recipeId());
+        final long wireSize = size + 64L; // Property name, array punctuation and framing.
+        if (size > MAX_ROW_BYTES || bytes + wireSize > query.maxBytes()
+            || previous != null && previous.size() >= MAX_VIEWS_PER_RECIPE) {
+          count(row.source(), "size limit");
+          return;
+        }
+        recipes.computeIfAbsent(row.recipeId(), ignored -> new ArrayList<>()).add(row);
+        bytes += wireSize;
+        count(row.source(), "linked");
+      } catch (RuntimeException | LinkageError unavailable) {
+        count(row.source(), "slots unavailable");
+      }
+    }
+
+    private void count(final RecipeViewSlots.Source viewer, final String event) {
+      counts.merge(viewer + " " + event, 1, Integer::sum);
     }
   }
 }
