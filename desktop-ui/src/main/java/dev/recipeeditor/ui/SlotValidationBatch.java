@@ -4,6 +4,7 @@ import dev.recipeeditor.recipeengine.DiscoveryResult;
 import dev.recipeeditor.recipeengine.RecipeDefinition;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -17,7 +18,10 @@ import java.util.function.IntConsumer;
 /** Runs the same guarded slot probes as the editor and records their results in the project cache. */
 final class SlotValidationBatch {
   record Candidate(RecipeDefinition recipe, InferredRecipeSlots.Slot slot) {}
-  record Result(int slots, int available, int accepted, int rejected, int noResponse, int notRun, Map<String, Integer> reasons) {}
+  record Result(int slots, int available, int accepted, int rejected, int noResponse, int notRun,
+                Map<String, Integer> reasons, List<String> coverage) {}
+  private record Stratum(String serializer, SlotCapabilityChecks.Action action) {}
+  private static final int MINIMUM = 5;
 
   Result run(final List<Candidate> candidates, final String fingerprint, final DiscoveryResult discovery,
              final SlotCapabilityChecks checks, final BooleanSupplier connected,
@@ -30,9 +34,21 @@ final class SlotValidationBatch {
              final BiFunction<String, String, CompletableFuture<String>> validator,
              final BooleanSupplier cancelled, final IntConsumer progress) {
     final Map<String, Integer> reasons = new TreeMap<>();
+    final var strata = new java.util.LinkedHashMap<Stratum, List<Integer>>();
+    for (int i = 0; i < candidates.size() && !cancelled.getAsBoolean(); i++) {
+      final var candidate = candidates.get(i);
+      for (final var action : checks.probes(candidate.recipe().rawJson(), candidate.slot(), discovery).keySet())
+        strata.computeIfAbsent(new Stratum(candidate.recipe().type().displayId(), action), ignored -> new ArrayList<>()).add(i);
+    }
+    final var order = new LinkedHashSet<Integer>();
+    for (int round = 0; round < MINIMUM; round++)
+      for (final var indexes : strata.values()) if (round < indexes.size()) order.add(indexes.get(round));
+    for (int i = 0; i < candidates.size(); i++) order.add(i);
+    final var responsesByStratum = new java.util.concurrent.ConcurrentHashMap<Stratum, Integer>();
     int visited = 0, available = 0, accepted = 0, rejected = 0, noResponse = 0;
-    for (final var candidate : candidates) {
+    for (final int index : order) {
       if (cancelled.getAsBoolean() || !connected.getAsBoolean() || Thread.currentThread().isInterrupted()) break;
+      final var candidate = candidates.get(index);
       visited++;
       final List<String> responses = java.util.Collections.synchronizedList(new ArrayList<>());
       try {
@@ -40,9 +56,11 @@ final class SlotValidationBatch {
             validator.apply(id, raw).orTimeout(12, TimeUnit.SECONDS).thenApply(diagnostic -> {
               if (!connected.getAsBoolean()) throw new NoExactResponse("Companion disconnected");
               if (sessionDiagnostic(diagnostic)) throw new NoExactResponse(diagnostic);
-              responses.add(diagnostic);
               return diagnostic;
-            })).join();
+            }), (action, diagnostic) -> {
+              responses.add(diagnostic);
+              responsesByStratum.merge(new Stratum(candidate.recipe().type().displayId(), action), 1, Integer::sum);
+            }).join();
         if (!actions.isEmpty()) available++;
       } catch (CompletionException failed) {
         noResponse++;
@@ -59,7 +77,20 @@ final class SlotValidationBatch {
       }
       progress.accept(visited);
     }
-    return new Result(candidates.size(), available, accepted, rejected, noResponse, candidates.size() - visited, Map.copyOf(reasons));
+    final var coverage = new ArrayList<String>();
+    final var serializers = new java.util.TreeSet<String>();
+    candidates.forEach(candidate -> serializers.add(candidate.recipe().type().displayId()));
+    for (final String serializer : serializers) for (final var action : SlotCapabilityChecks.Action.values()) {
+      final var key = new Stratum(serializer, action);
+      final int eligible = strata.getOrDefault(key, List.of()).size();
+      final int measured = responsesByStratum.getOrDefault(key, 0);
+      String detail = eligible == 0 ? " · no eligible slot for this action" : measured == eligible ? ""
+          : " · cached, not reached, or no exact response";
+      if (eligible > 0 && eligible < MINIMUM) detail += " · fewer than " + MINIMUM + " candidates";
+      coverage.add(serializer + " / " + action + " · " + measured + " new responses / " + eligible + " candidates" + detail);
+    }
+    return new Result(candidates.size(), available, accepted, rejected, noResponse, candidates.size() - visited,
+        Map.copyOf(reasons), List.copyOf(coverage));
   }
 
   private static boolean sessionDiagnostic(final String diagnostic) {

@@ -104,7 +104,8 @@ final class DynamicRecipeEditor {
               if (!liveValidation) slot.describeTooltip("", "\nNo matching saved successful check. Verify in Minecraft.");
               return;
             }
-            slot.editable(() -> pickInferredResource(slot, target, discovery, language, allowed, editSlot), null);
+            slot.editable(() -> pickInferredResource(slot, target, discovery, language, allowed,
+                SlotCapabilityChecks.quantityLimit(recipe.rawJson(), target, discovery), editSlot), null);
           };
           if (javafx.application.Platform.isFxApplicationThread()) enable.run();
           else javafx.application.Platform.runLater(enable);
@@ -269,6 +270,7 @@ final class DynamicRecipeEditor {
   private void pickInferredResource(final Node owner, final InferredRecipeSlots.Slot target,
                                     final DiscoveryResult discovery, final String language,
                                     final java.util.Set<SlotCapabilityChecks.Action> allowed,
+                                    final int maximum,
                                     final java.util.function.BiConsumer<InferredRecipeSlots.Slot, UnaryOperator<String>> edit) {
     if (owner.getScene() == null) return;
     final var labels = java.util.Map.of("Replace resource", SlotCapabilityChecks.Action.REPLACE,
@@ -285,9 +287,9 @@ final class DynamicRecipeEditor {
       dialog.initOwner(window);
       new UiTheme().apply(dialog.getDialogPane());
       dialog.setTitle("Change quantity");
-      dialog.setHeaderText(null);
+      dialog.setHeaderText("Allowed quantity: 1–" + maximum);
       dialog.showAndWait().map(String::strip).filter(value -> value.matches("[1-9][0-9]{0,6}"))
-          .map(Integer::parseInt).filter(amount -> amount <= 1_000_000)
+          .map(Integer::parseInt).filter(amount -> amount <= maximum)
           .ifPresent(amount -> edit.accept(target, raw -> target.replace(raw, target.reference(), amount, tag)));
       return;
     }

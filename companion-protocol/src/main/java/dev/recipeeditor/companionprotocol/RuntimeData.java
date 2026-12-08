@@ -10,6 +10,10 @@ import java.util.*;
 public final class RuntimeData {
   public static final String PREVIEW_SCOPE = "Preview cache snapshot: ";
   public static final String GTCEU_ONLY = "Scope: GTCEu recipes and registries only";
+  public static final String ITEM_STACK_LIMITS = "item-stack-limits-v1";
+  public static final String REGISTRY_STACK_LIMIT = "item.registryStackLimit";
+  public static final String DEFAULT_STACK_LIMIT = "item.defaultVariantStackLimit";
+  public static final String COMPONENT_STACK_LIMIT = "item.standardStackLimitComponent";
 
   private RuntimeData() {
   }

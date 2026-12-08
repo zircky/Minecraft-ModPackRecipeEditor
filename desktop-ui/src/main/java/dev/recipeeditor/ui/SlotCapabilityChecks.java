@@ -1,10 +1,12 @@
 package dev.recipeeditor.ui;
 
 import dev.recipeeditor.core.ResourceLocation;
+import dev.recipeeditor.recipeengine.RecipeMachineLayout.SlotKind;
 import dev.recipeeditor.recipeengine.DiscoveryResult;
 import dev.recipeeditor.recipeengine.editor.ProjectDocument;
 import dev.recipeeditor.recipeengine.editor.StoredSlotCapability;
 import dev.recipeeditor.registry.ResourceKind;
+import dev.recipeeditor.companionprotocol.RuntimeData;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -40,6 +42,13 @@ final class SlotCapabilityChecks {
   CompletableFuture<Set<Action>> available(final String modsHash, final dev.recipeeditor.recipeengine.RecipeDefinition recipe,
       final InferredRecipeSlots.Slot slot, final DiscoveryResult discovery,
       final BiFunction<String, String, CompletableFuture<String>> validate) {
+    return available(modsHash, recipe, slot, discovery, validate, (action, diagnostic) -> {});
+  }
+
+  CompletableFuture<Set<Action>> available(final String modsHash, final dev.recipeeditor.recipeengine.RecipeDefinition recipe,
+      final InferredRecipeSlots.Slot slot, final DiscoveryResult discovery,
+      final BiFunction<String, String, CompletableFuture<String>> validate,
+      final java.util.function.BiConsumer<Action, String> measured) {
     final var checks = new EnumMap<Action, CompletableFuture<Boolean>>(Action.class);
     final var id = recipe.id().toString();
     for (final var probe : probes(recipe.rawJson(), slot, discovery).entrySet()) {
@@ -52,7 +61,11 @@ final class SlotCapabilityChecks {
         checks.put(probe.getKey(), CompletableFuture.completedFuture(true));
         continue;
       }
-      checks.put(probe.getKey(), check(key, id, probe.getValue(), validate));
+      checks.put(probe.getKey(), check(key, id, probe.getValue(), (recipeId, candidate) ->
+          validate.apply(recipeId, candidate).thenApply(diagnostic -> {
+            measured.accept(probe.getKey(), diagnostic);
+            return diagnostic;
+          })));
     }
     return CompletableFuture.allOf(checks.values().toArray(CompletableFuture[]::new)).thenApply(ignored -> {
       // A rejected probe contradicts the inferred editor for this particular slot.
@@ -120,11 +133,37 @@ final class SlotCapabilityChecks {
         : discovery.registry().entries(kind).stream().map(dev.recipeeditor.registry.RegistryEntry::id)
             .filter(id -> !id.equals(original) && !id.path().equals("air") && !id.path().equals("empty")).findFirst();
     alternate.ifPresent(id -> probes.put(Action.REPLACE, slot.replace(raw, id, slot.amount(), tag)));
-    if (!slot.amountKey().isEmpty()) probes.put(Action.QUANTITY,
+    final int limit = quantityLimit(raw, slot, discovery);
+    if (!slot.amountKey().isEmpty() && limit > 1 && slot.amount() <= limit) probes.put(Action.QUANTITY,
         slot.replace(raw, original, slot.amount() == 1 ? 2 : slot.amount() - 1, tag));
     if (!tag && slot.allowsTag()) tags.containing(kind, original).stream().sorted().findFirst()
         .ifPresent(id -> probes.put(Action.ITEM_TO_TAG, slot.replace(raw, id, slot.amount(), true)));
     return probes;
+  }
+
+  static int quantityLimit(final String raw, final InferredRecipeSlots.Slot slot, final DiscoveryResult discovery) {
+    if (slot.kind() != SlotKind.ITEM || slot.referenceKey().equals("tag")
+        || slot.role() == dev.recipeeditor.recipeengine.RecipeMachineLayout.Direction.INPUT) return 1_000_000;
+    final var evidence = discovery.registry().find(slot.reference()).stream().filter(entry -> entry.kind() == ResourceKind.ITEM)
+        .map(dev.recipeeditor.registry.RegistryEntry::metadata).filter(data -> data.containsKey(RuntimeData.REGISTRY_STACK_LIMIT)).findFirst();
+    if (evidence.isEmpty()) return 1_000_000; // Older snapshots continue to use serializer checks.
+    final var metadata = evidence.orElseThrow();
+    com.google.gson.JsonElement owner = com.google.gson.JsonParser.parseString(raw);
+    for (final var step : slot.valueAddress()) owner = step.get(owner);
+    try {
+      final int baseline = Integer.parseInt(metadata.getOrDefault(RuntimeData.DEFAULT_STACK_LIMIT, "1"));
+      if (!owner.isJsonObject() || !owner.getAsJsonObject().has("components")) return baseline;
+      if (!(owner.getAsJsonObject().get("components") instanceof com.google.gson.JsonObject components)) return 1;
+      if (components.isEmpty()) return baseline;
+      if (!Boolean.parseBoolean(metadata.get(RuntimeData.COMPONENT_STACK_LIMIT))) return 1;
+      if (components.has("!minecraft:max_stack_size") || components.has("!max_stack_size")) return 1;
+      final var override = components.has("minecraft:max_stack_size") ? components.get("minecraft:max_stack_size") : components.get("max_stack_size");
+      if (override == null) return baseline;
+      final int limit = override.getAsBigDecimal().intValueExact();
+      return limit >= 1 && limit <= 99 ? limit : 1;
+    } catch (IllegalStateException | UnsupportedOperationException | IllegalArgumentException | ArithmeticException malformed) {
+      return 1;
+    }
   }
 
   private static String digest(final String input) {

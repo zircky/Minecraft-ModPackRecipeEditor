@@ -15,6 +15,24 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 final class SlotCapabilityChecksTest {
   @Test
+  void quantityProbeRespectsRegistryAndVariantStackLimits() {
+    final var item = new RegistryEntry(ResourceLocation.parse("fixture:output"), ResourceKind.ITEM, "Output", "",
+        Map.of(), List.of(), List.of(), DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture", ResourceVisual.legacy(List.of()),
+        Map.of(dev.recipeeditor.companionprotocol.RuntimeData.REGISTRY_STACK_LIMIT, "64",
+            dev.recipeeditor.companionprotocol.RuntimeData.DEFAULT_STACK_LIMIT, "1",
+            dev.recipeeditor.companionprotocol.RuntimeData.COMPONENT_STACK_LIMIT, "true"));
+    final var discovery = new DiscoveryResult(Path.of("."), new RegistryIndex(List.of(item)),
+        new RecipeIndex(List.of(), new TagIndex(List.of())), List.of(), 0);
+    final String raw = "{\"type\":\"twilightforest:drying\",\"result\":{\"id\":\"fixture:output\",\"count\":1}}";
+    final var checks = new SlotCapabilityChecks();
+    assertEquals(1, SlotCapabilityChecks.quantityLimit(raw, slot(raw), discovery));
+    assertEquals(false, checks.probes(raw, slot(raw), discovery).containsKey(SlotCapabilityChecks.Action.QUANTITY));
+    final String variant = raw.replace("\"count\":1", "\"count\":1,\"components\":{\"minecraft:max_stack_size\":8}");
+    assertEquals(8, SlotCapabilityChecks.quantityLimit(variant, slot(variant), discovery));
+    assertEquals(true, checks.probes(variant, slot(variant), discovery).containsKey(SlotCapabilityChecks.Action.QUANTITY));
+  }
+
+  @Test
   void cancellingBatchStopsBeforeTheNextSlotAndRetainsFinishedProofs() {
     final var alternate = new RegistryEntry(ResourceLocation.parse("minecraft:stone"), ResourceKind.ITEM, "Stone", "",
         Map.of(), List.of(), List.of(), DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture");

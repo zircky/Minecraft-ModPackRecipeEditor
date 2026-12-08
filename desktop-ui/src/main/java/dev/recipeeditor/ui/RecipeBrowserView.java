@@ -1075,6 +1075,10 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       return;
     }
     final var recipes = editor.effective().recipes().stream().filter(this::canEdit).filter(this::dynamicRecipe).toList();
+    final var observedSerializers = new java.util.TreeSet<String>();
+    runtime.evidence().values().forEach(entry -> observedSerializers.add(entry.runtime().serializer()));
+    final var dynamicSerializers = new java.util.HashSet<String>();
+    recipes.forEach(recipe -> dynamicSerializers.add(recipe.type().displayId()));
     final var roles = runtime.viewerRoles();
     final var discovery = editorDiscovery;
     final var checks = inferredCapabilities;
@@ -1122,18 +1126,27 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
             final var role = decisions.get(ProjectSlotRoles.key(recipe.type().displayId(), slot, raw));
             if (role != null) slot = slot.withUserRole(role.role());
           }
-          if (slot.editable() && !checks.probes(recipe.rawJson(), slot, discovery).isEmpty())
+          if (slot.editable())
             candidates.add(new SlotValidationBatch.Candidate(recipe, slot));
         }
       }
       final int total = candidates.size();
-      return new SlotValidationBatch().run(candidates, fingerprint, discovery, checks, connected, validate, cancelled::get, completed -> {
+      final var report = new SlotValidationBatch().run(candidates, fingerprint, discovery, checks, connected, validate, cancelled::get, completed -> {
         if (completed == 1 || completed % 25 == 0 || completed == total) Platform.runLater(() -> {
           if (!working.isShowing() || cancelled.get()) return;
           status.setText("Checked " + completed + " of " + total + " slots");
           progress.setProgress((double) completed / total);
         });
       });
+      final var projected = new java.util.HashSet<String>();
+      candidates.forEach(candidate -> projected.add(candidate.recipe().type().displayId()));
+      final var coverage = new ArrayList<>(report.coverage());
+      observedSerializers.removeAll(projected);
+      observedSerializers.forEach(serializer -> coverage.add(serializer + " · 0 probes · "
+          + (cancelled.get() ? "stopped before completion" : dynamicSerializers.contains(serializer)
+              ? "no editable visual slot" : "no editable dynamic route in this project")));
+      return new SlotValidationBatch.Result(report.slots(), report.available(), report.accepted(), report.rejected(),
+          report.noResponse(), report.notRun(), report.reasons(), List.copyOf(coverage));
     }, result -> {
       working.setOnCloseRequest(null);
       working.close();
@@ -1144,7 +1157,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
           + "\nAccepted new probes: " + result.accepted() + "\nRejected new probes: " + result.rejected()
           + "\nSlots without an exact response: " + result.noResponse() + "\nSlots not run: " + result.notRun()
           + "\n\n" + result.reasons().entrySet().stream().map(entry -> entry.getValue() + " · " + entry.getKey())
-              .collect(java.util.stream.Collectors.joining("\n")) + "\n\nSave Project to retain the slot-check cache.");
+              .collect(java.util.stream.Collectors.joining("\n")) + "\n\nSerializer/action coverage\n"
+          + String.join("\n", result.coverage()) + "\n\nSave Project to retain the slot-check cache.");
       detail.setEditable(false);
       detail.setWrapText(true);
       final var dialog = new Alert(Alert.AlertType.INFORMATION);

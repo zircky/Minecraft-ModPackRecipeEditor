@@ -2,11 +2,14 @@ package dev.recipeeditor.neoforge;
 
 import dev.recipeeditor.companionprotocol.RuntimeData.Kind;
 import dev.recipeeditor.companionprotocol.RuntimeData.Tag;
+import dev.recipeeditor.companionprotocol.RuntimeData;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.material.FlowingFluid;
@@ -28,6 +31,16 @@ final class RegistryCollector {
     });
     items.forEach(item -> jobs.add(() -> {
       final var data = new HashMap<String, String>();
+      data.put(RuntimeData.REGISTRY_STACK_LIMIT,
+          Integer.toString(item.components().getOrDefault(DataComponents.MAX_STACK_SIZE, 1)));
+      try {
+        data.put(RuntimeData.DEFAULT_STACK_LIMIT, Integer.toString(new ItemStack(item).getMaxStackSize()));
+        final var owner = item.getClass().getMethod("getMaxStackSize", ItemStack.class).getDeclaringClass();
+        data.put(RuntimeData.COMPONENT_STACK_LIMIT,
+            Boolean.toString(owner == net.neoforged.neoforge.common.extensions.IItemExtension.class));
+      } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+        // A mod may require additional context for a custom stack limit.
+      }
       data.put("localizationKey", item.getDescriptionId());
       data.put("blockItem", Boolean.toString(item instanceof BlockItem));
       if (item instanceof BlockItem blockItem) data.put("blockId", blocks.getKey(blockItem.getBlock()).toString());

@@ -41,6 +41,7 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
   @Override
   public List<String> datasetCapabilities() {
     final var ids = new ArrayList<>(List.of("snapshot-v1", "registries-v1", "recipes-v1", "recipe-types-v1", "tags-v1", "recipe-validation-v1"));
+    ids.add(RuntimeData.ITEM_STACK_LIMITS);
     if (FMLEnvironment.dist.isClient() && (ModList.get().isLoaded("jei") || ModList.get().isLoaded("emi")))
       ids.add(RecipeViewSlots.AVAILABILITY_CAPABILITY);
     if (!ClientRuntimeBridge.viewerSources().isEmpty()) ids.addAll(List.of(RecipeViewSlots.CAPABILITY, RecipeViewSlots.STAGED_CAPABILITY));
