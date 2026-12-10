@@ -33,6 +33,34 @@ final class SlotCapabilityChecksTest {
   }
 
   @Test
+  void startsRareSerializerActionsBeforeExhaustingTheLargerGroup() {
+    final var stone = new RegistryEntry(ResourceLocation.parse("minecraft:stone"), ResourceKind.ITEM, "Stone", "",
+        Map.of(), List.of(), List.of(), DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture");
+    final var discovery = new DiscoveryResult(Path.of("."), new RegistryIndex(List.of(stone)),
+        new RecipeIndex(List.of(), new TagIndex(List.of())), List.of(), 0);
+    final String raw = "{\"type\":\"twilightforest:drying\",\"result\":{\"id\":\"fixture:output\",\"count\":1}}";
+    final var model = recipe(raw);
+    final var candidates = new ArrayList<SlotValidationBatch.Candidate>();
+    for (int i = 0; i < 8; i++) {
+      final var id = ResourceLocation.parse("fixture:" + (i == 7 ? "rare" : "common_" + i));
+      final var type = i == 7 ? new RecipeTypeDefinition("fixture:rare") : model.type();
+      final var sample = new RecipeDefinition(id, type, model.inputs(), model.outputs(), model.layout(),
+          model.properties(), model.source(), model.rawJson(), model.status(), model.diagnostics());
+      candidates.add(new SlotValidationBatch.Candidate(sample, slot(raw)));
+    }
+    final var visited = new LinkedHashSet<String>();
+    final var completed = new AtomicInteger();
+    final var result = new SlotValidationBatch().run(candidates, "a".repeat(64), discovery, new SlotCapabilityChecks(),
+        () -> true, (id, mutated) -> {
+          visited.add(id);
+          return CompletableFuture.completedFuture("");
+        }, () -> completed.get() >= 2, completed::set);
+    assertEquals(List.of("fixture:common_0", "fixture:rare"), List.copyOf(visited));
+    assertEquals(6, result.notRun());
+    assertEquals(true, result.coverage().stream().anyMatch(row -> row.contains("fixture:rare / QUANTITY · 1 new responses / 1 candidates")));
+  }
+
+  @Test
   void cancellingBatchStopsBeforeTheNextSlotAndRetainsFinishedProofs() {
     final var alternate = new RegistryEntry(ResourceLocation.parse("minecraft:stone"), ResourceKind.ITEM, "Stone", "",
         Map.of(), List.of(), List.of(), DiscoveryConfidence.CONFIRMED_BY_RUNTIME, "fixture");
