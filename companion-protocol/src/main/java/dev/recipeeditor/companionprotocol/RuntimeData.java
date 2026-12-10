@@ -10,6 +10,10 @@ import java.util.*;
 public final class RuntimeData {
   public static final String PREVIEW_SCOPE = "Preview cache snapshot: ";
   public static final String GTCEU_ONLY = "Scope: GTCEu recipes and registries only";
+  public static final String ITEM_STACK_LIMITS = "item-stack-limits-v1";
+  public static final String REGISTRY_STACK_LIMIT = "item.registryStackLimit";
+  public static final String DEFAULT_STACK_LIMIT = "item.defaultVariantStackLimit";
+  public static final String COMPONENT_STACK_LIMIT = "item.standardStackLimitComponent";
 
   private RuntimeData() {
   }
@@ -70,6 +74,10 @@ public final class RuntimeData {
       properties = Objects.requireNonNull(properties).deepCopy();
       text(sourceInformation);
       diagnostics = List.copyOf(diagnostics);
+    }
+
+    public boolean hasProperty(final String name) {
+      return properties.has(name);
     }
 
     @Override
@@ -154,6 +162,28 @@ public final class RuntimeData {
       unique(tags.stream().map(t -> t.kind() + ":" + t.id()).toList());
       unique(recipes.stream().map(Recipe::id).toList());
       unique(mods.stream().map(Mod::id).toList());
+    }
+
+    public static final String VIEWER_PENDING = "Recipe viewer collection pending";
+    private static final String VIEWER_PARTIAL = "PARTIALLY_COLLECTED - ";
+
+    public Optional<String> viewerCollectionFailure() {
+      return diagnostics.stream().filter(note -> note.startsWith(VIEWER_PARTIAL))
+          .map(note -> note.substring(VIEWER_PARTIAL.length())).findFirst();
+    }
+
+    public boolean viewerCollectionPending() {
+      return viewerCollectionFailure().filter(VIEWER_PENDING::equals).isPresent();
+    }
+
+    public Snapshot withViewerCollection(final List<Recipe> updatedRecipes, final List<String> viewerDiagnostics,
+                                         final String failure) {
+      final var notes = new ArrayList<>(diagnostics);
+      notes.removeIf(note -> note.startsWith(VIEWER_PARTIAL));
+      notes.addAll(viewerDiagnostics);
+      if (!failure.isBlank()) notes.add(VIEWER_PARTIAL + failure);
+      return new Snapshot(schemaVersion, snapshotId, complete, environment,
+          registries, tags, updatedRecipes, mods, notes, materials);
     }
 
     public String previewScopeId() {

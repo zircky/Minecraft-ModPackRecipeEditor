@@ -21,6 +21,10 @@ public final class KubeJsJavaScriptExporter implements RecipeExporter {
 
   @Override
   public ExportCapability checkCapability(final RecipeChange change, final ExportContext context) {
+    if (ExportConditions.applies(change, context))
+      return ExportCapability.unsupported("This recipe uses loader conditions. Choose a JSON recipe export to preserve them.");
+    if (new ModdedExportSupport().requiresRuntimeValidation(change, context))
+      return ExportCapability.unsupported("Validate this dynamic recipe revision in the current Minecraft instance before export.");
     final String version = KubeJsCompatibility.check(context);
     if (!version.isEmpty()) return ExportCapability.unsupported(version);
     if (gregTech.recognizes(change, context)) return gregTech.check(change, context);

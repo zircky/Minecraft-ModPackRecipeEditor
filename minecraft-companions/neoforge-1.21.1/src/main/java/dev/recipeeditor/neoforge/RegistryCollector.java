@@ -2,11 +2,14 @@ package dev.recipeeditor.neoforge;
 
 import dev.recipeeditor.companionprotocol.RuntimeData.Kind;
 import dev.recipeeditor.companionprotocol.RuntimeData.Tag;
+import dev.recipeeditor.companionprotocol.RuntimeData;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.material.FlowingFluid;
@@ -28,6 +31,16 @@ final class RegistryCollector {
     });
     items.forEach(item -> jobs.add(() -> {
       final var data = new HashMap<String, String>();
+      data.put(RuntimeData.REGISTRY_STACK_LIMIT,
+          Integer.toString(item.components().getOrDefault(DataComponents.MAX_STACK_SIZE, 1)));
+      try {
+        data.put(RuntimeData.DEFAULT_STACK_LIMIT, Integer.toString(new ItemStack(item).getMaxStackSize()));
+        final var owner = item.getClass().getMethod("getMaxStackSize", ItemStack.class).getDeclaringClass();
+        data.put(RuntimeData.COMPONENT_STACK_LIMIT,
+            Boolean.toString(owner == net.neoforged.neoforge.common.extensions.IItemExtension.class));
+      } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+        // A mod may require additional context for a custom stack limit.
+      }
       data.put("localizationKey", item.getDescriptionId());
       data.put("blockItem", Boolean.toString(item instanceof BlockItem));
       if (item instanceof BlockItem blockItem) data.put("blockId", blocks.getKey(blockItem.getBlock()).toString());
@@ -63,7 +76,19 @@ final class RegistryCollector {
       final var extras = gregTech.recognizes(type) ? gregTech.describe(type) : Map.<String, String>of();
       row(output, Map.of(), Kind.RECIPE_TYPE, recipeTypes, type, gregTech.displayName(id, extras), extras, Map.of());
     }));
-    metadata(BuiltInRegistries.RECIPE_SERIALIZER, Kind.RECIPE_SERIALIZER, jobs, output);
+    final var serializers = BuiltInRegistries.RECIPE_SERIALIZER;
+    serializers.forEach(serializer -> jobs.add(() -> {
+      final var details = new java.util.HashMap<String, String>();
+      details.put("format", "json-codec");
+      try (var keys = serializer.codec().keys(com.mojang.serialization.JsonOps.INSTANCE)) {
+        final var hints = keys.limit(64).filter(value -> value.isJsonPrimitive() && value.getAsJsonPrimitive().isString())
+            .map(com.google.gson.JsonElement::getAsString).distinct().sorted().toList();
+        details.put("codecKeyHints", dev.recipeeditor.companionprotocol.ProtocolCodec.GSON.toJson(hints));
+      } catch (RuntimeException | LinkageError unavailable) {
+        details.put("codecKeyDiagnostic", unavailable.getClass().getSimpleName());
+      }
+      row(output, Map.of(), Kind.RECIPE_SERIALIZER, serializers, serializer, serializers.getKey(serializer).toString(), details, Map.of());
+    }));
     tags(items, Kind.ITEM, jobs, tags);
     tags(blocks, Kind.BLOCK, jobs, tags);
     tags(fluids, Kind.FLUID, jobs, tags);
@@ -93,12 +118,6 @@ final class RegistryCollector {
     final var display = data.getOrDefault("name." + data.getOrDefault("runtimeNameLanguage", ""), name);
     output.accept(new dev.recipeeditor.companionprotocol.RuntimeData.Registry(kind, id.toString(),
         display, value.getClass().getName(), data, states));
-  }
-
-  private <T> void metadata(final Registry<T> registry, final Kind kind, final List<Runnable> jobs,
-                            final Consumer<dev.recipeeditor.companionprotocol.RuntimeData.Registry> output) {
-    registry.forEach(value -> jobs.add(() -> row(output, Map.of(), kind, registry, value,
-        registry.getKey(value).toString(), Map.of(), Map.of())));
   }
 
   private <T> void tags(final Registry<T> registry, final Kind kind, final List<Runnable> jobs,

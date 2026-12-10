@@ -45,6 +45,114 @@ final class ModdedRuntimeReconciliationTest {
       Map.of("ad_astra", "1.15.21"), Map.of());
 
   @Test
+  void strictGregTechCraftingProjectsSlotsWithoutConvertingTheSerializer() {
+    final var raw = JsonParser.parseString("""
+        {"type":"gtceu:crafting_shaped_strict","pattern":["X"],"key":{"X":{"item":"minecraft:stone"}},
+         "result":{"id":"minecraft:stick","count":1},"show_notification":false,"category":"misc","opaque":{"mode":2}}
+        """).getAsJsonObject();
+    final var slot = new InferredRecipeSlots().find(raw).stream().filter(row -> row.pointer().equals("/key/X"))
+        .findFirst().orElseThrow();
+    assertTrue(slot.editable());
+    final var edited = JsonParser.parseString(slot.replace(raw.toString(), ResourceLocation.parse("minecraft:glass"), 1, false))
+        .getAsJsonObject();
+    assertEquals("minecraft:glass", edited.getAsJsonObject("key").getAsJsonObject("X").get("item").getAsString());
+    edited.add("key", raw.get("key"));
+    assertEquals(raw, edited);
+  }
+
+  @Test
+  void unknownSerializerUsesItsOwnCodecPayloadWithoutInferringTheManagerType() {
+    final var id = ResourceLocation.parse("fixture:machine/recipe");
+    final String serializer = "fixture:compact";
+    final var payload = JsonParser.parseString("""
+        {"type":"fixture:compact","input":{"item":"minecraft:stick"},
+         "result":{"id":"minecraft:torch","count":2,"components":{"minecraft:custom_data":{"opaque":[1,2]}}},
+         "constraints":{"opaque":{"mode":"keep"}}}
+        """).getAsJsonObject();
+    final var properties = new JsonObject();
+    properties.add("codecPayload", payload);
+    final var result = new RuntimeData.Recipe(id.toString(), "minecraft:crafting", serializer, "fixture.CustomRecipe",
+        "neoforge-1.21.1-codec", RuntimeData.Support.PARTIALLY_SUPPORTED, properties, "UNKNOWN", List.of());
+    final var environment = new RuntimeData.Environment("test", game.toString(), "1.21.1", "NEOFORGE", "21.1.268",
+        "0.3.0", 1, Instant.EPOCH.toString());
+    final var snapshot = new RuntimeData.Snapshot(2, "test", true, environment, List.of(), List.of(), List.of(result),
+        List.of(), List.of());
+    final var originals = new RecipeIndex(List.of(), tags);
+    final var context = new IntegrationContext("1.21.1", ModLoaderType.NEOFORGE, Map.of("fixture", "1"), Map.of());
+    final var format = new dev.recipeeditor.integrations.Minecraft1211Integration();
+    final var neoValidator = new RecipeValidator(format.parsers(), new RegistryIndex(List.of()), format.layout());
+    final var catalog = new RuntimeRecipeCatalog().prepare(new RecipeMergeService().merge(originals, snapshot), snapshot,
+        tags, neoValidator, context, new RecipeChangeSet(), originals, new ExportWorkspace());
+    final var base = catalog.authorable().findById(id).getFirst();
+    assertTrue(new DynamicRecipeSource().isBase(base.source(), serializer));
+    assertEquals(serializer, base.type().displayId());
+    assertEquals(payload, JsonParser.parseString(base.rawJson()));
+    assertNotEquals(dev.recipeeditor.recipeengine.RecipeParseStatus.PARSED, base.status());
+  }
+
+  @Test
+  void dissolutionConditionsMissingFromRuntimeDoNotBlockExactJarBase() {
+    final String serializer = "industrialforegoing:dissolution_chamber";
+    final var id = ResourceLocation.parse("industrialforegoing:dissolution_chamber/lens");
+    final String body = "{\"type\":\"" + serializer + "\",\"input\":[{\"tag\":\"c:glass_panes\"}],"
+        + "\"inputFluid\":{\"fluid\":\"industrialforegoing:latex\",\"amount\":250},"
+        + "\"output\":{\"id\":\"industrialforegoing:orange_laser_lens\",\"count\":1},\"processingTime\":100}";
+    final var payload = JsonParser.parseString(body).getAsJsonObject();
+    final var props = new JsonObject();
+    props.add("codecPayload", payload);
+    final var runtime = new RuntimeData.Recipe(id.toString(), serializer, serializer, "fixture.Dissolution",
+        "neoforge-1.21.1-codec", RuntimeData.Support.PARTIALLY_SUPPORTED, props, "fixture", List.of());
+    final var environment = new RuntimeData.Environment("test", game.toString(), "1.21.1", "NEOFORGE", "21.1.268",
+        "0.3.1", 1, Instant.EPOCH.toString());
+    final var snapshot = new RuntimeData.Snapshot(2, "test", true, environment, List.of(), List.of(), List.of(runtime), List.of(), List.of());
+    final var format = new dev.recipeeditor.integrations.Minecraft1211Integration();
+    final var validator = new RecipeValidator(format.parsers(), new RegistryIndex(List.of()), format.layout());
+    final var context = new IntegrationContext("1.21.1", ModLoaderType.NEOFORGE, Map.of("industrialforegoing", "3.6.40"), Map.of());
+    final var source = new RecipeSource(SourceType.MOD_JAR, List.of("industrialforegoing"), game.resolve("if.jar"),
+        "data/industrialforegoing/recipe/dissolution_chamber/lens.json", "fixture");
+    for (final var key : List.of("neoforge:conditions", "forge:conditions")) {
+      final var raw = payload.deepCopy();
+      raw.add(key, JsonParser.parseString("[{\"type\":\"fixture:condition\"}]"));
+      final var jar = validator.validate(id, raw.toString(), source).recipe();
+      final var index = new RecipeIndex(List.of(jar), tags);
+      final var catalog = new RuntimeRecipeCatalog().prepare(new RecipeMergeService().merge(index, snapshot),
+          snapshot, tags, validator, context);
+      assertEquals(List.of(jar), catalog.authorable().findById(id));
+      assertEquals(raw, JsonParser.parseString(catalog.visible().findById(id).getFirst().rawJson()));
+      raw.addProperty("processingTime", 200);
+      assertFalse(RecipeLoadConditions.matchesObservation(raw.toString(), body));
+    }
+  }
+
+  @Test
+  void dynamicVisualSlotsKeepTheOriginAddressWhenAnUnrecognizedArrayEntryIsSkipped() throws Exception {
+    final var format = new dev.recipeeditor.integrations.Minecraft1211Integration();
+    final var neoValidator = new RecipeValidator(format.parsers(), new RegistryIndex(List.of()), format.layout());
+    final var source = new RuntimeRecipeBase().source(game, DynamicRecipeSource.ADAPTER, "fixture:mixing", "fixture:mixing");
+    final var recipe = neoValidator.validate(dev.recipeeditor.core.ResourceLocation.parse("fixture:mixed"), """
+        {"type":"fixture:mixing","inputs":[{"ambiguous":"minecraft:stone"},{"item":"minecraft:stick","count":2}],
+         "outputs":[{"fluid":"minecraft:water","amount":250}]}
+        """, source).recipe();
+    FxLayoutTestSupport.run(() -> {
+      try (final var textures = new dev.recipeeditor.registry.TextureResourceService()) {
+        final var editor = (javafx.scene.layout.VBox) new DynamicRecipeEditor().create(recipe,
+            FxLayoutTestSupport.discovery(), textures, 64, "en_us", RecipeViewerRoles.EMPTY, false,
+            change -> fail("Rendering cannot mutate the recipe"),
+            slot -> java.util.concurrent.CompletableFuture.completedFuture(Set.of(SlotCapabilityChecks.Action.REPLACE)),
+            (slot, change) -> fail("Rendering cannot mutate a slot"), null, () -> {}, true, List.of());
+        final var layout = editor.getChildren().stream().filter(RecipeLayoutRenderer.class::isInstance)
+            .map(RecipeLayoutRenderer.class::cast).findFirst().orElseThrow();
+        final var slots = new java.util.HashSet<String>();
+        layout.machineSlots((slot, address) -> {
+          assertNotNull(slot.getOnAction());
+          slots.add(address.group() + ":" + address.recipeIndex());
+        });
+        assertEquals(Set.of("inputs:1", "outputs:0"), slots);
+      }
+    });
+  }
+
+  @Test
   void entropyFromAnExistingSnapshotHasEditableStateSlotsAndAnExtraDropSlot() throws Exception {
     final var id = ResourceLocation.parse("ae2:entropy/cool/flowing_water_snowball");
     final var codec = JsonParser.parseString("""

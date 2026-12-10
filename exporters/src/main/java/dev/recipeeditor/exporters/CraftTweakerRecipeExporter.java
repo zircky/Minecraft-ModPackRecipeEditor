@@ -23,6 +23,10 @@ public final class CraftTweakerRecipeExporter implements RecipeExporter {
 
   @Override
   public ExportCapability checkCapability(final RecipeChange change, final ExportContext context) {
+    if (ExportConditions.applies(change, context))
+      return ExportCapability.unsupported("This recipe uses loader conditions. Choose a JSON recipe export to preserve them.");
+    if (new ModdedExportSupport().requiresRuntimeValidation(change, context))
+      return ExportCapability.unsupported("Validate this dynamic recipe revision in the current Minecraft instance before export.");
     if (!context.modpack().minecraftVersion().value().equals("1.20.1")
         || context.modpack().loader().type() != dev.recipeeditor.core.importing.ModLoaderType.FORGE)
       return ExportCapability.unsupported("CraftTweaker adapter requires Minecraft 1.20.1 Forge");

@@ -1,0 +1,72 @@
+{
+  "gtceu:crafting_shaped_strict": {
+    "key": {"role": "INPUT", "kind": "ITEM", "shape": "PATTERN_KEYS"},
+    "result": {"role": "OUTPUT", "kind": "ITEM"}
+  },
+  "ae2:crafting_unit_transform": {
+    "upgrade_item": {"role": "INPUT", "kind": "ITEM"},
+    "upgraded_block": {"role": "OUTPUT", "kind": "BLOCK"}
+  },
+  "ae2:storage_cell_disassembly": {
+    "cell": {"role": "INPUT", "kind": "ITEM"},
+    "cell_disassembly_items": {"role": "OUTPUT", "kind": "ITEM"}
+  },
+  "ae2:storage_cell_upgrade": {
+    "input_cell": {"role": "INPUT", "kind": "ITEM"},
+    "input_component": {"role": "INPUT", "kind": "ITEM"},
+    "result_cell": {"role": "OUTPUT", "kind": "ITEM"},
+    "result_component": {"role": "OUTPUT", "kind": "ITEM"}
+  },
+  "ae2:entropy": {
+    "input": {"role": "INPUT", "shape": "NAMED_FIELDS", "children": {"block": {"role": "INPUT", "kind": "BLOCK"}, "fluid": {"role": "INPUT", "kind": "FLUID"}}},
+    "output": {"role": "OUTPUT", "shape": "NAMED_FIELDS", "children": {"block": {"role": "OUTPUT", "kind": "BLOCK"}, "fluid": {"role": "OUTPUT", "kind": "FLUID"}, "drops": {"role": "OUTPUT", "kind": "ITEM"}}}
+  },
+  "ae2:inscriber": {
+    "ingredients": {"role": "INPUT", "shape": "NAMED_FIELDS", "children": {"top": {"role": "INPUT", "kind": "ITEM", "tentative": true}, "middle": {"role": "INPUT", "kind": "ITEM", "tentative": true}, "bottom": {"role": "INPUT", "kind": "ITEM", "tentative": true}}}
+  },
+  "minecraft:crafting_shaped": {
+    "key": {"role": "INPUT", "kind": "ITEM", "shape": "PATTERN_KEYS"},
+    "result": {"role": "OUTPUT", "kind": "ITEM"}
+  },
+  "minecraft:smithing_transform": {
+    "template": {"role": "INPUT", "kind": "ITEM"},
+    "base": {"role": "INPUT", "kind": "ITEM"},
+    "addition": {"role": "INPUT", "kind": "ITEM"}
+  },
+  "minecraft:smithing_trim": {
+    "template": {"role": "INPUT", "kind": "ITEM"},
+    "base": {"role": "INPUT", "kind": "ITEM"},
+    "addition": {"role": "INPUT", "kind": "ITEM"}
+  },
+  "sophisticatedbackpacks:basic_backpack": {
+    "key": {"role": "INPUT", "kind": "ITEM", "shape": "PATTERN_KEYS"},
+    "result": {"role": "OUTPUT", "kind": "ITEM"}
+  },
+  "sophisticatedbackpacks:backpack_upgrade": {
+    "key": {"role": "INPUT", "kind": "ITEM", "shape": "PATTERN_KEYS"},
+    "result": {"role": "OUTPUT", "kind": "ITEM"}
+  },
+  "sophisticatedbackpacks:smithing_backpack_upgrade": {
+    "template": {"role": "INPUT", "kind": "ITEM"},
+    "base": {"role": "INPUT", "kind": "ITEM"},
+    "addition": {"role": "INPUT", "kind": "ITEM"},
+    "result": {"role": "OUTPUT", "kind": "ITEM"}
+  },
+  "twilightforest:uncrafting": {
+    "key": {"role": "OUTPUT", "kind": "ITEM", "shape": "PATTERN_KEYS"},
+    "input": {"role": "INPUT", "kind": "ITEM"}
+  },
+  "twilightforest:drying": {
+    "input": {"role": "INPUT", "kind": "ITEM"},
+    "result": {"role": "OUTPUT", "kind": "ITEM"}
+  },
+  "twilightforest:no_template_smithing": {
+    "template": {"role": "INPUT", "kind": "ITEM"},
+    "base": {"role": "INPUT", "kind": "ITEM"},
+    "addition": {"role": "INPUT", "kind": "ITEM"}
+  },
+  "twilightforest:scepter_repair": {
+    "scepter": {"role": "INPUT", "kind": "ITEM"},
+    "repair_ingredients": {"role": "INPUT", "kind": "ITEM"}
+  }
+}

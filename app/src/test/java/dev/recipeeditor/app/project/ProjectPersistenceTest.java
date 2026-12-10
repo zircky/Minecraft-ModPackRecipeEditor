@@ -44,6 +44,37 @@ final class ProjectPersistenceTest {
   }
 
   @Test
+  void restoresFiveThousandSevenHundredAndSevenDistinctSlotWitnesses() throws Exception {
+    final var directory = source();
+    final var file = root.resolve("slot-checks.json");
+    final var checks = java.util.stream.IntStream.range(0, 5707)
+        .mapToObj(i -> new StoredSlotCapability("test:machine", "/inputs/0", StoredSlotCapability.Action.REPLACE,
+            "a".repeat(64), java.util.HexFormat.of().toHexDigits(i) + "0".repeat(56), true)).toList();
+    try (final var store = new FileProjectPersistence()) {
+      store.save(file, new ProjectDocument(1, directory, List.of(), List.of(), checks)).join();
+    }
+    try (final var store = new FileProjectPersistence()) {
+      assertEquals(checks, store.load(file).join().slotCapabilities());
+    }
+  }
+
+  @Test
+  void confirmedSlotRoleSurvivesReopeningAndCanBeRevoked() throws Exception {
+    final var directory = source();
+    final var file = root.resolve("slot-roles.json");
+    final var role = new StoredSlotRole("test:machine", "/inputs/*", "a".repeat(64),
+        dev.recipeeditor.recipeengine.RecipeMachineLayout.Direction.INPUT, StoredSlotRole.Source.USER_CONFIRMED);
+    try (final var store = new FileProjectPersistence()) {
+      store.save(file, new ProjectDocument(1, directory, List.of(), List.of(role))).join();
+    }
+    try (final var reopened = new FileProjectPersistence()) {
+      assertEquals(List.of(role), reopened.load(file).join().slotRoles());
+      reopened.save(file, new ProjectDocument(1, directory, List.of())).join();
+      assertTrue(reopened.load(file).join().slotRoles().isEmpty());
+    }
+  }
+
+  @Test
   void archiveProvenanceSurvivesDiskSaveAndReopenWithDifferentNamespace() throws Exception {
     final var directory = source();
     final var id = ResourceLocation.parse("minecraft:tnt");

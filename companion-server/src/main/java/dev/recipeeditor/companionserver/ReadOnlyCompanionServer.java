@@ -27,6 +27,7 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
   private final ExecutorService acceptor = Executors.newSingleThreadExecutor(daemon("mre-accept"));
   private final ExecutorService reader = Executors.newSingleThreadExecutor(daemon("mre-read"));
   private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1), daemon("mre-send"));
+  private final AtomicReference<RuntimeData.Snapshot> latestBase = new AtomicReference<>();
   private final AtomicReference<Socket> active = new AtomicReference<>();
   private volatile boolean closed;
   private final int readTimeoutMillis;
@@ -76,7 +77,7 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
     final var cancelled = new AtomicBoolean();
     final var inFlight = new AtomicReference<String>();
     final var snapshot = new AtomicReference<RuntimeData.Snapshot>();
-    final var pending = new AtomicReference<CompletableFuture<RuntimeData.Snapshot>>();
+    final var pending = new AtomicReference<CompletableFuture<?>>();
     try (socket) {
       socket.setSoTimeout(5000);
       final var codec = new ProtocolCodec();
@@ -89,6 +90,35 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
         if (request.messageType() == MessageType.CANCEL || request.messageType() == MessageType.DISCONNECT) {
           cancelled.set(true);
           break;
+        }
+        if (request.messageType() == MessageType.VALIDATE_RECIPE) {
+          final var result = new JsonObject();
+          try {
+            if (!provider.datasetCapabilities().contains("recipe-validation-v1"))
+              throw new IllegalStateException("Installed Companion does not offer recipe validation");
+            if (inFlight.get() != null)
+              throw new IllegalStateException("Another runtime operation is in progress");
+            final var payload = request.payload();
+            final var draft = payload.getAsJsonObject("recipe");
+            if (draft == null || draft.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 65536)
+              throw new IllegalArgumentException("Expected a recipe JSON object of at most 64 KiB");
+            final var current = snapshot.get();
+            if (current == null || current.environment().generation() != payload.get("generation").getAsLong()
+                || !current.snapshotId().equals(payload.get("snapshotId").getAsString()))
+              throw new IllegalStateException("Synchronize the current world before validating recipes");
+            final String id = ProtocolCodec.required(payload, "id");
+            if (id.length() > 512 || !id.matches("[a-z0-9_.-]+:[a-z0-9_./-]+"))
+              throw new IllegalArgumentException("Expected a namespaced recipe ID");
+            final var validation = provider.validateRecipe(current.environment().generation(), id, draft);
+            final String diagnostic = validation.orTimeout(2, TimeUnit.SECONDS).join();
+            result.addProperty("valid", diagnostic.isEmpty());
+            result.addProperty("diagnostic", diagnostic);
+          } catch (RuntimeException failed) {
+            result.addProperty("valid", false);
+            result.addProperty("diagnostic", safeMessage(failed));
+          }
+          codec.write(output, new ProtocolMessage(MessageType.RECIPE_VALIDATION, request.requestId(), result));
+          continue;
         }
         if (request.messageType() == MessageType.ITEM_PREVIEW_REQUEST) {
           if (!previews.available()) {
@@ -167,7 +197,10 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
         final boolean includeMachines = request.messageType() == MessageType.GET_REGISTRIES
             && request.payload().keySet().equals(Set.of("includeGregTechMachines"))
             && new com.google.gson.JsonPrimitive(true).equals(request.payload().get("includeGregTechMachines"));
-        if (request.payload().size() != 0 && !includeMachines) {
+        final boolean verifyViewerBase = request.messageType() == MessageType.GET_RECIPE_VIEW_SLOTS
+            && request.payload().keySet().equals(Set.of("snapshotId"))
+            && request.payload().get("snapshotId") instanceof com.google.gson.JsonPrimitive id && id.isString();
+        if (request.payload().size() != 0 && !includeMachines && !verifyViewerBase) {
           error(codec, output, request, "INVALID_REQUEST", "Unsupported request options");
           continue;
         }
@@ -178,7 +211,7 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
           codec.write(output, new ProtocolMessage(MessageType.PONG, request.requestId(), p));
           continue;
         }
-        if (!Set.of(MessageType.GET_REGISTRIES, MessageType.GET_TAGS, MessageType.GET_RECIPES, MessageType.GET_MOD_LIST, MessageType.GET_MATERIALS, MessageType.GET_GTCEU).contains(request.messageType())) {
+        if (!Set.of(MessageType.GET_REGISTRIES, MessageType.GET_TAGS, MessageType.GET_RECIPES, MessageType.GET_MOD_LIST, MessageType.GET_MATERIALS, MessageType.GET_GTCEU, MessageType.GET_RECIPE_VIEW_SLOTS).contains(request.messageType())) {
           error(codec, output, request, "UNSUPPORTED_REQUEST", "Command is not available");
           continue;
         }
@@ -194,28 +227,21 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
               final var collectingStage = new AtomicReference<String>("Collecting on the server thread");
               final var capture = scoped ? provider.captureGregTech(credentials.sessionId(), cancelled::get, collectingStage::set)
                   : provider.capture(credentials.sessionId(), cancelled::get, collectingStage::set);
-              pending.set(capture);
-              final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(300);
-              RuntimeData.Snapshot captured;
-              while (true) {
-                if (cancelled.get() || System.nanoTime() > deadline) {
-                  capture.cancel(false);
-                  throw new IOException("Collection cancelled/timed out");
-                }
-                try {
-                  captured = capture.get(500, TimeUnit.MILLISECONDS);
-                  break;
-                } catch (TimeoutException waiting) {
-                  final var p = new JsonObject();
-                  p.addProperty("stage", collectingStage.get());
-                  codec.write(output, new ProtocolMessage(MessageType.SYNC_PROGRESS, request.requestId(), p));
-                }
-              }
+              final var captured = awaitCollection(capture, pending, cancelled, collectingStage, codec, output, request);
               pending.set(null);
               if (!captured.complete()) throw new IOException("Collector returned partial snapshot");
               data = captured;
-              if (!scoped) snapshot.set(captured);
+              if (!scoped) {
+                snapshot.set(captured);
+                final var capabilities = provider.datasetCapabilities();
+                latestBase.set(capabilities.contains(RecipeViewSlots.STAGED_CAPABILITY)
+                    || capabilities.contains(RecipeViewSlots.AVAILABILITY_CAPABILITY) ? captured : null);
+              }
+            } else if (data == null && verifyViewerBase) {
+              data = latestBase.get();
             }
+            if (verifyViewerBase && (data == null || !data.snapshotId().equals(ProtocolCodec.required(request.payload(), "snapshotId"))))
+              throw new IOException("The base snapshot is no longer available; collect all runtime data again");
             if (data == null) throw new IOException("Request registries first");
             if (!provider.ready() || provider.generation() != data.environment().generation())
               throw new IOException("Snapshot is stale after reload/world change; synchronize again");
@@ -246,6 +272,16 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
               case GET_MATERIALS -> {
                 rows = data.materials();
                 response = MessageType.MATERIAL_DATA;
+              }
+              case GET_RECIPE_VIEW_SLOTS -> {
+                snapshot.set(data);
+                final var stage = new AtomicReference<String>("Waiting for recipe viewers");
+                final var capture = provider.captureRecipeViews(data, cancelled::get, stage::set);
+                final var views = awaitCollection(capture, pending, cancelled, stage, codec, output, request);
+                pending.set(null);
+                rows = views.rows();
+                meta.add("diagnostics", ProtocolCodec.GSON.toJsonTree(views.diagnostics()));
+                response = MessageType.RECIPE_VIEW_DATA;
               }
               case GET_GTCEU -> {
                 rows = java.util.stream.Stream.concat(
@@ -282,6 +318,29 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
     }
   }
 
+  private <T> T awaitCollection(final CompletableFuture<T> capture, final AtomicReference<CompletableFuture<?>> pending,
+                                final AtomicBoolean cancelled, final AtomicReference<String> stage, final ProtocolCodec codec,
+                                final OutputStream output, final ProtocolMessage request) throws Exception {
+    pending.set(capture);
+    final boolean viewer = request.messageType() == MessageType.GET_RECIPE_VIEW_SLOTS;
+    final long interval = TimeUnit.SECONDS.toNanos(viewer ? 90 : 300);
+    final var activity = new dev.recipeeditor.companionprotocol.ViewerProgress();
+    long deadline = System.nanoTime() + interval;
+    while (!cancelled.get() && System.nanoTime() < deadline) {
+      try {
+        return capture.get(500, TimeUnit.MILLISECONDS);
+      } catch (TimeoutException waiting) {
+        final var progress = new JsonObject();
+        final String current = stage.get();
+        if (viewer && activity.advances(current)) deadline = System.nanoTime() + interval;
+        progress.addProperty("stage", current);
+        codec.write(output, new ProtocolMessage(MessageType.SYNC_PROGRESS, request.requestId(), progress));
+      }
+    }
+    capture.cancel(false);
+    throw new IOException("Collection cancelled/timed out");
+  }
+
   private void authenticate(final ProtocolCodec codec, final InputStream input, final OutputStream output) throws IOException {
     final var hello = codec.read(input);
     if (hello.messageType() != MessageType.HANDSHAKE || !hello.payload().keySet().equals(Set.of("clientNonce")))
@@ -311,6 +370,7 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
       if (previews.localizedNames()) ids.add("item-localization-v1");
     }
     if (provider.supportsGregTechRefresh()) ids.add("gtceu-refresh-v1");
+    if (ids.contains(RecipeViewSlots.STAGED_CAPABILITY)) ids.add(RecipeViewSlots.RETRY_CAPABILITY);
     payload.add("capabilities", ProtocolCodec.GSON.toJsonTree(ids));
     payload.add("environment", ProtocolCodec.GSON.toJsonTree(provider.connectionMetadata()));
     payload.addProperty("protocolVersion", credentials.protocolVersion());
@@ -345,6 +405,7 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
   @Override
   public void close() {
     closed = true;
+    latestBase.set(null);
     try {
       listener.close();
     } catch (IOException ignored) {

@@ -42,6 +42,9 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
   private volatile Map<String, String> connectionEnvironment = Map.of();
   private volatile int connectionProtocol;
   private volatile boolean snapshotReady;
+  private volatile ValidationBasis validationBasis;
+
+  private record ValidationBasis(Socket socket, Environment environment, String snapshotId) {}
   private final java.util.concurrent.atomic.AtomicLong previewRequested = new java.util.concurrent.atomic.AtomicLong(), previewSent = new java.util.concurrent.atomic.AtomicLong(), previewTransferred = new java.util.concurrent.atomic.AtomicLong(), previewFailed = new java.util.concurrent.atomic.AtomicLong();
 
   public String previewStatistics() {
@@ -51,6 +54,7 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
   private final Semaphore previewSlots = new Semaphore(8);
   private final Set<CompletableFuture<List<ItemPreviewResponse>>> previewFutures = ConcurrentHashMap.newKeySet();
   private final long syncKeepaliveNanos;
+  private final long viewerIdleNanos;
   private final List<CompanionRuntimeProfile> runtimeProfiles;
   private final Set<String> pendingKeepalives = new HashSet<>();
 
@@ -67,6 +71,13 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
   }
 
   private CompanionConnectionService(final java.time.Duration keepaliveInterval, final List<CompanionRuntimeProfile> runtimeProfiles) {
+    this(keepaliveInterval, runtimeProfiles, java.time.Duration.ofMinutes(2));
+  }
+
+  CompanionConnectionService(final java.time.Duration keepaliveInterval, final List<CompanionRuntimeProfile> runtimeProfiles,
+                             final java.time.Duration viewerIdleTimeout) {
+    viewerIdleNanos = viewerIdleTimeout.toNanos();
+    if (viewerIdleNanos <= 0) throw new IllegalArgumentException("Positive viewer idle timeout required");
     this.runtimeProfiles = List.copyOf(runtimeProfiles);
     syncKeepaliveNanos = keepaliveInterval.toNanos();
     if (syncKeepaliveNanos <= 0) throw new IllegalArgumentException("Positive keepalive interval required");
@@ -303,7 +314,10 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
         + " · " + connectionEnvironment.getOrDefault("loader", "FORGE") + " " + connectionEnvironment.getOrDefault("loaderVersion", "UNKNOWN") + " · " + connectionEnvironment.getOrDefault("physicalDistribution", "UNKNOWN")
         + " / " + connectionEnvironment.getOrDefault("sessionType", "UNKNOWN") + "\nBuild SHA-256: " + connectionEnvironment.getOrDefault("companionBuild", "UNKNOWN") + " · Git: " + connectionEnvironment.getOrDefault("gitRevision", "UNKNOWN")
         + "\nRegistry/recipes: " + (snapshotReady ? "READY" : "Awaiting local world or server status") + " · Renderer: " + rendererState
-        + "\nCapabilities: " + new TreeSet<>(capabilityIds) + (lastPreviewError.isBlank() ? "" : "\nLast preview error: " + lastPreviewError);
+        + "\nCapabilities: " + new TreeSet<>(capabilityIds)
+        + (capabilityIds.contains(dev.recipeeditor.companionprotocol.RecipeViewSlots.CAPABILITY)
+            ? "\nRecipe viewers: " + connectionEnvironment.getOrDefault("recipeViewSources", "UNKNOWN") : "")
+        + (lastPreviewError.isBlank() ? "" : "\nLast preview error: " + lastPreviewError);
   }
 
   public CompletableFuture<Void> refreshCapabilities() {
@@ -464,7 +478,52 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
     return result.orTimeout(8, TimeUnit.SECONDS);
   }
 
+  public boolean recipeValidationAvailable() {
+    return status == CompanionConnectionStatus.CONNECTED && capabilityIds.contains("recipe-validation-v1");
+  }
+
+  public boolean recipeValidationAvailable(final Snapshot snapshot) {
+    return recipeValidationAvailable() && matchingValidationBasis(snapshot) != null;
+  }
+
+  private ValidationBasis matchingValidationBasis(final Snapshot snapshot) {
+    final var basis = validationBasis;
+    if (snapshot == null || basis == null || basis.socket() != socket) return null;
+    final var environment = snapshot.environment();
+    return basis.environment().sessionId().equals(environment.sessionId())
+        && basis.environment().generation() == environment.generation() ? basis : null;
+  }
+
+  public CompletableFuture<String> validateRecipe(final Snapshot snapshot, final String id, final String json) {
+    final long revision = connectionRevision.get();
+    return CompletableFuture.supplyAsync(() -> {
+      if (revision != connectionRevision.get() || !recipeValidationAvailable())
+        return "Connect and synchronize with a Companion that supports recipe validation";
+      final var basis = matchingValidationBasis(snapshot);
+      if (basis == null) return "Connect and synchronize the current world before validating recipes";
+      try {
+        if (!Path.of(snapshot.environment().sourceInstance()).toRealPath().equals(previewInstance))
+          return "The connected instance differs from the project snapshot";
+        final var payload = new JsonObject();
+        payload.addProperty("generation", snapshot.environment().generation());
+        payload.addProperty("snapshotId", basis.snapshotId());
+        payload.addProperty("id", id);
+        payload.add("recipe", com.google.gson.JsonParser.parseString(json).getAsJsonObject());
+        final var response = request(MessageType.VALIDATE_RECIPE, payload, MessageType.RECIPE_VALIDATION);
+        return response.get("valid").getAsBoolean() ? "" : response.get("diagnostic").getAsString();
+      } catch (IOException failed) {
+        fail(failed);
+        throw new AssertionError("unreachable");
+      }
+    }, worker);
+  }
+
   public CompletableFuture<Snapshot> synchronize(final Consumer<String> progress) {
+    return synchronizeBase(progress).thenCompose(base -> base.viewerCollectionPending() && canRetryViewer(base)
+        ? synchronizeViewer(base, progress) : CompletableFuture.completedFuture(base));
+  }
+
+  public CompletableFuture<Snapshot> synchronizeBase(final Consumer<String> progress) {
     return CompletableFuture.supplyAsync(() -> {
       final long started = System.nanoTime();
       try {
@@ -488,16 +547,22 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
         if (!environment.sessionId().equals(credentials.sessionId())
             || runtimeProfiles.stream().noneMatch(profile -> profile.matches(environment)))
           throw new ProtocolException("Unsupported or mismatched runtime environment");
+        final var diagnostics = new ArrayList<String>();
+        base.getAsJsonArray("diagnostics").forEach(d -> diagnostics.add(d.getAsString()));
+        logger.info("Base runtime datasets received in {} ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
         final var ping = request(MessageType.PING, new JsonObject(), MessageType.PONG);
         if (!ping.get("ready").getAsBoolean() || ping.get("generation").getAsLong() != environment.generation())
           throw new ProtocolException("Runtime reloaded during synchronization");
-        final var diagnostics = new ArrayList<String>();
-        base.getAsJsonArray("diagnostics").forEach(d -> diagnostics.add(d.getAsString()));
         if (!materialsSupported) diagnostics.add("This Companion does not provide a specialized material catalog");
-        final var result = new Snapshot(materialsSupported ? 2 : 1, ProtocolCodec.required(base, "snapshotId"), true, environment, registries.records(), tags.records(), recipes.records(), mods.records(), diagnostics, materials == null ? List.of() : materials.records());
+        final var baseSnapshot = new Snapshot(materialsSupported ? 2 : 1, ProtocolCodec.required(base, "snapshotId"), true, environment,
+            registries.records(), tags.records(), recipes.records(), mods.records(), diagnostics, materials == null ? List.of() : materials.records());
+        final var result = viewerReady() || capabilityIds.contains(RecipeViewSlots.AVAILABILITY_CAPABILITY)
+            ? baseSnapshot.withViewerCollection(baseSnapshot.recipes(), List.of(), Snapshot.VIEWER_PENDING)
+            : baseSnapshot;
         logger.info("Runtime snapshot collected: {} registry records, {} tags, {} recipes, {} mods, {} materials in {} ms",
             result.registries().size(), result.tags().size(), result.recipes().size(), result.mods().size(), result.materials().size(),
             TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+        validationBasis = new ValidationBasis(socket, environment, result.snapshotId());
         connected();
         return result;
       } catch (Exception failure) {
@@ -510,6 +575,107 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
         }
       }
     }, worker);
+  }
+
+  public boolean viewerReady() {
+    return capabilityIds.contains(RecipeViewSlots.STAGED_CAPABILITY);
+  }
+
+  public String viewerStatus() {
+    if (status != CompanionConnectionStatus.CONNECTED && status != CompanionConnectionStatus.SYNCHRONIZING) return "";
+    if (viewerReady()) return "Recipe viewer ready: " + connectionEnvironment.getOrDefault("recipeViewSources", "");
+    return capabilityIds.contains(RecipeViewSlots.AVAILABILITY_CAPABILITY) ? "Waiting for recipe viewer" : "";
+  }
+
+  public boolean viewerDiscoveryAvailable() {
+    return (status == CompanionConnectionStatus.CONNECTED || status == CompanionConnectionStatus.SYNCHRONIZING)
+        && (capabilityIds.contains(RecipeViewSlots.AVAILABILITY_CAPABILITY) || viewerReady());
+  }
+
+  public boolean canRetryViewer(final Snapshot base) {
+    final var current = credentials;
+    return current != null && current.sessionId().equals(base.environment().sessionId())
+        && viewerReady()
+        && (status == CompanionConnectionStatus.CONNECTED || status == CompanionConnectionStatus.ERROR && !cancelled);
+  }
+
+  public CompletableFuture<Snapshot> synchronizeViewer(final Snapshot base, final Consumer<String> progress) {
+    final var connection = status == CompanionConnectionStatus.ERROR
+        ? reconnectPreviewSession(base.environment().sessionId()) : CompletableFuture.completedFuture(true);
+    return connection.thenCompose(reconnected -> CompletableFuture.supplyAsync(() -> {
+      if (!reconnected || status != CompanionConnectionStatus.CONNECTED || !canRetryViewer(base))
+        return base.withViewerCollection(base.recipes(), List.of(), "Connect to the same Minecraft session to retry recipe viewers");
+      state(CompanionConnectionStatus.SYNCHRONIZING);
+      final var diagnostics = new ArrayList<String>();
+      var verifiedRecipes = base.recipes();
+      try {
+        verifiedRecipes = collectRecipeViews(base, progress, diagnostics);
+        final var ping = request(MessageType.PING, new JsonObject(), MessageType.PONG);
+        if (!ping.get("ready").getAsBoolean() || ping.get("generation").getAsLong() != base.environment().generation())
+          throw new ProtocolException("Runtime reloaded during recipe viewer collection");
+        validationBasis = new ValidationBasis(socket, base.environment(), base.snapshotId());
+        connected();
+        final String incomplete = diagnostics.stream().filter(note ->
+                note.contains(" viewer unavailable during collection = ") || note.contains(" size limit = ")
+                    || note.contains(" slots unavailable = "))
+            .map(note -> note.replace(RecipeViewSlots.CAPABILITY + " ", ""))
+            .collect(java.util.stream.Collectors.joining("; "));
+        return base.withViewerCollection(verifiedRecipes, diagnostics,
+            incomplete.isEmpty() ? "" : "Recipe viewer returned incomplete data: " + incomplete);
+      } catch (IOException | RuntimeException failure) {
+        if (cancelled || failure instanceof CancellationException)
+          throw new CompletionException(new CancellationException("Recipe viewer collection cancelled"));
+        logger.warn("Recipe viewer failed; base snapshot retained", failure);
+        closeSocket();
+        state(CompanionConnectionStatus.ERROR);
+        final String reason = failure instanceof SocketTimeoutException ? "Recipe viewer collection timed out"
+            : "Recipe viewer collection failed: " + failure.getMessage();
+        return base.withViewerCollection(verifiedRecipes, diagnostics, reason);
+      }
+    }, worker));
+  }
+
+  private List<Recipe> collectRecipeViews(final Snapshot base, final Consumer<String> progress,
+                                          final List<String> diagnostics) throws IOException {
+    final long started = System.nanoTime();
+    final var recipes = base.recipes();
+    final var options = new JsonObject();
+    if (capabilityIds.contains(RecipeViewSlots.RETRY_CAPABILITY)) options.addProperty("snapshotId", base.snapshotId());
+    final var activity = new dev.recipeeditor.companionprotocol.ViewerProgress();
+    final long[] lastProgress = {started};
+    final var views = dataset(MessageType.GET_RECIPE_VIEW_SLOTS, MessageType.RECIPE_VIEW_DATA, RecipeViewSlots.class,
+        stage -> {
+          if (activity.advances(stage)) lastProgress[0] = System.nanoTime();
+          progress.accept(stage);
+        }, () -> System.nanoTime() - lastProgress[0] > viewerIdleNanos, 64L * 1024 * 1024, options,
+        () -> lastProgress[0] = System.nanoTime());
+    final long received = System.nanoTime();
+    if (!ProtocolCodec.required(views.completion(), "snapshotId").equals(base.snapshotId())
+        || !ProtocolCodec.GSON.toJsonTree(base.environment()).equals(views.completion().get("environment")))
+      throw new ProtocolException("Recipe viewer snapshot changed; collect all runtime data again");
+    views.completion().getAsJsonArray("diagnostics").forEach(d -> diagnostics.add(d.getAsString()));
+    final boolean incomplete = diagnostics.stream().anyMatch(note ->
+        note.contains("viewer unavailable during collection") || note.contains("size limit") || note.contains("slots unavailable"));
+    final var byId = new HashMap<String, List<RecipeViewSlots>>();
+    for (final var view : views.records()) byId.computeIfAbsent(view.recipeId(), ignored -> new ArrayList<>()).add(view);
+    final var merged = new ArrayList<Recipe>(recipes.size());
+    for (final var recipe : recipes) {
+      if (cancelled) throw new InterruptedIOException("Synchronization cancelled");
+      final var rows = byId.get(recipe.id());
+      if (rows == null && (incomplete || !recipe.hasProperty(RecipeViewSlots.CAPABILITY))) {
+        merged.add(recipe);
+        continue;
+      }
+      final var properties = recipe.properties();
+      if (rows == null) properties.remove(RecipeViewSlots.CAPABILITY);
+      else properties.add(RecipeViewSlots.CAPABILITY, ProtocolCodec.GSON.toJsonTree(rows));
+      merged.add(new Recipe(recipe.id(), recipe.type(), recipe.serializer(), recipe.runtimeClass(), recipe.adapter(),
+          recipe.status(), properties, recipe.sourceInformation(), recipe.diagnostics()));
+    }
+    logger.info("Recipe viewer dataset: {} rows for {} recipes, capture + transfer={} ms, Desktop merge={} ms",
+        views.records().size(), byId.size(), TimeUnit.NANOSECONDS.toMillis(received - started),
+        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - received));
+    return merged;
   }
 
   public boolean gregTechRefreshAvailable() {
@@ -557,18 +723,30 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
     }, worker);
   }
 
-  private <T> RecordTransfer.Received<T> dataset(final MessageType request, final MessageType response, final Class<T> type, final Consumer<String> progress, final long deadline, final long byteBudget) throws IOException {
+  private <T> RecordTransfer.Received<T> dataset(final MessageType request, final MessageType response, final Class<T> type,
+      final Consumer<String> progress, final long deadline, final long byteBudget) throws IOException {
+    final var options = new JsonObject();
+    if (request == MessageType.GET_REGISTRIES && gregTechRefreshSupported)
+      options.addProperty("includeGregTechMachines", true);
+    return dataset(request, response, type, progress, deadline, byteBudget, options);
+  }
+
+  private <T> RecordTransfer.Received<T> dataset(final MessageType request, final MessageType response, final Class<T> type,
+      final Consumer<String> progress, final long deadline, final long byteBudget, final JsonObject options) throws IOException {
+    return dataset(request, response, type, progress, () -> System.nanoTime() > deadline, byteBudget, options, () -> {});
+  }
+
+  private <T> RecordTransfer.Received<T> dataset(final MessageType request, final MessageType response, final Class<T> type,
+      final Consumer<String> progress, final java.util.function.BooleanSupplier expired, final long byteBudget,
+      final JsonObject options, final Runnable chunkReceived) throws IOException {
     if (cancelled) throw new InterruptedIOException("Synchronization cancelled");
     progress.accept("Receiving " + request.name());
     final String id = UUID.randomUUID().toString();
     logger.debug("Runtime request {} awaiting {}", request, response);
-    final var payload = new JsonObject();
-    if (request == MessageType.GET_REGISTRIES && gregTechRefreshSupported)
-      payload.addProperty("includeGregTechMachines", true);
-    codec.write(socket.getOutputStream(), new ProtocolMessage(request, id, payload));
+    codec.write(socket.getOutputStream(), new ProtocolMessage(request, id, options));
     final long[] lastKeepalive = {System.nanoTime()};
     return new RecordTransfer(byteBudget).receive(() -> {
-      if (cancelled || System.nanoTime() > deadline)
+      if (cancelled || expired.getAsBoolean())
         throw new SocketTimeoutException("Synchronization deadline exceeded");
       if (System.nanoTime() - lastKeepalive[0] >= syncKeepaliveNanos && pendingKeepalives.isEmpty()) {
         final String ping = UUID.randomUUID().toString();
@@ -576,7 +754,9 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
         lastKeepalive[0] = System.nanoTime();
         codec.write(socket.getOutputStream(), new ProtocolMessage(MessageType.PING, ping, new JsonObject()));
       }
-      return readMessage();
+      final var message = readMessage();
+      if (message.messageType() == response && message.requestId().equals(id)) chunkReceived.run();
+      return message;
     }, id, response, type, p -> progress.accept(p.has("stage") ? p.get("stage").getAsString() : "Synchronizing"));
   }
 
@@ -652,6 +832,7 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
   private void closeSocket() {
     final var current = socket;
     socket = null;
+    validationBasis = null;
     if (current != null) try {
       current.close();
     } catch (IOException ignored) {

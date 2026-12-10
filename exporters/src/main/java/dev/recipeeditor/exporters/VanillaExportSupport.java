@@ -6,6 +6,7 @@ import dev.recipeeditor.recipeengine.RecipeDefinition;
 import dev.recipeeditor.recipeengine.RecipeOutput;
 import dev.recipeeditor.recipeengine.RecipeParseStatus;
 import dev.recipeeditor.recipeengine.editor.RecipeChange;
+import dev.recipeeditor.recipeengine.editor.RecipeLoadConditions;
 import dev.recipeeditor.recipeengine.editor.RecipeValidator;
 import dev.recipeeditor.recipeengine.editor.RuntimeRecipeBase;
 
@@ -54,11 +55,17 @@ final class VanillaExportSupport {
         return "Minecraft 1.20.1 cooking result must be an item ID string";
       if (json.path("result").asText().equals("minecraft:air") || json.path("result").path("item").asText().equals("minecraft:air"))
         return "Vanilla output cannot be minecraft:air";
+      final JsonNode serializerJson;
+      try {
+        serializerJson = modern ? RecipeLoadConditions.serializerPayload((com.fasterxml.jackson.databind.node.ObjectNode) json) : json;
+      } catch (IllegalArgumentException invalid) {
+        return invalid.getMessage();
+      }
       if (opaqueRootFields && !modern) {
-        final String compatibility = checkRootExtensions(recipe, json, type.get().path());
+        final String compatibility = checkRootExtensions(recipe, serializerJson, type.get().path());
         if (!compatibility.isEmpty()) return compatibility;
       } else {
-        final var parsed = parser.validate(recipe.id(), recipe.rawJson(), recipe.source());
+        final var parsed = parser.validate(recipe.id(), serializerJson.toString(), recipe.source());
         if (!parsed.valid() || parsed.recipe().status() != RecipeParseStatus.PARSED)
           return "Only fully parsed Vanilla recipes are supported; invalid properties/custom ingredients need an adapter";
       }

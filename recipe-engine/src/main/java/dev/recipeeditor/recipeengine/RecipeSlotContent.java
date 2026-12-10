@@ -86,10 +86,19 @@ public record RecipeSlotContent(Kind kind, ResourceLocation id, long amount, Lis
       return new RecipeSlotContent(Kind.INTERSECTION, null, amount, children,
           children.size() < 2 ? RecipeSlotState.INVALID : RecipeSlotState.FILLED);
     }
+    if (node.path("type").asText().equals("neoforge:compound") && node.path("children").isArray()) {
+      final var children = new ArrayList<RecipeSlotContent>();
+      for (final var child : node.path("children")) children.add(read(child, depth + 1));
+      return new RecipeSlotContent(Kind.ALTERNATIVES, null, amount, children,
+          children.isEmpty() ? RecipeSlotState.INVALID : RecipeSlotState.FILLED);
+    }
     if (node.path("type").asText().equals("neoforge:components") && node.path("items").isTextual()) {
       final String items = node.path("items").textValue();
-      if (!items.startsWith("#") && node.path("components").isObject())
-        return new RecipeSlotContent(Kind.ITEM, ResourceLocation.parse(items), amount, List.of(), RecipeSlotState.FILLED, "", components(node));
+      if (node.path("components").isObject()) {
+        final boolean tag = items.startsWith("#");
+        return new RecipeSlotContent(tag ? Kind.TAG : Kind.ITEM, ResourceLocation.parse(tag ? items.substring(1) : items),
+            amount, List.of(), RecipeSlotState.FILLED, "", components(node));
+      }
     }
     if (node.isTextual())
       return new RecipeSlotContent(Kind.ITEM, ResourceLocation.parse(node.asText()), amount, List.of(), RecipeSlotState.FILLED);

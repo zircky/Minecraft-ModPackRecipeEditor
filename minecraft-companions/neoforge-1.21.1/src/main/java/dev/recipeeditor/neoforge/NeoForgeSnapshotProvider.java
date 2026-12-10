@@ -2,6 +2,8 @@ package dev.recipeeditor.neoforge;
 
 import dev.recipeeditor.companionprotocol.CompanionIdentity;
 import dev.recipeeditor.companionprotocol.RuntimeData;
+import dev.recipeeditor.companionprotocol.RecipeViewSlots;
+
 import dev.recipeeditor.companionserver.SnapshotProvider;
 import net.minecraft.server.MinecraftServer;
 import net.neoforged.fml.ModList;
@@ -38,7 +40,35 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
 
   @Override
   public List<String> datasetCapabilities() {
-    return List.of("snapshot-v1", "registries-v1", "recipes-v1", "recipe-types-v1", "tags-v1");
+    final var ids = new ArrayList<>(List.of("snapshot-v1", "registries-v1", "recipes-v1", "recipe-types-v1", "tags-v1", "recipe-validation-v1"));
+    ids.add(RuntimeData.ITEM_STACK_LIMITS);
+    if (FMLEnvironment.dist.isClient() && (ModList.get().isLoaded("jei") || ModList.get().isLoaded("emi")))
+      ids.add(RecipeViewSlots.AVAILABILITY_CAPABILITY);
+    if (!ClientRuntimeBridge.viewerSources().isEmpty()) ids.addAll(List.of(RecipeViewSlots.CAPABILITY, RecipeViewSlots.STAGED_CAPABILITY));
+    return List.copyOf(ids);
+  }
+
+  @Override
+  public CompletableFuture<String> validateRecipe(final long expectedGeneration, final String id, final com.google.gson.JsonObject recipe) {
+    final var current = server;
+    if (current == null) return CompletableFuture.completedFuture("Open a world before validating recipes");
+    final var result = new CompletableFuture<String>();
+    current.execute(() -> {
+      if (result.isDone()) return;
+      if (current != server || expectedGeneration != generation) {
+        result.complete("World or datapacks changed; collect a new runtime snapshot");
+        return;
+      }
+      try {
+        final var ops = net.minecraft.resources.RegistryOps.create(com.mojang.serialization.JsonOps.INSTANCE,
+            current.registryAccess());
+        final var decoded = net.minecraft.world.item.crafting.Recipe.CODEC.parse(ops, recipe);
+        result.complete(decoded.error().map(error -> error.message()).orElse(""));
+      } catch (RuntimeException | LinkageError failed) {
+        result.complete("Game serializer failed: " + failed.getClass().getSimpleName());
+      }
+    });
+    return result;
   }
 
   void start(final MinecraftServer value) {
@@ -66,7 +96,8 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
         "javaVersion", System.getProperty("java.version"), "sourceInstance", gameDirectory(),
         "physicalDistribution", client ? "CLIENT" : "DEDICATED_SERVER",
         "sessionType", client ? ready() ? "INTEGRATED_SERVER" : "CLIENT_WITHOUT_LOCAL_WORLD" : "DEDICATED_SERVER",
-        "gitRevision", CompanionIdentity.gitRevision(), "companionBuild", build);
+        "gitRevision", CompanionIdentity.gitRevision(), "companionBuild", build,
+        "recipeViewSources", String.join(",", ClientRuntimeBridge.viewerSources()));
   }
 
   void resolveBuildIdentity() {
@@ -91,7 +122,7 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
     final long expected = generation;
     final var result = new CompletableFuture<RuntimeData.Snapshot>();
     progress.accept("Collecting localized registry presentation");
-    ClientRuntimeBridge.names().whenComplete((names, error) -> current.execute(() -> {
+    ClientRuntimeBridge.names().completeOnTimeout(Map.of(), 45, TimeUnit.SECONDS).whenComplete((names, error) -> current.execute(() -> {
       try {
         if (cancelled.getAsBoolean()) throw new CancellationException();
         if (current != server || expected != generation) throw new IllegalStateException("Runtime changed");
@@ -105,6 +136,24 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
     return result;
   }
 
+  @Override
+  public CompletableFuture<RecipeViews> captureRecipeViews(final RuntimeData.Snapshot snapshot, final BooleanSupplier cancelled,
+                                                            final Consumer<String> progress) {
+    final var current = server;
+    final var expected = snapshot.environment().generation();
+    if (current == null || expected != generation)
+      return CompletableFuture.failedFuture(new IllegalStateException("Recipe viewer snapshot is stale"));
+    final var ids = snapshot.recipes().stream().map(RuntimeData.Recipe::id).collect(java.util.stream.Collectors.toSet());
+    final var started = System.nanoTime();
+    final var query = new RecipeViewerCapture.Query(ids, RecipeViewerCapture.MAX_VIEW_BYTES,
+        () -> cancelled.getAsBoolean() || server != current || generation != expected, progress);
+    return ClientRuntimeBridge.viewerSlots(query).thenApplyAsync(views -> {
+      if (query.cancelled().getAsBoolean()) throw new CancellationException();
+      final var diagnostics = new ArrayList<>(views.diagnostics());
+      diagnostics.add("Recipe viewer stage: " + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) + " ms");
+      return new RecipeViews(views.recipes().values().stream().flatMap(List::stream).toList(), diagnostics);
+    });
+  }
   private void scheduleBatch(final MinecraftServer current, final Job job) {
     CompletableFuture.delayedExecutor(50, TimeUnit.MILLISECONDS).execute(() -> {
       current.execute(() -> collectBatch(current, job));
@@ -115,9 +164,9 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
     if (active != job) return;
     try {
       if (job.result.isDone() || job.cancelled.getAsBoolean()) throw new CancellationException("Collection cancelled");
-      final long deadline = System.nanoTime() + 4_000_000L;
+      final long deadline = System.nanoTime() + 8_000_000L;
       final int before = job.completed;
-      while (job.work.hasNext() && job.completed - before < 128 && System.nanoTime() < deadline) {
+      while (job.work.hasNext() && job.completed - before < 512 && System.nanoTime() < deadline) {
         job.work.next().run();
         job.completed++;
       }

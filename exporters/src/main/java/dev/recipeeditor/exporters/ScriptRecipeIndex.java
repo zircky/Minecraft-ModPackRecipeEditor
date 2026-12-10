@@ -27,6 +27,7 @@ final class ScriptRecipeIndex {
   private static final Set<String> BUILDERS = Set.of("shaped", "shapeless", "smelting", "blasting", "smoking",
       "campfireCooking", "stonecutting", "smithing", "custom");
   final List<Operation> operations = new ArrayList<>();
+  final List<Operation> replacements = new ArrayList<>();
   final List<Callback> callbacks = new ArrayList<>();
   final List<String> problems = new ArrayList<>();
   private final List<Span> comments = new ArrayList<>();
@@ -76,6 +77,11 @@ final class ScriptRecipeIndex {
     final var callback = new Callback(parameter.getIdentifier(), span(block).end() - 1, legacy);
     callbacks.add(callback);
     for (final var statement : block) {
+      if (statement instanceof ExpressionStatement expression && expression.getExpression() instanceof FunctionCall invocation
+          && "replaceInput".equals(member(invocation.getTarget())) && named(receiver(invocation.getTarget()), callback.parameter())) {
+        final var replacement = filteredOperation(invocation, 3, "replaceInput", span(expression), callback);
+        if (replacement != null) replacements.add(replacement);
+      }
       final var operation = statement instanceof ExpressionStatement expression && expression.getExpression() instanceof FunctionCall invocation
           ? operation(invocation, span(expression), callback) : null;
       if (operation != null) operations.add(operation);
@@ -87,12 +93,7 @@ final class ScriptRecipeIndex {
   private Operation operation(final FunctionCall call, final Span range, final Callback callback) {
     final String name = member(call.getTarget());
     if ("remove".equals(name) && named(receiver(call.getTarget()), callback.parameter())) {
-      if (call.getArguments().size() != 1 || !(call.getArguments().getFirst() instanceof ObjectLiteral object)
-          || object.getElements().size() != 1) return null;
-      final var property = object.getElements().getFirst();
-      if (!named(property.getLeft(), "id") && !(property.getLeft() instanceof StringLiteral key && key.getValue().equals("id")))
-        return null;
-      return parsed(property.getRight(), name, range, callback);
+      return filteredOperation(call, 1, name, range, callback);
     }
     for (FunctionCall current = call; member(current.getTarget()) != null; ) {
       final String method = member(current.getTarget());
@@ -114,6 +115,16 @@ final class ScriptRecipeIndex {
       current = previous;
     }
     return null;
+  }
+
+  private Operation filteredOperation(final FunctionCall call, final int arguments, final String method,
+                                      final Span range, final Callback callback) {
+    if (call.getArguments().size() != arguments || !(call.getArguments().getFirst() instanceof ObjectLiteral object)
+        || object.getElements().size() != 1) return null;
+    final var property = object.getElements().getFirst();
+    if (!named(property.getLeft(), "id") && !(property.getLeft() instanceof StringLiteral key && key.getValue().equals("id")))
+      return null;
+    return parsed(property.getRight(), method, range, callback);
   }
 
   private String member(final AstNode node) {

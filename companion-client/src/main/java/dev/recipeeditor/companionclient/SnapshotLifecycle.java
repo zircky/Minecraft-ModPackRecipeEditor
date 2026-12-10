@@ -53,7 +53,8 @@ public final class SnapshotLifecycle {
           && snapshot.registries().stream().noneMatch(row -> "GTCEU".equals(row.metadata().get("gt.registry"))))
         return new Inspection(SnapshotStatus.STALE,
             "The cached GTCEu registry predates verified type discovery. Use it as legacy evidence or refresh with the updated Companion.");
-      return new Inspection(SnapshotStatus.AVAILABLE, "A verified snapshot is stored locally.");
+      return new Inspection(SnapshotStatus.AVAILABLE, snapshot.viewerCollectionFailure()
+          .map(reason -> "PARTIALLY_COLLECTED - " + reason).orElse("A verified snapshot is stored locally."));
     } catch (SqliteSnapshotStore.IncompatibleSchema failure) {
       return new Inspection(SnapshotStatus.INCOMPATIBLE, failure.getMessage());
     } catch (IOException failure) {
@@ -65,6 +66,17 @@ public final class SnapshotLifecycle {
                                  final boolean allowStale) throws IOException {
     if (!allowStale && !current.equals(candidate)) throw new IOException("Opening a stale snapshot requires consent");
     return store.loadLatest(candidate);
+  }
+
+  /** Candidate only. RecipeViewerHistory checks environment and recipe identity before using any observations. */
+  public Optional<Snapshot> previousViewerEvidence(final ModpackDefinition pack) {
+    try {
+      final var candidate = store.previousFor(pack.gameDirectory().toRealPath());
+      return candidate.isEmpty() ? Optional.empty() : store.loadLatest(candidate.orElseThrow());
+    } catch (IOException | RuntimeException unavailable) {
+      logger.debug("Previous recipe viewer evidence could not be opened", unavailable);
+      return Optional.empty();
+    }
   }
 
   public void retainLegacyBeforeCompanionUpdate(final ModpackDefinition pack) throws IOException {
