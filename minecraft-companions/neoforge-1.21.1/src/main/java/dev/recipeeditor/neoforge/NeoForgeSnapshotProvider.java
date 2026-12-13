@@ -151,7 +151,7 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
       if (query.cancelled().getAsBoolean()) throw new CancellationException();
       final var diagnostics = new ArrayList<>(views.diagnostics());
       diagnostics.add("Recipe viewer stage: " + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) + " ms");
-      return new RecipeViews(views.recipes().values().stream().flatMap(List::stream).toList(), diagnostics);
+      return new RecipeViews(views.recipes().values().stream().flatMap(Set::stream).toList(), diagnostics, views.omissions());
     });
   }
   private void scheduleBatch(final MinecraftServer current, final Job job) {

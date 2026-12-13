@@ -9,6 +9,7 @@ public record RecipeViewSlots(Source source, String categoryId, String recipeId,
   public static final String STAGED_CAPABILITY = "recipe-view-slots-stage-v1";
   public static final String AVAILABILITY_CAPABILITY = "recipe-view-slots-readiness-v1";
   public static final String RETRY_CAPABILITY = "recipe-view-slots-retry-v1";
+  public static final String OMISSION_PREFIX = "Omitted recipe viewer observation: ";
   public static final int MAX_VARIANTS = 256;
   public static final int MAX_SLOTS = 128;
 

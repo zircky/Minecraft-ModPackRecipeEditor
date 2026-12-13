@@ -187,7 +187,7 @@ public final class SqliteSnapshotStore {
             readRows(connection, "tags", generation, Tag.class, 100_000, result.getInt("tag_count"), budget),
             readRows(connection, "recipes", generation, Recipe.class, 200_000, result.getInt("recipe_count"), budget),
             readRows(connection, "mods", generation, Mod.class, 4096, result.getInt("mod_count"), budget),
-            List.of(decode(result.getString("diagnostics"), String[].class, ProtocolCodec.MAX_FRAME_BYTES)),
+            List.of(decode(result.getString("diagnostics"), String[].class, ProtocolCodec.MAX_RECORD_BYTES)),
             readRows(connection, "materials", generation, Material.class, 20_000, result.getInt("material_count"), budget)));
       }
     } catch (SQLException | RuntimeException failure) {
@@ -259,8 +259,8 @@ public final class SqliteSnapshotStore {
       statement.setString(1, fingerprint.value());
       statement.setString(2, snapshot.snapshotId());
       statement.setInt(3, snapshot.schemaVersion());
-      statement.setString(4, boundedMetadata(snapshot.environment()));
-      statement.setString(5, boundedMetadata(snapshot.diagnostics()));
+      statement.setString(4, boundedMetadata(snapshot.environment(), ProtocolCodec.MAX_FRAME_BYTES));
+      statement.setString(5, boundedMetadata(snapshot.diagnostics(), ProtocolCodec.MAX_RECORD_BYTES));
       statement.setInt(6, snapshot.registries().size());
       statement.setInt(7, snapshot.tags().size());
       statement.setInt(8, snapshot.recipes().size());
@@ -273,9 +273,9 @@ public final class SqliteSnapshotStore {
     }
   }
 
-  private String boundedMetadata(final Object metadata) throws IOException {
+  private String boundedMetadata(final Object metadata, final int maxBytes) throws IOException {
     final String json = JSON.toJson(metadata);
-    if (json.getBytes(StandardCharsets.UTF_8).length > ProtocolCodec.MAX_FRAME_BYTES) {
+    if (json.getBytes(StandardCharsets.UTF_8).length > maxBytes) {
       throw new IOException("Snapshot metadata exceeds byte limit");
     }
     return json;

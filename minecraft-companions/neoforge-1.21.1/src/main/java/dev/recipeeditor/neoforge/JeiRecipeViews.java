@@ -5,6 +5,7 @@ import dev.recipeeditor.companionprotocol.RecipeViewSlots.*;
 import mezz.jei.api.IModPlugin;
 import mezz.jei.api.JeiPlugin;
 import mezz.jei.api.gui.ingredient.IRecipeSlotView;
+import mezz.jei.api.recipe.IFocusGroup;
 import mezz.jei.api.recipe.category.IRecipeCategory;
 import mezz.jei.api.runtime.IJeiRuntime;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -15,6 +16,7 @@ import net.neoforged.neoforge.fluids.FluidStack;
 
 import java.util.*;
 import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 
 /** JEI discovers this class only when its own client plugin loader runs. */
 @JeiPlugin
@@ -26,8 +28,29 @@ public final class JeiRecipeViews implements IModPlugin {
 
   @Override
   public void onRuntimeAvailable(final IJeiRuntime runtime) {
-    RecipeViewerCapture.register(Source.jei, () -> runtime.getRecipeManager().createRecipeCategoryLookup().get()
-        .flatMap(category -> entries(runtime, category)));
+    RecipeViewerCapture.register(Source.jei, () -> {
+      final var categories = runtime.getRecipeManager().createRecipeCategoryLookup().get().iterator();
+      final var focus = runtime.getJeiHelpers().getFocusFactory().getEmptyFocusGroup();
+      // A flatMap iterator can buffer a whole category in hasNext(). Pull a single candidate per step.
+      final var candidates = new Iterator<RecipeViewerCapture.Candidate>() {
+        private Iterator<RecipeViewerCapture.Candidate> current = Collections.emptyIterator();
+
+        @Override
+        public boolean hasNext() {
+          while (!current.hasNext() && categories.hasNext()) {
+            current = entries(runtime, categories.next(), focus).iterator();
+          }
+          return current.hasNext();
+        }
+
+        @Override
+        public RecipeViewerCapture.Candidate next() {
+          if (!hasNext()) throw new NoSuchElementException();
+          return current.next();
+        }
+      };
+      return StreamSupport.stream(Spliterators.spliteratorUnknownSize(candidates, Spliterator.ORDERED), false);
+    });
   }
 
   @Override
@@ -36,7 +59,7 @@ public final class JeiRecipeViews implements IModPlugin {
   }
 
   private static <T> Stream<RecipeViewerCapture.Candidate> entries(final IJeiRuntime runtime,
-                                                                   final IRecipeCategory<T> category) {
+      final IRecipeCategory<T> category, final IFocusGroup focus) {
     final var manager = runtime.getRecipeManager();
     final String categoryId = category.getRecipeType().getUid().toString();
     return manager.createRecipeLookup(category.getRecipeType()).get().map(recipe -> {
@@ -50,10 +73,11 @@ public final class JeiRecipeViews implements IModPlugin {
       final var id = registryName == null ? holderId : holderId == null || holderId.equals(registryName) ? registryName : null;
       return new RecipeViewerCapture.Candidate(categoryId, id == null ? null : id.toString(), layoutTiming -> {
         final long layoutStarted = System.nanoTime();
-        final var layout = manager.createRecipeLayoutDrawable(category, recipe, runtime.getJeiHelpers().getFocusFactory().getEmptyFocusGroup());
+        final var layout = manager.createRecipeLayoutDrawable(category, recipe, focus);
         layoutTiming.accept(System.nanoTime() - layoutStarted);
         return layout.map(drawable -> drawable.getRecipeSlotsView().getSlotViews().stream()
-            .map(JeiRecipeViews::captureSlot).filter(Objects::nonNull).toList()).orElseGet(List::of);
+            .map(JeiRecipeViews::captureSlot).filter(Objects::nonNull).toList())
+            .orElseThrow(() -> new IllegalStateException("JEI could not construct the recipe layout"));
       }, nameElapsed, holderElapsed);
     });
   }

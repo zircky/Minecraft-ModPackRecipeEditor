@@ -281,6 +281,15 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
                 pending.set(null);
                 rows = views.rows();
                 meta.add("diagnostics", ProtocolCodec.GSON.toJsonTree(views.diagnostics()));
+                meta.addProperty("viewerOmissions", views.omissions().size());
+                for (int offset = 0; offset < views.omissions().size(); offset += 16) {
+                  if (cancelled.get()) throw new java.io.InterruptedIOException("Viewer collection cancelled");
+                  final var batch = new JsonObject();
+                  batch.addProperty("stage", "Receiving recipe viewer omissions (" + offset + ")");
+                  batch.add("viewerOmissions", ProtocolCodec.GSON.toJsonTree(
+                      views.omissions().subList(offset, Math.min(offset + 16, views.omissions().size()))));
+                  codec.write(output, new ProtocolMessage(MessageType.SYNC_PROGRESS, request.requestId(), batch));
+                }
                 response = MessageType.RECIPE_VIEW_DATA;
               }
               case GET_GTCEU -> {

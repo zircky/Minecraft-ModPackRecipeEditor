@@ -180,6 +180,12 @@ public final class RuntimeData {
                                          final String failure) {
       final var notes = new ArrayList<>(diagnostics);
       notes.removeIf(note -> note.startsWith(VIEWER_PARTIAL));
+      if (failure.isBlank() || !viewerDiagnostics.isEmpty()) {
+        notes.removeIf(note -> note.startsWith(RecipeViewSlots.CAPABILITY + " ")
+            || note.startsWith(RecipeViewSlots.OMISSION_PREFIX) || note.startsWith("JEI timing ")
+            || note.startsWith("Viewer client slices=") || note.startsWith("Viewer frame ")
+            || note.startsWith("Recipe viewer stage: "));
+      }
       notes.addAll(viewerDiagnostics);
       if (!failure.isBlank()) notes.add(VIEWER_PARTIAL + failure);
       return new Snapshot(schemaVersion, snapshotId, complete, environment,

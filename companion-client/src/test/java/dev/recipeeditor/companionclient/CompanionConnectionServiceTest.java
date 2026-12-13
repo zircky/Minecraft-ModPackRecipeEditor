@@ -227,6 +227,47 @@ final class CompanionConnectionServiceTest {
   }
 
   @Test
+  void viewerRetainsLargeObservationsAndReportsExactOmissionsAcrossBatches() throws Exception {
+    final var variants = java.util.stream.IntStream.range(0, 256).mapToObj(index ->
+        new RecipeViewSlots.Variant("sample:" + "long_path_".repeat(12) + index, 1, false)).toList();
+    final var slot = RecipeViewSlots.Slot.of(RecipeViewSlots.Role.INPUT, RecipeViewSlots.Kind.ITEM, variants);
+    final var omissions = java.util.stream.IntStream.range(0, 35)
+        .mapToObj(index -> "jei | sample:category | sample:omitted_" + index + " | example omission").toList();
+    final var provider = new SnapshotProvider() {
+      public long generation() { return 1; }
+      public boolean ready() { return true; }
+      public java.util.List<String> datasetCapabilities() { return java.util.List.of(RecipeViewSlots.STAGED_CAPABILITY); }
+
+      public CompletableFuture<RuntimeData.Snapshot> capture(final String session,
+          final java.util.function.BooleanSupplier cancel, final java.util.function.Consumer<String> progress) {
+        return CompletableFuture.completedFuture(new RuntimeFixtures().snapshot(source, session, 1));
+      }
+
+      public CompletableFuture<RecipeViews> captureRecipeViews(final RuntimeData.Snapshot data,
+          final java.util.function.BooleanSupplier cancel, final java.util.function.Consumer<String> progress) {
+        final var row = new RecipeViewSlots(RecipeViewSlots.Source.jei, "sample:category",
+            data.recipes().getFirst().id(), java.util.List.of(slot, slot, slot));
+        assertTrue(ProtocolCodec.GSON.toJson(row).length() > 64 * 1024);
+        return CompletableFuture.completedFuture(new RecipeViews(java.util.List.of(row), java.util.List.of(), omissions));
+      }
+    };
+    try (final var server = new ReadOnlyCompanionServer(provider); final var client = new CompanionConnectionService()) {
+      server.start();
+      client.connect(server.credentials()).get(5, TimeUnit.SECONDS);
+      final var snapshot = client.synchronize(ignored -> {}).get(5, TimeUnit.SECONDS);
+      final var row = ProtocolCodec.GSON.fromJson(snapshot.recipes().getFirst().properties()
+          .getAsJsonArray(RecipeViewSlots.CAPABILITY).get(0), RecipeViewSlots.class);
+      assertEquals(java.util.List.of(slot, slot, slot), row.slots());
+      assertTrue(snapshot.viewerCollectionFailure().isPresent());
+      assertEquals(omissions.stream().map(note -> RecipeViewSlots.OMISSION_PREFIX + note).toList(),
+          snapshot.diagnostics().stream().filter(note -> note.startsWith(RecipeViewSlots.OMISSION_PREFIX)).toList());
+      final var collected = snapshot.withViewerCollection(snapshot.recipes(), java.util.List.of(), "");
+      assertTrue(collected.viewerCollectionFailure().isEmpty());
+      assertTrue(collected.diagnostics().stream().noneMatch(note -> note.startsWith(RecipeViewSlots.OMISSION_PREFIX)));
+    }
+  }
+
+  @Test
   void viewerKeepsReceivingWhileTheProcessedCountAdvances() throws Exception {
     final var provider = new SnapshotProvider() {
       public long generation() { return 1; }

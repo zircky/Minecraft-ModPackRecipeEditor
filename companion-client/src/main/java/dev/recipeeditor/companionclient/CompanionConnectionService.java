@@ -615,9 +615,7 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
           throw new ProtocolException("Runtime reloaded during recipe viewer collection");
         validationBasis = new ValidationBasis(socket, base.environment(), base.snapshotId());
         connected();
-        final String incomplete = diagnostics.stream().filter(note ->
-                note.contains(" viewer unavailable during collection = ") || note.contains(" size limit = ")
-                    || note.contains(" slots unavailable = "))
+        final String incomplete = diagnostics.stream().filter(CompanionConnectionService::viewerOmissionSummary)
             .map(note -> note.replace(RecipeViewSlots.CAPABILITY + " ", ""))
             .collect(java.util.stream.Collectors.joining("; "));
         return base.withViewerCollection(verifiedRecipes, diagnostics,
@@ -635,6 +633,12 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
     }, worker));
   }
 
+  private static boolean viewerOmissionSummary(final String note) {
+    return note.startsWith(RecipeViewSlots.CAPABILITY + " ")
+        && (note.contains(" viewer unavailable during collection = ") || note.contains(" size limit = ")
+            || note.contains(" slots unavailable = "));
+  }
+
   private List<Recipe> collectRecipeViews(final Snapshot base, final Consumer<String> progress,
                                           final List<String> diagnostics) throws IOException {
     final long started = System.nanoTime();
@@ -643,19 +647,34 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
     if (capabilityIds.contains(RecipeViewSlots.RETRY_CAPABILITY)) options.addProperty("snapshotId", base.snapshotId());
     final var activity = new dev.recipeeditor.companionprotocol.ViewerProgress();
     final long[] lastProgress = {started};
+    final long[] firstChunk = {0};
+    final var omissions = new ArrayList<String>();
     final var views = dataset(MessageType.GET_RECIPE_VIEW_SLOTS, MessageType.RECIPE_VIEW_DATA, RecipeViewSlots.class,
         stage -> {
           if (activity.advances(stage)) lastProgress[0] = System.nanoTime();
           progress.accept(stage);
         }, () -> System.nanoTime() - lastProgress[0] > viewerIdleNanos, 64L * 1024 * 1024, options,
-        () -> lastProgress[0] = System.nanoTime());
+        () -> {
+          lastProgress[0] = System.nanoTime();
+          if (firstChunk[0] == 0) firstChunk[0] = lastProgress[0];
+        }, payload -> {
+          if (payload.has("viewerOmissions")) {
+            payload.getAsJsonArray("viewerOmissions").forEach(entry -> omissions.add(entry.getAsString()));
+            lastProgress[0] = System.nanoTime();
+          }
+        });
     final long received = System.nanoTime();
     if (!ProtocolCodec.required(views.completion(), "snapshotId").equals(base.snapshotId())
         || !ProtocolCodec.GSON.toJsonTree(base.environment()).equals(views.completion().get("environment")))
       throw new ProtocolException("Recipe viewer snapshot changed; collect all runtime data again");
+    if (views.completion().has("viewerOmissions")
+        && views.completion().get("viewerOmissions").getAsInt() != omissions.size())
+      throw new ProtocolException("Incomplete recipe viewer omission list");
     views.completion().getAsJsonArray("diagnostics").forEach(d -> diagnostics.add(d.getAsString()));
-    final boolean incomplete = diagnostics.stream().anyMatch(note ->
-        note.contains("viewer unavailable during collection") || note.contains("size limit") || note.contains("slots unavailable"));
+    final boolean incomplete = !omissions.isEmpty() || diagnostics.stream().anyMatch(CompanionConnectionService::viewerOmissionSummary);
+    if (!omissions.isEmpty() && diagnostics.stream().noneMatch(CompanionConnectionService::viewerOmissionSummary))
+      diagnostics.add(RecipeViewSlots.CAPABILITY + " slots unavailable = " + omissions.size());
+    omissions.forEach(note -> diagnostics.add(RecipeViewSlots.OMISSION_PREFIX + note));
     final var byId = new HashMap<String, List<RecipeViewSlots>>();
     for (final var view : views.records()) byId.computeIfAbsent(view.recipeId(), ignored -> new ArrayList<>()).add(view);
     final var merged = new ArrayList<Recipe>(recipes.size());
@@ -672,8 +691,10 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
       merged.add(new Recipe(recipe.id(), recipe.type(), recipe.serializer(), recipe.runtimeClass(), recipe.adapter(),
           recipe.status(), properties, recipe.sourceInformation(), recipe.diagnostics()));
     }
-    logger.info("Recipe viewer dataset: {} rows for {} recipes, capture + transfer={} ms, Desktop merge={} ms",
-        views.records().size(), byId.size(), TimeUnit.NANOSECONDS.toMillis(received - started),
+    final long transferStarted = firstChunk[0] == 0 ? received : firstChunk[0];
+    logger.info("Recipe viewer dataset: {} rows for {} recipes, time to first chunk={} ms, transfer and decode={} ms, Desktop merge={} ms",
+        views.records().size(), byId.size(), TimeUnit.NANOSECONDS.toMillis(transferStarted - started),
+        TimeUnit.NANOSECONDS.toMillis(received - transferStarted),
         TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - received));
     return merged;
   }
@@ -733,12 +754,13 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
 
   private <T> RecordTransfer.Received<T> dataset(final MessageType request, final MessageType response, final Class<T> type,
       final Consumer<String> progress, final long deadline, final long byteBudget, final JsonObject options) throws IOException {
-    return dataset(request, response, type, progress, () -> System.nanoTime() > deadline, byteBudget, options, () -> {});
+    return dataset(request, response, type, progress, () -> System.nanoTime() > deadline, byteBudget, options,
+        () -> {}, ignored -> {});
   }
 
   private <T> RecordTransfer.Received<T> dataset(final MessageType request, final MessageType response, final Class<T> type,
       final Consumer<String> progress, final java.util.function.BooleanSupplier expired, final long byteBudget,
-      final JsonObject options, final Runnable chunkReceived) throws IOException {
+      final JsonObject options, final Runnable chunkReceived, final Consumer<JsonObject> progressData) throws IOException {
     if (cancelled) throw new InterruptedIOException("Synchronization cancelled");
     progress.accept("Receiving " + request.name());
     final String id = UUID.randomUUID().toString();
@@ -757,7 +779,10 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
       final var message = readMessage();
       if (message.messageType() == response && message.requestId().equals(id)) chunkReceived.run();
       return message;
-    }, id, response, type, p -> progress.accept(p.has("stage") ? p.get("stage").getAsString() : "Synchronizing"));
+    }, id, response, type, p -> {
+      progressData.accept(p);
+      progress.accept(p.has("stage") ? p.get("stage").getAsString() : "Synchronizing");
+    });
   }
 
   private JsonObject request(final MessageType type, final JsonObject payload, final MessageType expected) throws IOException {
