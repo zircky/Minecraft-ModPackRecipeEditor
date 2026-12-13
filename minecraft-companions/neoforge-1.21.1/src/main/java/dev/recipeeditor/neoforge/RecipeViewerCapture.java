@@ -251,10 +251,7 @@ final class RecipeViewerCapture {
     private void report() {
       final long now = System.nanoTime();
       if (now < reportAt) return;
-      final long elapsed = now - viewerStarted;
-      final long eta = total >= processed && processed > 0 && elapsed >= TimeUnit.SECONDS.toNanos(1)
-          ? Math.min(999_999_999L, (long) Math.ceil((total - processed) * ((double) elapsed / processed) / 1_000_000_000d))
-          : -1;
+      final long eta = ViewerProgress.estimateSeconds(processed, total, now - viewerStarted);
       final String stage = source + " recipe viewer slots: " + processed + (total < 0 ? " entries" : " / " + total);
       query.progress().accept(new ViewerProgress.Update(stage, fps, eta).encode());
       reportAt = now + TimeUnit.MILLISECONDS.toNanos(500);

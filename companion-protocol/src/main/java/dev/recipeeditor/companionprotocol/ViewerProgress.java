@@ -22,6 +22,15 @@ public final class ViewerProgress {
     }
   }
 
+  public static long estimateSeconds(final long completed, final long total, final long elapsedNanos) {
+    if (total <= 0 || completed < 0 || completed > total) return -1;
+    if (completed == total) return 0;
+    // The first recipes can include layout initialization on a slow render thread.
+    if (elapsedNanos < 3_000_000_000L || completed < Math.max(100, total / 50)) return -1;
+    return Math.min(999_999_999L,
+        (long) Math.ceil((total - completed) * ((double) elapsedNanos / completed) / 1_000_000_000d));
+  }
+
   public boolean advances(final String stage) {
     final var matcher = STAGE.matcher(Update.parse(stage).stage());
     if (!matcher.matches()) return false;
