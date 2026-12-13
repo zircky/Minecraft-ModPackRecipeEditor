@@ -342,7 +342,11 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
         final var progress = new JsonObject();
         final String current = stage.get();
         if (viewer && activity.advances(current)) deadline = System.nanoTime() + interval;
-        progress.addProperty("stage", current);
+        final var update = viewer ? dev.recipeeditor.companionprotocol.ViewerProgress.Update.parse(current)
+            : new dev.recipeeditor.companionprotocol.ViewerProgress.Update(current, -1, -1);
+        progress.addProperty("stage", update.stage());
+        if (update.fps() >= 0) progress.addProperty("viewerFps", update.fps());
+        if (update.secondsRemaining() >= 0) progress.addProperty("viewerEtaSeconds", update.secondsRemaining());
         codec.write(output, new ProtocolMessage(MessageType.SYNC_PROGRESS, request.requestId(), progress));
       }
     }

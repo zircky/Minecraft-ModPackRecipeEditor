@@ -29,8 +29,12 @@ public final class JeiRecipeViews implements IModPlugin {
   @Override
   public void onRuntimeAvailable(final IJeiRuntime runtime) {
     RecipeViewerCapture.register(Source.jei, () -> {
-      final var categories = runtime.getRecipeManager().createRecipeCategoryLookup().get().iterator();
       final var focus = runtime.getJeiHelpers().getFocusFactory().getEmptyFocusGroup();
+      // Count borrowed recipe references once. Layout creation remains lazy and frame-budgeted.
+      final var batches = runtime.getRecipeManager().createRecipeCategoryLookup().get()
+          .map(category -> entries(runtime, category, focus).spliterator()).toList();
+      final long size = batches.stream().mapToLong(Spliterator::estimateSize).sum();
+      final var categories = batches.iterator();
       // A flatMap iterator can buffer a whole category in hasNext(). Pull a single candidate per step.
       final var candidates = new Iterator<RecipeViewerCapture.Candidate>() {
         private Iterator<RecipeViewerCapture.Candidate> current = Collections.emptyIterator();
@@ -38,7 +42,7 @@ public final class JeiRecipeViews implements IModPlugin {
         @Override
         public boolean hasNext() {
           while (!current.hasNext() && categories.hasNext()) {
-            current = entries(runtime, categories.next(), focus).iterator();
+            current = Spliterators.iterator(categories.next());
           }
           return current.hasNext();
         }
@@ -49,7 +53,7 @@ public final class JeiRecipeViews implements IModPlugin {
           return current.next();
         }
       };
-      return StreamSupport.stream(Spliterators.spliteratorUnknownSize(candidates, Spliterator.ORDERED), false);
+      return StreamSupport.stream(Spliterators.spliterator(candidates, size, Spliterator.ORDERED), false);
     });
   }
 
@@ -62,7 +66,7 @@ public final class JeiRecipeViews implements IModPlugin {
       final IRecipeCategory<T> category, final IFocusGroup focus) {
     final var manager = runtime.getRecipeManager();
     final String categoryId = category.getRecipeType().getUid().toString();
-    return manager.createRecipeLookup(category.getRecipeType()).get().map(recipe -> {
+    return manager.createRecipeLookup(category.getRecipeType()).get().toList().stream().map(recipe -> {
       final long idStarted = System.nanoTime();
       final var registryName = category.getRegistryName(recipe);
       final long nameElapsed = System.nanoTime() - idStarted;

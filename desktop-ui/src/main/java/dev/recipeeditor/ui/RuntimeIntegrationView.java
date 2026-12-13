@@ -1070,8 +1070,22 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   }
 
   private void showProgress(final ModpackDefinition selected, final String stage) {
+    final var update = dev.recipeeditor.companionprotocol.ViewerProgress.Update.parse(stage);
+    final var display = new StringBuilder(update.stage());
+    if (update.fps() >= 0) {
+      display.append(" · ").append(update.fps()).append(" FPS");
+      final long seconds = update.secondsRemaining();
+      if (seconds >= 0) {
+        display.append(" · estimated capture time remaining ");
+        if (seconds >= 60) display.append(seconds / 60).append(" min ");
+        display.append(seconds % 60).append(" s");
+      }
+      if (update.fps() < 10) {
+        display.append("\nLow client FPS can delay collection. Keep the game visible, use client performance mods, or wait for collection to finish.");
+      }
+    }
     Platform.runLater(() -> {
-      if (!closed && pack == selected) status.setText(stage);
+      if (!closed && pack == selected) status.setText(display.toString());
     });
   }
 

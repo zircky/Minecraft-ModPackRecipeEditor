@@ -781,7 +781,14 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
       return message;
     }, id, response, type, p -> {
       progressData.accept(p);
-      progress.accept(p.has("stage") ? p.get("stage").getAsString() : "Synchronizing");
+      final String stage = p.has("stage") ? p.get("stage").getAsString() : "Synchronizing";
+      if (request == MessageType.GET_RECIPE_VIEW_SLOTS && p.has("viewerFps")) {
+        final long eta = p.has("viewerEtaSeconds") ? p.get("viewerEtaSeconds").getAsLong() : -1;
+        progress.accept(new dev.recipeeditor.companionprotocol.ViewerProgress.Update(stage,
+            p.get("viewerFps").getAsInt(), eta).encode());
+      } else {
+        progress.accept(stage);
+      }
     });
   }
 

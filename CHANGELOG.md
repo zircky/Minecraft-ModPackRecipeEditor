@@ -8,6 +8,7 @@
 - Validate drafts through the installed Forge or NeoForge serializer before saving and offer validated JSON to compatible export formats.
 - Collect NeoForge codec key hints for registered serializers when available.
 - Save and reopen dynamic recipe drafts offline. Validate the exact draft in Minecraft to enable export.
+- Show Minecraft client FPS and estimated viewer capture time during runtime collection. Warn when the client reports fewer than 10 FPS.
 
 ### Fixed
 

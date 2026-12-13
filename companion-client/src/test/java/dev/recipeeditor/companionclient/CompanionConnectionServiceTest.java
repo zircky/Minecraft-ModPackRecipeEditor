@@ -285,7 +285,8 @@ final class CompanionConnectionServiceTest {
         for (int step = 1; step <= 8; step++) {
           final int count = step;
           CompletableFuture.delayedExecutor(step * 300L, TimeUnit.MILLISECONDS)
-              .execute(() -> progress.accept("jei recipe viewer slots: " + count + " entries"));
+              .execute(() -> progress.accept(new dev.recipeeditor.companionprotocol.ViewerProgress.Update(
+                  "jei recipe viewer slots: " + count + " / 8", 4, 8 - count).encode()));
         }
         CompletableFuture.delayedExecutor(2600, TimeUnit.MILLISECONDS)
             .execute(() -> result.complete(new RecipeViews(java.util.List.of(), java.util.List.of("viewer finished"))));
@@ -297,9 +298,12 @@ final class CompanionConnectionServiceTest {
              CompanionRuntimeProfile.supported(), java.time.Duration.ofMillis(1200))) {
       server.start();
       client.connect(server.credentials()).get(5, TimeUnit.SECONDS);
-      final var snapshot = client.synchronize(ignored -> {}).get(7, TimeUnit.SECONDS);
+      final var stages = new java.util.ArrayList<String>();
+      final var snapshot = client.synchronize(stages::add).get(7, TimeUnit.SECONDS);
       assertTrue(snapshot.viewerCollectionFailure().isEmpty());
       assertTrue(snapshot.diagnostics().contains("viewer finished"));
+      assertTrue(stages.stream().map(dev.recipeeditor.companionprotocol.ViewerProgress.Update::parse)
+          .anyMatch(update -> update.fps() == 4 && update.secondsRemaining() > 0));
     }
   }
 

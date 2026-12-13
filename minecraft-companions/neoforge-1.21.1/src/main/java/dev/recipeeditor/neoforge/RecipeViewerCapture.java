@@ -2,6 +2,7 @@ package dev.recipeeditor.neoforge;
 
 import dev.recipeeditor.companionprotocol.ProtocolCodec;
 import dev.recipeeditor.companionprotocol.RecipeViewSlots;
+import dev.recipeeditor.companionprotocol.ViewerProgress;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -55,7 +56,8 @@ final class RecipeViewerCapture {
   private static final java.util.concurrent.Executor WORKER =
       Executors.newSingleThreadExecutor(Thread.ofVirtual().name("mre-viewer-snapshot").factory());
   private static final Queue<Job> RENDER_JOBS = new java.util.concurrent.ConcurrentLinkedQueue<>();
-  private static final long FRAME_BUDGET_NANOS = TimeUnit.MILLISECONDS.toNanos(10);
+  private static final int NORMAL_FRAME_BUDGET_MS = 10;
+  private static final int MAX_FRAME_BUDGET_MS = 80;
 
   @SubscribeEvent
   static void renderFrame(final RenderFrameEvent.Pre event) {
@@ -99,6 +101,8 @@ final class RecipeViewerCapture {
     private RecipeViewSlots.Source source;
     private long bytes;
     private long total, processed, reportAt;
+    private long viewerStarted;
+    private int fps = -1, minBudget = MAX_FRAME_BUDGET_MS, maxBudget;
     private long clientSlices, clientWorkNanos, clientWaitNanos;
     private long queuedAt, activeFrames, backgroundFrames, activeFps, backgroundFps, tickNanos, workerNanos;
     private long deferredFrames, maxSliceNanos;
@@ -128,13 +132,14 @@ final class RecipeViewerCapture {
       clientSlices++;
       final long wait = started - queuedAt;
       clientWaitNanos += wait;
+      fps = client.getFps();
       final boolean active = client.isWindowActive();
       if (active) {
         activeFrames++;
-        activeFps += client.getFps();
+        activeFps += fps;
       } else {
         backgroundFrames++;
-        backgroundFps += client.getFps();
+        backgroundFps += fps;
       }
       final long ms = TimeUnit.NANOSECONDS.toMillis(wait);
       (active ? activeWait : backgroundWait)[ms < 17 ? 0 : ms < 34 ? 1 : ms < 100 ? 2 : ms < 250 ? 3 : ms < 1000 ? 4 : 5]++;
@@ -144,8 +149,13 @@ final class RecipeViewerCapture {
     }
 
     private void runSlice(final long started) {
-      // Cheap unbacked display entries can be skipped in bulk, even at a low client frame rate.
-      final long deadline = started + FRAME_BUDGET_NANOS;
+      // At low FPS, a fixed 10 ms permits almost no work per wall-clock second.
+      // Use at most 8% of the reported frame duration, capped at 80 ms.
+      final int budget = fps > 0 && fps < 10
+          ? Math.clamp(80 / fps, NORMAL_FRAME_BUDGET_MS, MAX_FRAME_BUDGET_MS) : NORMAL_FRAME_BUDGET_MS;
+      minBudget = Math.min(minBudget, budget);
+      maxBudget = Math.max(maxBudget, budget);
+      final long deadline = started + TimeUnit.MILLISECONDS.toNanos(budget);
       while (System.nanoTime() < deadline) {
         try {
           if (entries.hasNext()) {
@@ -155,6 +165,7 @@ final class RecipeViewerCapture {
             final var viewer = viewers.next();
             source = viewer.getKey();
             count("available");
+            viewerStarted = System.nanoTime();
             final var candidates = viewer.getValue().get().spliterator();
             entries = Spliterators.iterator(candidates);
             total = candidates.getExactSizeIfKnown();
@@ -238,9 +249,15 @@ final class RecipeViewerCapture {
     }
 
     private void report() {
-      if (System.nanoTime() < reportAt) return;
-      query.progress().accept(source + " recipe viewer slots: " + processed + (total < 0 ? " entries" : " / " + total));
-      reportAt = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(500);
+      final long now = System.nanoTime();
+      if (now < reportAt) return;
+      final long elapsed = now - viewerStarted;
+      final long eta = total >= processed && processed > 0 && elapsed >= TimeUnit.SECONDS.toNanos(1)
+          ? Math.min(999_999_999L, (long) Math.ceil((total - processed) * ((double) elapsed / processed) / 1_000_000_000d))
+          : -1;
+      final String stage = source + " recipe viewer slots: " + processed + (total < 0 ? " entries" : " / " + total);
+      query.progress().accept(new ViewerProgress.Update(stage, fps, eta).encode());
+      reportAt = now + TimeUnit.MILLISECONDS.toNanos(500);
       if (source == RecipeViewSlots.Source.jei && reportAt >= nextTimingReport) {
         nextTimingReport = reportAt + TimeUnit.SECONDS.toNanos(30);
         com.mojang.logging.LogUtils.getLogger().info("JEI capture on {}: {}", Thread.currentThread().getName(), jeiTimingSummary());
@@ -265,7 +282,7 @@ final class RecipeViewerCapture {
           + backgroundFps / Math.max(1, backgroundFrames) + " mean server tick ms="
           + TimeUnit.NANOSECONDS.toMillis(tickNanos / Math.max(1, clientSlices))
           + " encode worker ms=" + TimeUnit.NANOSECONDS.toMillis(workerNanos));
-      notes.add("Viewer frame budget=" + TimeUnit.NANOSECONDS.toMillis(FRAME_BUDGET_NANOS)
+      notes.add("Viewer frame budget=" + minBudget + "–" + maxBudget
           + "ms max slice=" + TimeUnit.NANOSECONDS.toMillis(maxSliceNanos) + "ms peak worker batches="
           + peakWorkerBatches + " frames deferred by worker=" + deferredFrames);
       result.complete(new Result(recipes, notes, List.copyOf(omissions)));
