@@ -692,10 +692,11 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
           recipe.status(), properties, recipe.sourceInformation(), recipe.diagnostics()));
     }
     final long transferStarted = firstChunk[0] == 0 ? received : firstChunk[0];
-    logger.info("Recipe viewer dataset: {} rows for {} recipes, time to first chunk={} ms, transfer and decode={} ms, Desktop merge={} ms",
+    logger.info("Recipe viewer dataset: {} rows for {} recipes, time to first chunk={} ms, transfer and decode={} ms, payload decode={} ms, Desktop merge={} ms, bytes={}",
         views.records().size(), byId.size(), TimeUnit.NANOSECONDS.toMillis(transferStarted - started),
         TimeUnit.NANOSECONDS.toMillis(received - transferStarted),
-        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - received));
+        TimeUnit.NANOSECONDS.toMillis(views.decodeNanos()), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - received),
+        views.completion().get("bytes").getAsLong());
     return merged;
   }
 

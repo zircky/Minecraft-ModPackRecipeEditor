@@ -38,9 +38,13 @@ public final class RecordTransfer {
     ProtocolMessage read() throws IOException;
   }
 
-  public record Received<T>(List<T> records, JsonObject completion) {
+  public record Received<T>(List<T> records, JsonObject completion, long decodeNanos) {
     public Received {
       records = List.copyOf(records);
+    }
+
+    public Received(final List<T> records, final JsonObject completion) {
+      this(records, completion, 0);
     }
   }
 
@@ -100,6 +104,7 @@ public final class RecordTransfer {
     final var digest = digest();
     int sequence = 0;
     long total = 0;
+    long decodeNanos = 0;
     String snapshot = null;
     while (true) {
       final var message = receiver.read();
@@ -115,13 +120,14 @@ public final class RecordTransfer {
         if (snapshot != null && !id.equals(snapshot)) throw new ProtocolException("Mixed snapshot IDs");
         if (p.get("chunks").getAsInt() != sequence || p.get("count").getAsInt() != decoder.rows.size() || p.get("bytes").getAsLong() != total || !HexFormat.of().formatHex(digest.digest()).equals(ProtocolCodec.required(p, "sha256")) || decoder.pending())
           throw new ProtocolException("Incomplete/corrupt dataset");
-        return new Received<>(decoder.rows, p);
+        return new Received<>(decoder.rows, p, decodeNanos);
       }
       if (message.messageType() != type) throw new ProtocolException("Unexpected dataset message");
       final String id = ProtocolCodec.required(p, "snapshotId");
       if (snapshot == null) snapshot = id;
       if (!snapshot.equals(id) || p.get("sequence").getAsInt() != sequence++)
         throw new ProtocolException("Out-of-order/mixed dataset");
+      final long startDecode = System.nanoTime();
       final byte[] bytes;
       try {
         bytes = Base64.getDecoder().decode(ProtocolCodec.required(p, "data"));
@@ -132,6 +138,7 @@ public final class RecordTransfer {
         throw new ProtocolException("Chunk/dataset size limit");
       digest.update(bytes);
       decoder.accept(bytes);
+      decodeNanos += System.nanoTime() - startDecode;
     }
   }
 
