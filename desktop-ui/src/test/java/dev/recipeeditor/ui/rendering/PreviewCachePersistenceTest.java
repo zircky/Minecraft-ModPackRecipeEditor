@@ -436,6 +436,32 @@ final class PreviewCachePersistenceTest {
   }
 
   @Test
+  void promotesAnExactPreviewAndReopensItUnderAnotherModpackFingerprint() throws Exception {
+    final var item = entry();
+    final var index = new RegistryIndex(List.of(item));
+    final var snapshot = neoSnapshot();
+    final String note = dev.recipeeditor.companionclient.SnapshotRenderIdentity.NOTE;
+    final var original = snapshot.withViewerCollection(snapshot.recipes(), List.of(note + "a".repeat(64)), "");
+    final var changed = snapshot.withViewerCollection(snapshot.recipes(), List.of(note + "b".repeat(64)), "");
+    final var cache = new PersistentItemPreviews(directory);
+    cache.write("1.21.1|before|native-renderer-2", defaultKey(item, 64), "fixture", 64, png(64), "");
+    try (var provider = new InventoryPreviewProvider(directory)) {
+      provider.bindSnapshot(index, original, "before");
+      assertEquals(1, provider.collect(InventoryPreviewProvider.CollectionMode.VALIDATE, () -> false, () -> false, ignored -> {}).cached());
+    }
+    try (var provider = new InventoryPreviewProvider(directory)) {
+      provider.bindSnapshot(index, original, "after");
+      final var report = provider.collect(InventoryPreviewProvider.CollectionMode.VALIDATE, () -> false, () -> false, ignored -> {});
+      assertEquals(1, report.cached());
+      assertEquals(1, report.contentCached());
+      provider.bindSnapshot(index, changed, "after");
+      assertEquals(1, provider.collect(InventoryPreviewProvider.CollectionMode.VALIDATE, () -> false, () -> false, ignored -> {}).missing());
+      provider.bindSnapshot(index, changed, "before");
+      assertEquals(1, provider.collect(InventoryPreviewProvider.CollectionMode.VALIDATE, () -> false, () -> false, ignored -> {}).stale());
+    }
+  }
+
+  @Test
   void batchRendererIgnoresOldCableFragmentsAndOldSurfaceRockFallbacksOnly() throws Exception {
     final var cable = new RegistryEntry(ResourceLocation.parse("gtceu:aluminium_hex_cable"), ResourceKind.ITEM,
         "Cable", "tag_prefix.gtceu.cable_gt_hex", Map.of(), List.of(), List.of(),

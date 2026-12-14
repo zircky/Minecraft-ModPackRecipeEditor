@@ -47,6 +47,7 @@ public final class MainWindow {
   private final ProjectPersistence persistence;
   private final java.util.function.BiFunction<DiscoveryResult, RecipeFormatAdapter, RecipeEditorService> editorFactory;
   private final EditorTasks editorTasks = new EditorTasks();
+  private final RuntimeRecipeCatalog runtimeCatalog = new RuntimeRecipeCatalog();
   private final Button openProjectButton = new Button("Open Project"), saveProjectButton = new Button("Save Project");
   private final RecipeExportService exports;
   private final java.util.function.Consumer<Path> openDirectory;
@@ -777,6 +778,7 @@ public final class MainWindow {
       return;
     }
     final long preparationStarted = System.nanoTime();
+    final long heapBeforeCatalog = RuntimeIntegrationView.usedHeap();
     runtimePreparing = true;
     recipes.runtimePreparing(true);
     final long request = generation;
@@ -805,7 +807,7 @@ public final class MainWindow {
           registry.diagnostics().stream().filter(message -> message.startsWith("STATIC_UNCONFIRMED")).count(), source.installedMods().filterIds());
       final var recipes = new RecipeMergeService().merge(current.originals(), snapshot);
       final long normalizationStarted = System.nanoTime();
-      final var catalog = new RuntimeRecipeCatalog().prepare(recipes, snapshot, registry.runtimeTags(), current.validator(),
+      final var catalog = runtimeCatalog.prepare(recipes, snapshot, registry.runtimeTags(), current.validator(),
           dev.recipeeditor.integrations.api.IntegrationContext.from(pack), current.persistentSnapshot(), current.authoringBases(),
           exportEvidence(projectFile));
       performance.debug("Runtime recipe normalization and indexing: recipes={}, elapsedMs={}", snapshot.recipes().size(),
@@ -842,6 +844,7 @@ public final class MainWindow {
       recipes.dynamicValidation((id, raw) -> runtime.validateRecipe(snapshot, id, raw), runtime::recipeValidationAvailable,
           merged.validationFingerprint());
       recipes.runtime(merged.catalog(), unified, merged.machines(), merged.names());
+      RuntimeIntegrationView.logHeap("catalog mounted", heapBeforeCatalog);
       runtime.collectionCatalogResult(snapshot, true);
       performance.info("Runtime recipe catalog mounted: recipes={}, preparationMs={}", snapshot.recipes().size(),
           java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - preparationStarted));

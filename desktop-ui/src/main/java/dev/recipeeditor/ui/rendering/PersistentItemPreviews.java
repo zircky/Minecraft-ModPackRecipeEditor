@@ -38,6 +38,28 @@ final class PersistentItemPreviews {
     return read(file(scope, key), size, currentContext);
   }
 
+  boolean belongsTo(final Entry entry, final String scope, final String key) {
+    return entry.status() == Status.READY && entry.diagnostic().equals(file(scope, key).toString());
+  }
+
+  /** Associates exact-fingerprint legacy files with the first render inputs verified for that installation. */
+  boolean claimLegacyScope(final String installationScope, final String contentScope) {
+    final Path directory = root.resolve("render-scopes");
+    final Path claim = directory.resolve(hash(installationScope.getBytes(StandardCharsets.UTF_8)));
+    try {
+      Files.createDirectories(directory);
+      try {
+        Files.writeString(claim, contentScope, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+        return true;
+      } catch (FileAlreadyExistsException present) {
+        return Files.size(claim) <= 256 && contentScope.equals(Files.readString(claim));
+      }
+    } catch (IOException unavailable) {
+      LOGGER.debug("Could not verify legacy preview scope", unavailable);
+      return false;
+    }
+  }
+
   private Entry read(final Path path, final int size, final String currentContext) {
     try (final var input = new DataInputStream(Files.newInputStream(path))) {
       final var context = input.readUTF();

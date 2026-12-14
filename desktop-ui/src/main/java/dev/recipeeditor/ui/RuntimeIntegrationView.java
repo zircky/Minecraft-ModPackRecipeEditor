@@ -488,7 +488,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     coverageStatus.setText("Registries and recipes: available · Offline item previews: " + (fraction == 1 ? "COMPLETE" : "PARTIAL")
         + " (" + String.format(Locale.ROOT, "%.1f%%", 100 * fraction) + ")\n"
         + report.defaults() + " registered items · " + report.variants() + " observed stack variants · " + renderable + " renderable targets · " + report.cached()
-        + " ready · " + report.missing() + " missing · " + report.stale() + " stale · " + report.corrupted() + " corrupted · "
+        + " ready (" + report.contentCached() + " from content cache) · " + report.missing() + " missing · " + report.stale() + " stale · " + report.corrupted() + " corrupted · "
         + report.failed() + " failed · " + report.unsupported() + " unsupported · " + report.temporary() + " temporarily unavailable · "
         + report.incompatible() + " incompatible \u00b7 " + report.notRenderable() + " not renderable · " + pending + " pending · " + report.localized() + " cached stack names\nFluid sprites: "
         + report.fluidReady() + "/" + report.fluidTargets() + " ready");
@@ -982,7 +982,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
                 final var retained = selected != null && data.viewerCollectionPending()
                     ? dev.recipeeditor.companionclient.RecipeViewerHistory.merge(
                         previous == null ? lifecycle.previousViewerEvidence(selected).orElse(null) : previous, data) : data;
-                final var saved = saveCollected(selected, before, retainPreviewScope(before, previousFile, previous, retained), handshake);
+                final var saved = saveCollected(selected, before, retainPreviewScope(selected, before, previousFile, previous, retained), handshake);
                 collectionLog("Base persistence finished", saving);
                 return saved;
               }, storage)
@@ -1029,6 +1029,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   private void collectViewer(final ModpackDefinition selected, final CollectedBase base, final CompanionHandshake handshake) {
     if (collectionStarted == 0 || !base.snapshot().viewerCollectionPending()) collectionStarted = System.nanoTime();
     viewerStarted = System.nanoTime();
+    final long heapBeforeViewer = usedHeap();
     collectionStage.setText("3/4 Collecting recipe viewer slots");
     progress.setProgress(-1);
     connection.synchronizeViewer(base.snapshot(), stage -> showProgress(selected, stage))
@@ -1039,6 +1040,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         }).thenApplyAsync(data -> {
           if (pack != selected) throw new CancellationException("Project changed");
           collectionLog("Viewer transfer and attachment finished", viewerStarted);
+          logHeap("viewer attached", heapBeforeViewer);
           showCollectionStage(selected, "4/4 Saving viewer slots");
           final long saving = System.nanoTime();
           final var merged = selected == null ? data
@@ -1061,10 +1063,20 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         }));
   }
 
-  private RuntimeData.Snapshot retainPreviewScope(final ModpackFingerprint fingerprint, final Path previousFile,
+  private RuntimeData.Snapshot retainPreviewScope(final ModpackDefinition selected,
+                                                  final ModpackFingerprint fingerprint, final Path previousFile,
                                                   final RuntimeData.Snapshot previous, final RuntimeData.Snapshot next) {
     final var notes = new ArrayList<String>(next.diagnostics());
-    notes.removeIf(note -> note.startsWith(RuntimeData.PREVIEW_SCOPE) || note.startsWith(SnapshotLifecycle.PREVIOUS_PREVIEW_FINGERPRINT));
+    notes.removeIf(note -> note.startsWith(RuntimeData.PREVIEW_SCOPE) || note.startsWith(SnapshotLifecycle.PREVIOUS_PREVIEW_FINGERPRINT)
+        || note.startsWith(dev.recipeeditor.companionclient.SnapshotRenderIdentity.NOTE));
+    if (selected != null && !next.gregTechOnly()) {
+      try {
+        final var identity = dev.recipeeditor.companionclient.SnapshotRenderIdentity.calculate(selected, next);
+        notes.add(dev.recipeeditor.companionclient.SnapshotRenderIdentity.NOTE + identity);
+      } catch (IOException unavailable) {
+        notes.add("Content-based preview reuse is unavailable: " + unavailable.getMessage());
+      }
+    }
     if (fingerprint != null && previous != null && Objects.equals(previousFile, store.database(fingerprint))) {
       notes.add(RuntimeData.PREVIEW_SCOPE + previous.previewScopeId());
       previous.diagnostics().stream().filter(note -> note.startsWith(SnapshotLifecycle.PREVIOUS_PREVIEW_FINGERPRINT))
@@ -1090,7 +1102,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         }, storage).thenCompose(key -> {
           if (pack != selected) return CompletableFuture.failedFuture(new CancellationException("Project changed"));
           return connection.refreshGregTech(store.database(key).equals(path) ? previous : null, stage -> showProgress(selected, stage))
-              .thenApplyAsync(data -> saveCollected(selected, key, retainPreviewScope(key, path, previous, data), handshake), storage);
+              .thenApplyAsync(data -> saveCollected(selected, key, retainPreviewScope(selected, key, path, previous, data), handshake), storage);
         })
         .whenComplete((result, failure) -> Platform.runLater(() -> {
           if (closed || pack != selected) return;
@@ -1131,6 +1143,17 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   private void collectionLog(final String stage, final long started) {
     if (started != 0) org.slf4j.LoggerFactory.getLogger(RuntimeIntegrationView.class).info("Collect All: {} in {} ms",
         stage, java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+  }
+
+  static long usedHeap() {
+    return java.lang.management.ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed();
+  }
+
+  static void logHeap(final String stage, final long before) {
+    final var heap = java.lang.management.ManagementFactory.getMemoryMXBean().getHeapMemoryUsage();
+    org.slf4j.LoggerFactory.getLogger(RuntimeIntegrationView.class)
+        .info("Runtime Desktop heap: stage={} beforeBytes={} usedBytes={} deltaBytes={} committedBytes={} maxBytes={} headroomBytes={}",
+            stage, before, heap.getUsed(), heap.getUsed() - before, heap.getCommitted(), heap.getMax(), heap.getMax() - heap.getUsed());
   }
 
   Optional<RuntimeData.Snapshot> gregTechSnapshot() {

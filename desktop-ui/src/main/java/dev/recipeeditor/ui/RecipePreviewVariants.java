@@ -8,6 +8,7 @@ import dev.recipeeditor.recipeengine.RecipeDefinition;
 import dev.recipeeditor.recipeengine.RecipeOutput;
 
 import java.util.LinkedHashSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -18,42 +19,44 @@ final class RecipePreviewVariants {
 
   List<ItemPreviewRequest> collect(final List<RecipeDefinition> recipes, final List<RecipeDefinition> observed) {
     final var result = new LinkedHashSet<ItemPreviewRequest>();
-    collect(recipes, result);
-    collect(observed, result);
+    final var visitedStacks = new HashSet<String>();
+    collect(recipes, result, visitedStacks);
+    collect(observed, result, visitedStacks);
     return List.copyOf(result);
   }
 
-  private void collect(final List<RecipeDefinition> recipes, final Set<ItemPreviewRequest> result) {
+  private void collect(final List<RecipeDefinition> recipes, final Set<ItemPreviewRequest> result, final Set<String> visitedStacks) {
     for (final var recipe : recipes) {
-      recipe.inputs().forEach(input -> ingredient(input, result, 0));
-      recipe.layout().slots().values().forEach(input -> ingredient(input, result, 0));
+      recipe.inputs().forEach(input -> ingredient(input, result, visitedStacks, 0));
+      recipe.layout().slots().values().forEach(input -> ingredient(input, result, visitedStacks, 0));
       for (final var output : recipe.outputs()) {
-        if (output instanceof RecipeOutput.Fixed fixed) add(fixed.rawDetails(), result);
+        if (output instanceof RecipeOutput.Fixed fixed) add(fixed.rawDetails(), result, visitedStacks);
         if (output instanceof RecipeOutput.Capability capability && capability.capability().equals("item"))
-          add(capability.rawDetails(), result);
+          add(capability.rawDetails(), result, visitedStacks);
       }
-      recipe.layout().machine().ifPresent(layout -> layout.groups().forEach(group -> group.slots().forEach(slot -> add(slot.rawJson(), result))));
+      recipe.layout().machine().ifPresent(layout -> layout.groups().forEach(group -> group.slots().forEach(slot -> add(slot.rawJson(), result, visitedStacks))));
     }
   }
 
-  private void ingredient(final IngredientDefinition input, final Set<ItemPreviewRequest> result, final int depth) {
+  private void ingredient(final IngredientDefinition input, final Set<ItemPreviewRequest> result,
+                          final Set<String> visitedStacks, final int depth) {
     if (depth > 16) return;
     switch (input) {
       case IngredientDefinition.Alternatives alternatives ->
-          alternatives.choices().forEach(child -> ingredient(child, result, depth + 1));
+          alternatives.choices().forEach(child -> ingredient(child, result, visitedStacks, depth + 1));
       case IngredientDefinition.Sized sized -> {
-        add(sized.rawJson(), result);
-        ingredient(sized.ingredient(), result, depth + 1);
+        add(sized.rawJson(), result, visitedStacks);
+        ingredient(sized.ingredient(), result, visitedStacks, depth + 1);
       }
-      case IngredientDefinition.Custom custom -> add(custom.rawJson(), result);
-      case IngredientDefinition.Unknown unknown -> add(unknown.rawJson(), result);
+      case IngredientDefinition.Custom custom -> add(custom.rawJson(), result, visitedStacks);
+      case IngredientDefinition.Unknown unknown -> add(unknown.rawJson(), result, visitedStacks);
       default -> {
       }
     }
   }
 
-  private void add(final String raw, final Set<ItemPreviewRequest> result) {
-    if (!raw.contains("\"nbt") && !raw.contains("\"components")) return;
+  private void add(final String raw, final Set<ItemPreviewRequest> result, final Set<String> visitedStacks) {
+    if ((!raw.contains("\"nbt") && !raw.contains("\"components")) || !visitedStacks.add(raw)) return;
     add(RecipeSlotContent.parseResult(raw), result);
   }
 

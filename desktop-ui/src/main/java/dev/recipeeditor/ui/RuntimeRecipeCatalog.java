@@ -34,6 +34,8 @@ final class RuntimeRecipeCatalog {
   private final dev.recipeeditor.integrations.api.ModdedRecipeAdapterRegistry modded = new dev.recipeeditor.integrations.ProjectRecipeAdapters().registry();
   private final GregTechRecipeVisualization gregTech = new GregTechRecipeVisualization();
   private final org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(RuntimeRecipeCatalog.class);
+  private java.lang.ref.WeakReference<RuntimeData.Snapshot> observedRoles = new java.lang.ref.WeakReference<>(null);
+  private RecipeViewerRoles cachedRoles = RecipeViewerRoles.EMPTY;
 
   record Catalog(RecipeIndex visible, RecipeIndex authorable, Map<ResourceLocation, RecipeMergeService.Entry> evidence,
                  Set<ResourceLocation> incompatible, Set<ResourceLocation> externalRuntimeIds,
@@ -49,6 +51,34 @@ final class RuntimeRecipeCatalog {
   Catalog prepare(final RecipeMergeService.Result merge, final RuntimeData.Snapshot snapshot, final TagIndex tags,
                   final RecipeValidator validator, final IntegrationContext integration, final RecipeChangeSet saved,
                   final RecipeIndex previousBases, final dev.recipeeditor.exporters.ExportWorkspace exports) {
+    try (var executor = java.util.concurrent.Executors.newSingleThreadExecutor(Thread.ofVirtual().name("recipe-viewer-roles").factory())) {
+      final var roles = executor.submit(() -> viewerRoles(snapshot));
+      try {
+        return prepare(merge, snapshot, tags, validator, integration, saved, previousBases, exports, roles);
+      } finally {
+        roles.cancel(true);
+      }
+    }
+  }
+
+  private synchronized RecipeViewerRoles viewerRoles(final RuntimeData.Snapshot snapshot) {
+    final var old = observedRoles.get();
+    if (old != null && old.snapshotId().equals(snapshot.snapshotId()) && old.recipes().equals(snapshot.recipes())
+        && old.tags().equals(snapshot.tags())) return cachedRoles;
+    final long started = System.nanoTime();
+    cachedRoles = RecipeViewerRoles.from(snapshot);
+    observedRoles = new java.lang.ref.WeakReference<>(snapshot);
+    logger.info("Runtime viewer role inference: worker={} recipes={} elapsedMs={}", Thread.currentThread().getName(),
+        snapshot.recipes().size(), millis(System.nanoTime() - started));
+    return cachedRoles;
+  }
+
+  private Catalog prepare(final RecipeMergeService.Result merge, final RuntimeData.Snapshot snapshot, final TagIndex tags,
+                  final RecipeValidator validator, final IntegrationContext integration, final RecipeChangeSet saved,
+                  final RecipeIndex previousBases, final dev.recipeeditor.exporters.ExportWorkspace exports,
+                  final java.util.concurrent.Future<RecipeViewerRoles> rolesTask) {
+    final long started = System.nanoTime();
+    long projectionNanos = 0, sourceNanos = 0, conditionNanos = 0;
     final var evidence = new LinkedHashMap<ResourceLocation, RecipeMergeService.Entry>();
     final var visible = new ArrayList<RecipeDefinition>();
     final var bases = new ArrayList<RecipeDefinition>();
@@ -87,6 +117,7 @@ final class RuntimeRecipeCatalog {
       final var observed = entry.runtime();
       if (!RecipeTypeDefinition.isRecipe(observed.type()) || !RecipeTypeDefinition.isRecipe(observed.serializer())) continue;
       evidence.put(entry.id(), entry);
+      long stage = System.nanoTime();
       final var state = observed.propertiesWithoutViewer();
       final String moddedPayload = verifiedModdedPayload(observed, integration);
       final var ae2Projection = ModdedRecipeSchema.neoForgeProjection(observed.serializer());
@@ -95,6 +126,8 @@ final class RuntimeRecipeCatalog {
       final var projected = specialized.or(() -> dynamicProjection(entry, observed, state, instance, validator, verifiedGt8));
       final String raw = projected.map(RecipeDefinition::rawJson).orElseGet(() ->
           moddedPayload.isEmpty() ? nativeBuilderPayload(observed) : moddedPayload);
+      projectionNanos += System.nanoTime() - stage;
+      stage = System.nanoTime();
       final var change = saved.changes().get(entry.id());
       if (change != null && change.type() == RecipeChangeType.CREATE && entry.staticDefinitions().isEmpty()
           && !raw.isEmpty() && !state.has("runtimeVariants")
@@ -115,11 +148,14 @@ final class RuntimeRecipeCatalog {
       final boolean singleStatic = entry.staticDefinitions().size() == 1 && !incompatible.contains(entry.id())
           && !state.has("runtimeVariants") && (specialized.isEmpty() && projected.isPresent()
             ? codecMatchesStatic(entry, state) : compatibleStatic(entry, observed, state));
+      sourceNanos += System.nanoTime() - stage;
       if (projected.isPresent()) {
         var verified = projected.get();
         if (singleStatic && prior.isEmpty()) {
           final var original = entry.staticDefinitions().getFirst();
+          final long conditionsStarted = System.nanoTime();
           final String retained = RecipeLoadConditions.preserve(original.rawJson(), verified.rawJson());
+          conditionNanos += System.nanoTime() - conditionsStarted;
           if (!retained.equals(verified.rawJson())) {
             verified = new RecipeDefinition(verified.id(), verified.type(), verified.inputs(), verified.outputs(),
                 verified.layout(), verified.properties(), verified.source(), retained, verified.status(), verified.diagnostics());
@@ -171,10 +207,33 @@ final class RuntimeRecipeCatalog {
     logger.info("Prepared runtime recipe catalog: Minecraft {}, loader {}, GTCEu {}, observed={}, authoring definitions={}, incompatible={}, machine types={}",
         snapshot.environment().minecraftVersion(), snapshot.environment().loader(), gtVersion, evidence.size(), bases.size(),
         incompatible.size(), presentation.size());
+    final long indexing = System.nanoTime();
     final var visibleIndex = new RecipeIndex(visible, tags);
-    return new Catalog(visibleIndex, new RecipeIndex(bases, tags), Collections.unmodifiableMap(evidence),
+    final var baseIndex = new RecipeIndex(bases, tags);
+    final long examples = System.nanoTime();
+    final var schemas = new DynamicRecipeSchemas().discover(visibleIndex, snapshot);
+    final long roles = System.nanoTime();
+    final RecipeViewerRoles viewerRoles;
+    try {
+      viewerRoles = rolesTask.get();
+    } catch (InterruptedException cancelled) {
+      Thread.currentThread().interrupt();
+      throw new java.util.concurrent.CancellationException("Runtime catalog cancelled");
+    } catch (java.util.concurrent.ExecutionException failed) {
+      throw new java.util.concurrent.CompletionException(failed.getCause());
+    }
+    final long done = System.nanoTime();
+    logger.info("Runtime recipe phases: worker={} recipes={} projectionsMs={} sourceChecksMs={} loadConditionsMs={} visualAndOtherMs={} indexesMs={} examplesMs={} viewerRoleWaitMs={}",
+        Thread.currentThread().getName(), evidence.size(), millis(projectionNanos), millis(sourceNanos), millis(conditionNanos),
+        millis(indexing - started - projectionNanos - sourceNanos - conditionNanos), millis(examples - indexing),
+        millis(roles - examples), millis(done - roles));
+    return new Catalog(visibleIndex, baseIndex, Collections.unmodifiableMap(evidence),
         Set.copyOf(incompatible), Set.copyOf(externalIds), snapshot.environment().minecraftVersion(), snapshot.snapshotId(), gtVersion,
-        new DynamicRecipeSchemas().discover(visibleIndex, snapshot), RecipeViewerRoles.from(snapshot));
+        schemas, viewerRoles);
+  }
+
+  private static long millis(final long nanos) {
+    return java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(nanos);
   }
 
   private String verifiedModdedPayload(final RuntimeData.Recipe observed, final IntegrationContext integration) {

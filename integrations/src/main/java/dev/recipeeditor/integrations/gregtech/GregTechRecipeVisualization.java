@@ -36,8 +36,8 @@ public final class GregTechRecipeVisualization {
     final var diagnostics = new ArrayList<ImportDiagnostic>();
     for (final String role : List.of("inputs", "outputs", "tickInputs", "tickOutputs")) {
       final var merged = new LinkedHashMap<String, JsonElement>();
-      object(payload.get(role)).ifPresent(roles -> roles.entrySet().forEach(e -> merged.put(e.getKey().replaceFirst("^gtceu:", ""), e.getValue())));
-      object(captured.get(role)).ifPresent(roles -> roles.entrySet().forEach(e -> merged.put(e.getKey().replaceFirst("^gtceu:", ""), e.getValue())));
+      object(payload.get(role)).ifPresent(roles -> roles.entrySet().forEach(e -> merged.put(capabilityName(e.getKey()), e.getValue())));
+      object(captured.get(role)).ifPresent(roles -> roles.entrySet().forEach(e -> merged.put(capabilityName(e.getKey()), e.getValue())));
       for (final var cap : merged.entrySet()) {
         if (!cap.getValue().isJsonArray()) continue;
         final String capability = cap.getKey();
@@ -66,7 +66,8 @@ public final class GregTechRecipeVisualization {
             final var circle = fluid ? OptionalInt.empty() : circuit(sized ? value.getAsJsonObject().get("ingredient") : value);
             final var json = circle.isPresent() ? circuitPreview(circle.getAsInt(), sized && !value.getAsJsonObject().has("type"))
                 : slot(value, fluid, 0);
-            final var typed = RecipeSlotContent.parse(json.toString());
+            final String slotJson = json.toString();
+            final var typed = RecipeSlotContent.parse(slotJson);
             if (typed.state() == RecipeSlotState.UNKNOWN || typed.state() == RecipeSlotState.INVALID) {
               throw new IllegalArgumentException("Unresolved slot");
             }
@@ -74,7 +75,7 @@ public final class GregTechRecipeVisualization {
             final var chance = chance(content, input, presentation.defaultChanceScale());
             final String annotation = (circle.isPresent() ? "Integrated Circuit · Configuration " + circle.getAsInt() : "")
                 + (chance.description().isEmpty() ? "" : "\n" + chance.description());
-            slots.add(new Slot(fluid ? SlotKind.FLUID : SlotKind.ITEM, label, json.toString(), index - 1, annotation,
+            slots.add(new Slot(fluid ? SlotKind.FLUID : SlotKind.ITEM, label, slotJson, index - 1, annotation,
                 circle.isPresent() ? Integer.toString(circle.getAsInt()) : "",
                 chance.badge()));
             final var ingredient = switch (typed.kind()) {
@@ -145,6 +146,10 @@ public final class GregTechRecipeVisualization {
 
   private void note(final List<ImportDiagnostic> diagnostics, final RecipeSource source, final String message) {
     diagnostics.add(new ImportDiagnostic(ScanStatus.WARNING, source.internalPath(), message));
+  }
+
+  private static String capabilityName(final String key) {
+    return key.startsWith("gtceu:") ? key.substring("gtceu:".length()) : key;
   }
 
   private OptionalInt circuit(final JsonElement value) {
