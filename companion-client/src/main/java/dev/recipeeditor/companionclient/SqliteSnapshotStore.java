@@ -22,7 +22,7 @@ import java.util.function.Function;
 public final class SqliteSnapshotStore {
   private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(SqliteSnapshotStore.class);
   private static final int APPLICATION_ID = 0x4d524553; // MRES
-  private static final int SCHEMA_VERSION = 1;
+  private static final int SCHEMA_VERSION = 2;
   private static final long MAX_BYTES = 256L * 1024 * 1024;
   private static final List<String> DATASETS = List.of("registry", "tags", "recipes", "mods", "materials");
   private static final com.google.gson.Gson JSON = ProtocolCodec.GSON.newBuilder().serializeNulls().create();
@@ -76,7 +76,7 @@ public final class SqliteSnapshotStore {
       if (!Files.isRegularFile(file)) return Optional.empty();
       try (var connection = connect(file, true); var statement = connection.createStatement()) {
         if (pragma(connection, "application_id") != APPLICATION_ID
-            || pragma(connection, "user_version") != SCHEMA_VERSION) return Optional.empty();
+            || !supportedSchema(pragma(connection, "user_version"))) return Optional.empty();
         try (var result = statement.executeQuery("SELECT environment FROM snapshots ORDER BY generation DESC LIMIT 1")) {
           return result.next()
               ? Optional.of(decode(result.getString(1), Environment.class, ProtocolCodec.MAX_FRAME_BYTES))
@@ -109,7 +109,12 @@ public final class SqliteSnapshotStore {
     long opened, written, committed;
     try (var connection = connect(file, false)) {
       if (pragma(connection, "application_id") != 0 || pragma(connection, "user_version") != 0) verifySchema(connection);
-      else verifyEmptyDatabase(connection);
+      else {
+        verifyEmptyDatabase(connection);
+        try (var statement = connection.createStatement()) {
+          statement.execute("PRAGMA page_size=8192");
+        }
+      }
       try (var statement = connection.createStatement(); var mode = statement.executeQuery("PRAGMA journal_mode=WAL")) {
         if (!mode.next() || !"wal".equalsIgnoreCase(mode.getString(1))) throw new IOException("Could not enable SQLite WAL");
       }
@@ -122,6 +127,12 @@ public final class SqliteSnapshotStore {
         initialize(connection);
         verifySchema(connection);
         try (var statement = connection.createStatement()) {
+          statement.executeUpdate("""
+              CREATE TABLE IF NOT EXISTS snapshot_payloads (
+                digest BLOB PRIMARY KEY, payload BLOB NOT NULL
+              ) WITHOUT ROWID
+              """);
+          statement.executeUpdate("PRAGMA user_version = " + SCHEMA_VERSION);
           statement.executeUpdate("""
               CREATE TABLE IF NOT EXISTS recipe_types (
                 generation INTEGER NOT NULL REFERENCES snapshots(generation),
@@ -140,16 +151,18 @@ public final class SqliteSnapshotStore {
         final long generation;
         if (base == null) {
           generation = insertMetadata(connection, fingerprint, snapshot);
-          writeRows(connection, "registry", generation, snapshot.registries(), row -> row.kind() + ":" + row.id(), budget);
-          writeRows(connection, "tags", generation, snapshot.tags(), row -> row.kind() + ":" + row.id(), budget);
-          writeRows(connection, "recipes", generation, snapshot.recipes(), Recipe::id, budget);
-          writeRows(connection, "mods", generation, snapshot.mods(), Mod::id, budget);
-          writeRows(connection, "materials", generation, snapshot.materials(), Material::id, budget);
+          try (var payloads = new PayloadWriter(connection, budget)) {
+            writeRows(connection, "registry", generation, snapshot.registries(), row -> row.kind() + ":" + row.id(), budget, payloads);
+            writeRows(connection, "tags", generation, snapshot.tags(), row -> row.kind() + ":" + row.id(), budget, payloads);
+            writeRows(connection, "recipes", generation, snapshot.recipes(), Recipe::id, budget, payloads);
+            writeRows(connection, "mods", generation, snapshot.mods(), Mod::id, budget, payloads);
+            writeRows(connection, "materials", generation, snapshot.materials(), Material::id, budget, payloads);
+          }
         } else {
           generation = updateViewerRows(connection, fingerprint, base, snapshot, budget);
         }
         writeRows(connection, "recipe_types", generation, new RecipeTypeRegistry().discover(snapshot),
-            RecipeTypeRegistry.Descriptor::type, budget);
+            RecipeTypeRegistry.Descriptor::type, budget, null);
         written = System.nanoTime();
         connection.commit();
         committed = System.nanoTime();
@@ -164,8 +177,8 @@ public final class SqliteSnapshotStore {
     } catch (SQLException | RuntimeException failure) {
       throw new IOException("Could not save runtime snapshot database", failure);
     }
-    LOG.info("SQLite runtime save: stage={} journal=WAL synchronous=NORMAL transactions=1 rows={} batches={} payloadBytes={} compressedViewerBytes={} dbBytes={} openMs={} writeMs={} commitMs={} closeMs={}",
-        base == null ? "base" : "viewer", budget.rows, budget.batches, budget.total, budget.stored, Files.size(file),
+    LOG.info("SQLite runtime save: stage={} journal=WAL synchronous=NORMAL transactions=1 rows={} batches={} payloadBytes={} compressedBaseBytes={} reusedPayloads={} compressedViewerBytes={} dbBytes={} openMs={} writeMs={} commitMs={} closeMs={}",
+        base == null ? "base" : "viewer", budget.rows, budget.batches, budget.total, budget.compressed, budget.reused, budget.stored, Files.size(file),
         millis(opened - started), millis(written - opened), millis(committed - written), millis(System.nanoTime() - committed));
   }
 
@@ -381,9 +394,13 @@ public final class SqliteSnapshotStore {
 
   private void verifySchema(final Connection connection) throws SQLException, IOException {
     if (pragma(connection, "application_id") != APPLICATION_ID
-        || pragma(connection, "user_version") != SCHEMA_VERSION) {
+        || !supportedSchema(pragma(connection, "user_version"))) {
       throw new IncompatibleSchema("Unrecognized runtime database or unsupported schema version");
     }
+  }
+
+  private static boolean supportedSchema(final int version) {
+    return version == 1 || version == SCHEMA_VERSION;
   }
 
   private int pragma(final Connection connection, final String name) throws SQLException {
@@ -426,16 +443,19 @@ public final class SqliteSnapshotStore {
   }
 
   private <T> void writeRows(final Connection connection, final String table, final long generation,
-                             final List<T> rows, final Function<T, String> key, final Budget budget) throws SQLException, IOException {
+                             final List<T> rows, final Function<T, String> key, final Budget budget, final PayloadWriter payloads)
+      throws SQLException, IOException {
     try (var statement = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?, ?)")) {
       for (int index = 0; index < rows.size(); index++) {
         final T row = rows.get(index);
         final String json = JSON.toJson(row);
-        budget.add(json);
+        final byte[] raw = json.getBytes(StandardCharsets.UTF_8);
+        budget.add(raw.length);
         statement.setLong(1, generation);
         statement.setInt(2, index);
         statement.setString(3, key.apply(row));
-        statement.setString(4, json);
+        if (payloads == null) statement.setString(4, json);
+        else statement.setBytes(4, payloads.reference(raw));
         statement.addBatch();
         if ((index + 1) % 256 == 0) executeBatch(statement, budget);
       }
@@ -457,16 +477,30 @@ public final class SqliteSnapshotStore {
                                final Class<T> type, final int limit, final int expectedCount, final Budget budget) throws SQLException, IOException {
     if (expectedCount < 0 || expectedCount > limit) throw new IOException("Invalid row count in " + table);
     final var rows = new ArrayList<T>(expectedCount);
-    try (var statement = connection.prepareStatement(
-        "SELECT ordinal, payload FROM " + table + " WHERE generation = ? ORDER BY ordinal")) {
+    final boolean references = pragma(connection, "user_version") >= SCHEMA_VERSION;
+    final var digest = references ? payloadDigest() : null;
+    final String sql = references
+        ? "SELECT r.ordinal, r.payload, p.payload, typeof(r.payload) FROM " + table
+            + " r LEFT JOIN snapshot_payloads p ON p.digest = r.payload WHERE r.generation = ? ORDER BY r.ordinal"
+        : "SELECT ordinal, payload FROM " + table + " WHERE generation = ? ORDER BY ordinal";
+    try (var statement = connection.prepareStatement(sql)) {
       statement.setLong(1, generation);
       try (var result = statement.executeQuery()) {
         while (result.next()) {
           if (rows.size() >= expectedCount || result.getInt(1) != rows.size()) {
             throw new IOException("Invalid record sequence in " + table);
           }
-          final byte[] json = result.getString(2).getBytes(StandardCharsets.UTF_8);
+          final byte[] json;
+          if (references && "blob".equals(result.getString(4))) {
+            final var packed = result.getBytes(3);
+            if (packed == null) throw new IOException("Missing shared runtime payload in " + table);
+            try (var in = new java.util.zip.InflaterInputStream(new java.io.ByteArrayInputStream(packed))) {
+              json = in.readNBytes(ProtocolCodec.MAX_RECORD_BYTES + 1);
+            }
+          } else json = result.getString(2).getBytes(StandardCharsets.UTF_8);
           budget.add(json.length);
+          if (references && "blob".equals(result.getString(4)) && !Arrays.equals(result.getBytes(2), digest.digest(json)))
+            throw new IOException("Shared runtime payload checksum mismatch in " + table);
           rows.add(decode(json, type, ProtocolCodec.MAX_RECORD_BYTES));
         }
       }
@@ -496,6 +530,7 @@ public final class SqliteSnapshotStore {
   private static final class Budget {
     private long total;
     private long stored;
+    private long compressed, reused;
     private int rows, batches;
 
     void add(final String json) throws IOException {
@@ -507,6 +542,68 @@ public final class SqliteSnapshotStore {
       if (bytes > ProtocolCodec.MAX_RECORD_BYTES || total > MAX_BYTES) {
         throw new IOException("Snapshot record or total byte limit exceeded");
       }
+    }
+  }
+
+  private static final class PayloadWriter implements AutoCloseable {
+    private final java.sql.PreparedStatement insert;
+    private final Set<java.nio.ByteBuffer> hashes = new HashSet<>();
+    private final java.security.MessageDigest digest;
+    private final java.util.zip.Deflater compressor;
+    private final java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+    private final byte[] buffer = new byte[8192];
+    private final Budget budget;
+    private int pending;
+
+    PayloadWriter(final Connection connection, final Budget budget) throws SQLException {
+      this.budget = budget;
+      digest = payloadDigest();
+      try (var statement = connection.createStatement(); var rows = statement.executeQuery("SELECT digest FROM snapshot_payloads")) {
+        while (rows.next()) hashes.add(java.nio.ByteBuffer.wrap(rows.getBytes(1)));
+      }
+      insert = connection.prepareStatement("INSERT INTO snapshot_payloads VALUES (?, ?)");
+      compressor = new java.util.zip.Deflater(java.util.zip.Deflater.BEST_SPEED);
+    }
+
+    byte[] reference(final byte[] raw) throws SQLException, IOException {
+      final byte[] key = digest.digest(raw);
+      if (hashes.add(java.nio.ByteBuffer.wrap(key))) {
+        bytes.reset();
+        compressor.reset();
+        compressor.setInput(raw);
+        compressor.finish();
+        while (!compressor.finished()) {
+          bytes.write(buffer, 0, compressor.deflate(buffer));
+        }
+        budget.compressed += bytes.size();
+        insert.setBytes(1, key);
+        insert.setBytes(2, bytes.toByteArray());
+        insert.addBatch();
+        if (++pending == 256) flush();
+      } else budget.reused++;
+      return key;
+    }
+
+    private void flush() throws SQLException {
+      insert.executeBatch();
+      pending = 0;
+    }
+
+    @Override
+    public void close() throws SQLException {
+      try (insert) {
+        if (pending != 0) flush();
+      } finally {
+        compressor.end();
+      }
+    }
+  }
+
+  private static java.security.MessageDigest payloadDigest() {
+    try {
+      return java.security.MessageDigest.getInstance("SHA-256");
+    } catch (java.security.NoSuchAlgorithmException impossible) {
+      throw new AssertionError(impossible);
     }
   }
 

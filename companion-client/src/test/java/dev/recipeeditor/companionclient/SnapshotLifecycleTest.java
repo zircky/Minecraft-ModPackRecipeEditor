@@ -81,6 +81,22 @@ final class SnapshotLifecycleTest {
   }
 
   @Test
+  void identicalBaseRowsShareCompressedPayloadsAcrossGenerations() throws Exception {
+    final var fingerprint = ModpackFingerprint.calculate(SnapshotFingerprintTest.pack(root));
+    final var store = new SqliteSnapshotStore(root.resolve("cache"));
+    store.save(fingerprint, new RuntimeFixtures().snapshot(root, "session", 1));
+    final var next = new RuntimeFixtures().snapshot(root, "session", 2);
+    store.save(fingerprint, next);
+    try (var db = DriverManager.getConnection("jdbc:sqlite:" + store.database(fingerprint));
+         var statement = db.createStatement(); var result = statement.executeQuery("SELECT COUNT(*), COUNT(DISTINCT payload) FROM recipes")) {
+      result.next();
+      assertEquals(2, result.getInt(1));
+      assertEquals(1, result.getInt(2));
+    }
+    assertEquals(next, store.loadLatest(fingerprint).orElseThrow());
+  }
+
+  @Test
   void failedWriteAndPartialSnapshotPreserveTheLastCompleteGeneration() throws Exception {
     final var fingerprint = ModpackFingerprint.calculate(SnapshotFingerprintTest.pack(root));
     final var store = new SqliteSnapshotStore(root.resolve("cache"));
