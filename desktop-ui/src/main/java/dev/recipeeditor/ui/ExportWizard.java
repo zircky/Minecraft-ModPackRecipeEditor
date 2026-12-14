@@ -128,6 +128,7 @@ public final class ExportWizard {
   private final Label destination = new Label();
   private final Button resolveSource = new Button("Resolve source conflict");
   private Map<ResourceLocation, SourceConflict> sourceConflicts = Map.of();
+  private Map<String, String> generatedRecipeWarnings = Map.of();
   private Consumer<ResourceLocation> reviewSource = id -> {
   };
 
@@ -379,6 +380,13 @@ public final class ExportWizard {
     sourceConflicts = conflicts.stream().collect(Collectors.toUnmodifiableMap(SourceConflict::recipeId, value -> value));
     reviewSource = review;
     showTarget();
+  }
+
+  void generatedRecipeWarnings(final List<dev.recipeeditor.companionprotocol.RuntimeData.Recipe> recipes) {
+    final var warnings = new java.util.HashMap<String, String>();
+    for (final var recipe : recipes)
+      GregTechConcreteRecipeWarning.describe(recipe).ifPresent(message -> warnings.put(recipe.id(), message));
+    generatedRecipeWarnings = Map.copyOf(warnings);
   }
 
   private ResourceLocation selectedConflict() {
@@ -1315,7 +1323,10 @@ public final class ExportWizard {
         .collect(Collectors.joining("\n"));
     final String sourceDetails = plan.recipes().stream().map(row -> sourceConflicts.get(row.change().id()))
         .filter(Objects::nonNull).map(conflict -> conflict.recipeId() + " · " + conflict.kind() + " · " + conflict.message()).collect(Collectors.joining("\n"));
-    diagnostics.setText((sourceDetails.isEmpty() ? "" : sourceDetails + "\n\n") + (unresolved.isEmpty() ? "" : unresolved + "\n\n") + describe(plan.diagnostics())
+    final var generated = plan.recipes().stream().map(row -> row.change().id().toString()).distinct()
+        .filter(generatedRecipeWarnings::containsKey).map(id -> id + " · " + generatedRecipeWarnings.get(id)).toList();
+    diagnostics.setText((generated.isEmpty() ? "" : String.join("\n", generated) + "\n\n")
+        + (sourceDetails.isEmpty() ? "" : sourceDetails + "\n\n") + (unresolved.isEmpty() ? "" : unresolved + "\n\n") + describe(plan.diagnostics())
         + "\n\nValidated paths:\n" + String.join("\n", plan.expectedHashes().keySet()) + "\n\nRemovals:\n" + plan.obsoleteFiles());
     final long blockedCount = plan.recipes().stream().filter(row -> recipeBlocked(row)
         || row.targetFiles().stream().anyMatch(conflictedTargets::contains)).count();
@@ -1337,6 +1348,7 @@ public final class ExportWizard {
         ? " · GENERATED — DEPENDENCY REQUIRED" : "")
         + (configurationErrors == 0 ? "" : " · " + configurationErrors + " configuration error(s)")
         + (loadOrderWarnings == 0 ? "" : " · " + loadOrderWarnings + " recipe load-order warning(s) · See Diagnostics")
+        + (generated.isEmpty() ? "" : " · " + generated.size() + " GregTech generated recipe warning(s) · See Diagnostics")
         + (plan.valid() ? " · Review generated files before Export." : errors.isEmpty() ? "" : "\n"
         + errors.stream().map(ExportDiagnostic::message).distinct().limit(4).collect(Collectors.joining("\n• ", "• ", ""))));
     if (manual) tabs.getSelectionModel().select(1);

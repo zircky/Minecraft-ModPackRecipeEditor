@@ -1925,6 +1925,11 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final String quantity = gregTech ? presentation.previewOutput().map(out -> out.kind() == dev.recipeeditor.registry.ResourceKind.FLUID
         ? " · " + out.amount() + " mB" : " · ×" + out.amount()).orElse("") : "";
     viewer.getChildren().addAll(label(presentation.name() + quantity), machineName, label("Recipe ID: " + recipe.id()), label("Recipe status: " + parseStatus(recipe) + " · " + editor.status(recipe.id()) + (editor.hasConflict(recipe.id()) ? " · SOURCE CONFLICT" : "")));
+    if (observed != null) GregTechConcreteRecipeWarning.describe(observed.runtime()).ifPresent(message -> {
+      final var warning = label(message);
+      warning.setWrapText(true);
+      viewer.getChildren().add(warning);
+    });
     final boolean chanceInSlots = viewed.layout().machine().stream().flatMap(layout -> layout.groups().stream())
         .filter(group -> group.direction() == RecipeMachineLayout.Direction.OUTPUT)
         .flatMap(group -> group.slots().stream()).anyMatch(slot -> !slot.chanceOverlay().isBlank());

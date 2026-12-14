@@ -959,6 +959,7 @@ public final class MainWindow {
         final var wizard = new ExportWizard(stage, exports, pack, current.authoringBases(), saved, file, blocked,
             (ExportWorkspace) loaded[1], selected == null ? Set.of() : Set.of(selected.id()), format, copies, openDirectory, inputs.getValue());
         wizard.unverifiedValidation(runtime::recipeValidationAvailable, runtime::validateRecipeForExport);
+        runtime.gregTechSnapshot().ifPresent(snapshot -> wizard.generatedRecipeWarnings(snapshot.recipes()));
         wizard.runtimeVerification(() -> runtime.collectForExportVerification(pack.gameDirectory()));
         wizard.sourceConflicts(current.conflicts(), id -> {
           if (recipes != null && recipes.reviewConflict(id, stage)) openExport(selected, format);
