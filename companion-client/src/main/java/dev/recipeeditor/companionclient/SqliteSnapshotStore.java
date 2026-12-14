@@ -4,16 +4,21 @@ import dev.recipeeditor.companionprotocol.ProtocolCodec;
 import dev.recipeeditor.companionprotocol.RuntimeData.*;
 
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.*;
 import java.util.function.Function;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /**
  * Stores complete runtime generations. Viewer evidence can be attached to the latest generation
@@ -28,9 +33,17 @@ public final class SqliteSnapshotStore {
   private static final com.google.gson.Gson JSON = ProtocolCodec.GSON.newBuilder().serializeNulls().create();
   private static final com.google.gson.Gson BASE_JSON = JSON.newBuilder().registerTypeAdapterFactory(new SortedMaps()).create();
   private final Path cache;
+  private final BooleanSupplier keepMigrationBackup;
+  private final Consumer<String> cacheNotice;
 
   public SqliteSnapshotStore(final Path cache) {
+    this(cache, () -> true, ignored -> {});
+  }
+
+  public SqliteSnapshotStore(final Path cache, final BooleanSupplier keepMigrationBackup, final Consumer<String> cacheNotice) {
     this.cache = cache.toAbsolutePath().normalize();
+    this.keepMigrationBackup = Objects.requireNonNull(keepMigrationBackup);
+    this.cacheNotice = Objects.requireNonNull(cacheNotice);
   }
 
   public Path database(final ModpackFingerprint fingerprint) {
@@ -107,9 +120,14 @@ public final class SqliteSnapshotStore {
     Files.createDirectories(file.getParent());
     final long started = System.nanoTime();
     final var budget = new Budget();
+    final boolean keepBackup = keepMigrationBackup.getAsBoolean();
+    Path backup = null;
+    long generation;
+    String synchronous;
     long opened, written, committed;
     try (var connection = connect(file, false)) {
-      if (pragma(connection, "application_id") != 0 || pragma(connection, "user_version") != 0) verifySchema(connection);
+      final int existingVersion = pragma(connection, "user_version");
+      if (pragma(connection, "application_id") != 0 || existingVersion != 0) verifySchema(connection);
       else {
         verifyEmptyDatabase(connection);
         try (var statement = connection.createStatement()) {
@@ -119,12 +137,14 @@ public final class SqliteSnapshotStore {
       try (var statement = connection.createStatement(); var mode = statement.executeQuery("PRAGMA journal_mode=WAL")) {
         if (!mode.next() || !"wal".equalsIgnoreCase(mode.getString(1))) throw new IOException("Could not enable SQLite WAL");
       }
+      synchronous = existingVersion < SCHEMA_VERSION ? "FULL" : "NORMAL";
       try (var statement = connection.createStatement()) {
-        statement.execute("PRAGMA synchronous=NORMAL");
+        statement.execute("PRAGMA synchronous=" + synchronous);
       }
       opened = System.nanoTime();
       connection.setAutoCommit(false);
       try {
+        if (pragma(connection, "user_version") == 1) backup = backUpSchemaOne(file);
         initialize(connection);
         verifySchema(connection);
         try (var statement = connection.createStatement()) {
@@ -149,7 +169,6 @@ public final class SqliteSnapshotStore {
               ) WITHOUT ROWID
               """);
         }
-        final long generation;
         if (base == null) {
           generation = insertMetadata(connection, fingerprint, snapshot);
           try (var payloads = new PayloadWriter(connection, budget)) {
@@ -175,12 +194,115 @@ public final class SqliteSnapshotStore {
         }
         throw failure;
       }
-    } catch (SQLException | RuntimeException failure) {
+    } catch (SQLException | IOException | RuntimeException failure) {
+      if (backup != null) notice("Cache upgrade did not finish. Schema 1 backup kept at " + backup);
+      if (failure instanceof IOException io) throw io;
       throw new IOException("Could not save runtime snapshot database", failure);
     }
-    LOG.info("SQLite runtime save: stage={} journal=WAL synchronous=NORMAL transactions=1 rows={} batches={} payloadBytes={} compressedBaseBytes={} reusedPayloads={} compressedViewerBytes={} dbBytes={} openMs={} writeMs={} commitMs={} closeMs={}",
-        base == null ? "base" : "viewer", budget.rows, budget.batches, budget.total, budget.compressed, budget.reused, budget.stored, Files.size(file),
+    if (backup != null) finishMigration(file, backup, generation, snapshot.snapshotId(), keepBackup);
+    LOG.info("SQLite runtime save: stage={} journal=WAL synchronous={} transactions=1 rows={} batches={} payloadBytes={} compressedBaseBytes={} reusedPayloads={} compressedViewerBytes={} dbBytes={} openMs={} writeMs={} commitMs={} closeMs={}",
+        base == null ? "base" : "viewer", synchronous, budget.rows, budget.batches, budget.total, budget.compressed, budget.reused, budget.stored, Files.size(file),
         millis(opened - started), millis(written - opened), millis(committed - written), millis(System.nanoTime() - committed));
+  }
+
+  private Path backUpSchemaOne(final Path file) throws IOException, SQLException {
+    notice("Backing up the schema 1 runtime cache before upgrade…");
+    final String stamp = java.time.format.DateTimeFormatter.ofPattern("uuuuMMdd-HHmmss")
+        .withZone(java.time.ZoneOffset.UTC).format(java.time.Instant.now());
+    final Path temporary = Files.createTempFile(file.getParent(), "snapshot.schema1-" + stamp + "-", ".partial");
+    final Path backup = temporary.resolveSibling(temporary.getFileName().toString().replaceFirst("\\.partial$", ".backup.db"));
+    try {
+      // The writer already holds the IMMEDIATE transaction, before changing any pages.
+      // A separate reader copies the last committed state, including pages still in WAL.
+      try (var reader = connect(file, true); var copy = reader.prepareStatement("VACUUM INTO ?")) {
+        copy.setString(1, temporary.toString());
+        copy.execute();
+      }
+      try (var copied = connect(temporary, true)) {
+        verify(copied);
+        if (pragma(copied, "user_version") != 1) throw new IOException("Expected a schema 1 backup");
+      }
+      try (var fileChannel = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
+        fileChannel.force(true);
+      }
+      Files.move(temporary, backup, StandardCopyOption.ATOMIC_MOVE);
+    } catch (IOException | SQLException failure) {
+      notice("Schema 1 backup could not be created. The cache upgrade was stopped.");
+      throw failure;
+    } finally {
+      Files.deleteIfExists(temporary);
+    }
+    notice("Schema 1 backup created at " + backup);
+    return backup;
+  }
+
+  private void finishMigration(final Path file, final Path backup, final long generation, final String snapshotId,
+                               final boolean keepBackup) {
+    try (var reader = connect(file, true);
+         var row = reader.prepareStatement("SELECT 1 FROM snapshots WHERE generation = ? AND snapshot_id = ?")) {
+      verify(reader);
+      row.setLong(1, generation);
+      row.setString(2, snapshotId);
+      try (var published = row.executeQuery()) {
+        if (!published.next() || pragma(reader, "user_version") != SCHEMA_VERSION)
+          throw new IOException("Could not verify the committed schema 2 generation");
+      }
+    } catch (SQLException | IOException failure) {
+      LOG.warn("Could not verify cache upgrade; backup retained: {}", backup, failure);
+      notice("Cache upgrade verification failed. Schema 1 backup kept at " + backup);
+      return;
+    }
+    if (!keepBackup) {
+      try {
+        Files.delete(backup);
+        notice("Cache upgraded to schema 2 and verified. The backup was removed per the retention setting.");
+        return;
+      } catch (IOException failure) {
+        LOG.warn("Could not remove cache backup {}", backup, failure);
+      }
+    }
+    notice("Cache upgraded to schema 2 and verified. Schema 1 backup kept at " + backup);
+  }
+
+  private void notice(final String message) {
+    LOG.info(message);
+    try {
+      cacheNotice.accept(message);
+    } catch (RuntimeException failure) {
+      LOG.debug("Could not show runtime cache notice", failure);
+    }
+  }
+
+  public record Space(long databaseBytes, long reclaimableBytes) {}
+
+  public Space space(final ModpackFingerprint fingerprint) throws IOException {
+    final Path file = database(fingerprint);
+    checkPath(file);
+    try (var reader = connect(file, true)) {
+      reader.setAutoCommit(false);
+      verifySchema(reader);
+      final long pageSize = pragma(reader, "page_size");
+      return new Space(pageSize * pragma(reader, "page_count"), pageSize * pragma(reader, "freelist_count"));
+    } catch (SQLException failure) {
+      throw new IOException("Could not estimate runtime cache space", failure);
+    }
+  }
+
+  /** On-demand compaction. Preserves the schema and all saved generations. */
+  public void optimize(final ModpackFingerprint fingerprint) throws IOException {
+    final Path file = database(fingerprint);
+    checkPath(file);
+    if (!Files.isRegularFile(file)) throw new IOException("The runtime cache no longer exists.");
+    notice("Optimizing runtime cache…");
+    try (var connection = connect(file, false); var command = connection.createStatement()) {
+      verify(connection);
+      command.execute("VACUUM");
+      command.execute("PRAGMA wal_checkpoint(TRUNCATE)");
+      notice("Checking optimized runtime cache…");
+      verify(connection);
+    } catch (SQLException failure) {
+      throw new IOException("Could not optimize runtime cache", failure);
+    }
   }
 
   private static long millis(final long nanos) {
@@ -259,6 +381,7 @@ public final class SqliteSnapshotStore {
     checkPath(file);
     if (Files.notExists(file)) return new RecipeTypeRegistry().discover(snapshot);
     try (var connection = connect(file, true)) {
+      verifySchema(connection);
       final var rows = new ArrayList<RecipeTypeRegistry.Descriptor>();
       try (var statement = connection.prepareStatement("""
           SELECT rt.payload FROM recipe_types rt
@@ -394,10 +517,12 @@ public final class SqliteSnapshotStore {
   }
 
   private void verifySchema(final Connection connection) throws SQLException, IOException {
-    if (pragma(connection, "application_id") != APPLICATION_ID
-        || !supportedSchema(pragma(connection, "user_version"))) {
-      throw new IncompatibleSchema("Unrecognized runtime database or unsupported schema version");
-    }
+    if (pragma(connection, "application_id") != APPLICATION_ID)
+      throw new IncompatibleSchema("This SQLite file is not a runtime cache.");
+    final int version = pragma(connection, "user_version");
+    if (!supportedSchema(version))
+      throw new IncompatibleSchema("Runtime cache schema " + version + " is incompatible with this application (supports 1–"
+          + SCHEMA_VERSION + "). Open it with a compatible version or choose a different cache directory.");
   }
 
   private static boolean supportedSchema(final int version) {

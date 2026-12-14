@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 public final class RuntimeIntegrationView extends BorderPane implements AutoCloseable {
   private final org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(RuntimeIntegrationView.class);
@@ -67,7 +68,15 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   private final TableView<RuntimeData.Registry> registries = new TableView<>();
   private final Label previewAvailability = new Label();
   private final Label snapshotStatus = new Label("Snapshot: NOT_AVAILABLE");
-  private final SqliteSnapshotStore store = new SqliteSnapshotStore(ApplicationDirectories.current().cache());
+  private static final String KEEP_CACHE_BACKUPS = "keepRuntimeCacheUpgradeBackups";
+  private final Label cacheMaintenance = new Label();
+  private final Button optimizeCache = new Button("Optimize cache");
+  private final CheckBox keepCacheBackups = new CheckBox("Keep schema upgrade backups");
+  private final SqliteSnapshotStore store = new SqliteSnapshotStore(ApplicationDirectories.current().cache(),
+      () -> previewPreferences.getBoolean(KEEP_CACHE_BACKUPS, true),
+      message -> Platform.runLater(() -> {
+        if (!this.closed) cacheMaintenance.setText(message);
+      }));
   private final SnapshotLifecycle lifecycle = new SnapshotLifecycle(store);
   private final RecipeTypeCatalogView recipeTypes = new RecipeTypeCatalogView();
   private final TableView<RecipeViewerCoverage.Row> viewerCoverage = new TableView<>();
@@ -197,6 +206,14 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     progress.setMaxWidth(Double.MAX_VALUE);
     diagnostics.setEditable(false);
     offline.setOnAction(event -> openCached());
+    optimizeCache.setOnAction(event -> optimizeCache());
+    keepCacheBackups.setSelected(previewPreferences.getBoolean(KEEP_CACHE_BACKUPS, true));
+    keepCacheBackups.selectedProperty().addListener((ignored, previous, selected) ->
+        previewPreferences.putBoolean(KEEP_CACHE_BACKUPS, selected));
+    keepCacheBackups.setTooltip(new Tooltip("Keep the timestamped backup after a verified schema upgrade. Failed upgrades always retain the backup."));
+    cacheMaintenance.setWrapText(true);
+    cacheMaintenance.setManaged(false);
+    cacheMaintenance.textProperty().addListener((ignored, previous, text) -> cacheMaintenance.setManaged(!text.isBlank()));
     refreshGregTech.setOnAction(event -> refreshGregTech());
     companionRefresh.setCycleCount(javafx.animation.Animation.INDEFINITE);
     companionRefresh.getKeyFrames().add(new javafx.animation.KeyFrame(javafx.util.Duration.seconds(3),
@@ -205,11 +222,11 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     sceneProperty().addListener((obs, before, scene) -> monitorInstallation());
     installCompanion.setOnAction(event -> installBundledCompanion());
     remoteCompanion.setOnAction(event -> downloadCompanion());
-    final var actions = new FlowPane(installCompanion, connect, disconnect, sync, retryViewer, refreshGregTech, cancel, load, offline, view);
+    final var actions = new FlowPane(installCompanion, connect, disconnect, sync, retryViewer, refreshGregTech, cancel, load, offline, view, optimizeCache, keepCacheBackups);
     actions.getStyleClass().add("filter-row");
     final var top = new VBox(new Label("Runtime connection · read only / localhost"), bundledCompanion,
         new HBox(8, remoteVersion, fetchReleases, remoteCompanion), new HBox(10, session, browse),
-        status, snapshotStatus, previewAvailability, environment, actions, collectionStage, progress, counts, lastSync);
+        status, snapshotStatus, previewAvailability, environment, actions, cacheMaintenance, collectionStage, progress, counts, lastSync);
     top.getStyleClass().add("view-header");
     setTop(top);
     snapshotStatus.setWrapText(true);
@@ -1320,6 +1337,66 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
       addDiagnostic("Open the matching project and wait for its snapshot to finish merging to browse recipes.");
   }
 
+  private boolean hasOpenedCache() {
+    return snapshotFile != null && snapshotFile.getFileName().toString().equals("snapshot.db")
+        && snapshotFile.getParent() != null && snapshotFile.getParent().getFileName().toString().matches("[0-9a-f]{64}");
+  }
+
+  private void optimizeCache() {
+    if (busy || collecting || !hasOpenedCache()) return;
+    final var key = new ModpackFingerprint(snapshotFile.getParent().getFileName().toString());
+    if (!store.database(key).equals(snapshotFile.toAbsolutePath().normalize())) return;
+    busy(true);
+    progress.setProgress(-1);
+    cacheMaintenance.setText("Estimating reclaimable cache space…");
+    cacheOperation(() -> store.space(key), before -> {
+      final var review = new UiTheme().apply(new Alert(Alert.AlertType.CONFIRMATION,
+          "Current database: " + mib(before.databaseBytes()) + ". Estimated free pages: " + mib(before.reclaimableBytes())
+              + ". SQLite may temporarily need up to twice the current database size in free disk space.",
+          ButtonType.OK, ButtonType.CANCEL));
+      review.setTitle("Optimize cache");
+      if (review.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) {
+        cacheMaintenance.setText("Cache optimization cancelled.");
+        finishCacheOperation();
+        return;
+      }
+      cacheOperation(() -> {
+        store.optimize(key);
+        return store.space(key);
+      }, after -> {
+        cacheMaintenance.setText("Runtime cache optimized: " + mib(before.databaseBytes()) + " → " + mib(after.databaseBytes()) + ".");
+        finishCacheOperation();
+      });
+    });
+  }
+
+  private <T> void cacheOperation(final java.util.concurrent.Callable<T> operation, final Consumer<T> completed) {
+    CompletableFuture.supplyAsync(() -> {
+      try {
+        return operation.call();
+      } catch (Exception failure) {
+        throw new CompletionException(failure);
+      }
+    }, storage).whenComplete((result, failure) -> Platform.runLater(() -> {
+      if (closed) return;
+      if (failure == null) completed.accept(result);
+      else {
+        cacheMaintenance.setText("Runtime cache optimization failed.");
+        finishCacheOperation();
+        error(failure);
+      }
+    }));
+  }
+
+  private String mib(final long bytes) {
+    return String.format(Locale.ROOT, "%.1f MiB", bytes / (1024.0 * 1024));
+  }
+
+  private void finishCacheOperation() {
+    progress.setProgress(0);
+    busy(false);
+  }
+
   private void busy(final boolean value) {
     busy = value;
     buttons();
@@ -1350,6 +1427,8 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     cancel.setDisable(s != CompanionConnectionStatus.SYNCHRONIZING);
     load.setDisable(busy);
     offline.setDisable(busy || pack == null);
+    optimizeCache.setDisable(busy || collecting || !hasOpenedCache());
+    keepCacheBackups.setDisable(busy || collecting);
     session.setDisable(busy);
   }
 
