@@ -39,7 +39,7 @@ final class RecipeViewerCoverage {
       boolean hasEmi = false;
       boolean hasJei = false;
       if (recipe.hasProperty(RecipeViewSlots.CAPABILITY)
-          && recipe.properties().get(RecipeViewSlots.CAPABILITY) instanceof JsonArray rows) {
+          && recipe.property(RecipeViewSlots.CAPABILITY) instanceof JsonArray rows) {
         for (final var item : rows) {
           if (!(item instanceof JsonObject row) || !new JsonPrimitive(recipe.id()).equals(row.get("recipeId"))
               || !(row.get("slots") instanceof JsonArray slots) || slots.isEmpty()) continue;

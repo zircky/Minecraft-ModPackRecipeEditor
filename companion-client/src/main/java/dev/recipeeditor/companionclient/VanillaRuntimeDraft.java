@@ -27,7 +27,7 @@ public final class VanillaRuntimeDraft {
   public String copy(final RuntimeData.Recipe recipe) {
     if (recipe.adapter().equals("vanilla-1.21.1")) {
       require(recipe.status() == RuntimeData.Support.SUPPORTED && recipe.serializer().startsWith("minecraft:"));
-      final var payload = recipe.properties().getAsJsonObject("codecPayload");
+      final var payload = (JsonObject) recipe.property("codecPayload");
       require(payload != null && payload.has("type") && recipe.serializer().equals(payload.get("type").getAsString()));
       return payload.toString();
     }
@@ -40,7 +40,7 @@ public final class VanillaRuntimeDraft {
     final boolean stone = kind.equals("stonecutting");
     require(shaped || shapeless || cooking || stone);
     require(recipe.type().equals("minecraft:" + (shaped || shapeless ? "crafting" : kind)));
-    final var state = recipe.properties();
+    final var state = recipe.propertiesWithoutViewer();
     final Set<String> extra = shaped ? Set.of("width", "height", "category", "showNotification")
         : shapeless ? Set.of("category") : cooking ? Set.of("category", "experience", "cookingTime") : Set.of();
     require(state.keySet().stream().allMatch(key -> COMMON.contains(key) || extra.contains(key)));

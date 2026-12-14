@@ -1,6 +1,8 @@
 package dev.recipeeditor.companionclient;
 
 import dev.recipeeditor.companionprotocol.RuntimeData.Snapshot;
+import dev.recipeeditor.companionprotocol.RuntimeData.ViewerRows;
+import dev.recipeeditor.companionprotocol.RecipeViewSlots;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -9,6 +11,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.DriverManager;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -42,6 +45,39 @@ final class SnapshotLifecycleTest {
       statement.executeUpdate("DELETE FROM recipes");
     }
     assertEquals(SnapshotStatus.CORRUPTED, lifecycle.inspect(current, previous).status());
+  }
+
+  @Test
+  void viewerPublicationUpdatesOnlyTheCurrentGenerationAndRollsBackOnFailure() throws Exception {
+    final var fingerprint = ModpackFingerprint.calculate(SnapshotFingerprintTest.pack(root));
+    final var store = new SqliteSnapshotStore(root.resolve("cache"));
+    final var base = new RuntimeFixtures().snapshot(root, "session", 1);
+    final var recipe = base.recipes().getFirst();
+    final var rows = new ViewerRows();
+    rows.add(new RecipeViewSlots(RecipeViewSlots.Source.jei, "minecraft:smelting", recipe.id(), List.of()));
+    final var withViewer = base.withViewerCollection(List.of(recipe.withViewerRows(rows)), List.of("viewer note"), "");
+    store.save(fingerprint, base);
+    try (var db = DriverManager.getConnection("jdbc:sqlite:" + store.database(fingerprint));
+         var statement = db.createStatement()) {
+      statement.executeUpdate("""
+          CREATE TRIGGER reject_viewer BEFORE INSERT ON recipe_view_rows
+          BEGIN SELECT RAISE(ABORT, 'synthetic viewer failure'); END
+          """);
+      assertThrows(IOException.class, () -> store.saveViewer(fingerprint, base, withViewer));
+      assertEquals(base, store.loadLatest(fingerprint).orElseThrow());
+      statement.executeUpdate("DROP TRIGGER reject_viewer");
+    }
+    store.saveViewer(fingerprint, base, withViewer);
+    assertEquals(withViewer, store.loadLatest(fingerprint).orElseThrow());
+    try (var db = DriverManager.getConnection("jdbc:sqlite:" + store.database(fingerprint));
+         var statement = db.createStatement(); var result = statement.executeQuery("SELECT COUNT(*) FROM snapshots")) {
+      result.next();
+      assertEquals(1, result.getInt(1));
+    }
+    final var newer = new RuntimeFixtures().snapshot(root, "session", 2);
+    store.save(fingerprint, newer);
+    assertThrows(IOException.class, () -> store.saveViewer(fingerprint, base, withViewer));
+    assertEquals(newer, store.loadLatest(fingerprint).orElseThrow());
   }
 
   @Test

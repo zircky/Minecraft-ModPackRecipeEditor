@@ -90,7 +90,7 @@ public final class RecipeMergeService {
       return false;
     try {
       final var raw = ProtocolCodec.parse(base.rawJson().getBytes(java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
-      final var actual = runtime.properties();
+      final var actual = runtime.propertiesWithoutViewer();
       for (final var mapping : Map.of("group", "group", "experience", "experience", "cookingtime", "cookingTime").entrySet())
         if (raw.has(mapping.getKey()) && actual.has(mapping.getValue()) && !raw.get(mapping.getKey()).equals(actual.get(mapping.getValue())))
           return false;

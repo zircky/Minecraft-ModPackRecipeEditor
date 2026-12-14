@@ -649,11 +649,14 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
     final long[] lastProgress = {started};
     final long[] firstChunk = {0};
     final var omissions = new ArrayList<String>();
+    final var knownIds = new java.util.HashSet<String>();
+    for (final var recipe : recipes) knownIds.add(recipe.id());
+    final var byId = new HashMap<String, ViewerRows>();
     final var views = dataset(MessageType.GET_RECIPE_VIEW_SLOTS, MessageType.RECIPE_VIEW_DATA, RecipeViewSlots.class,
         stage -> {
           if (activity.advances(stage)) lastProgress[0] = System.nanoTime();
           progress.accept(stage);
-        }, () -> System.nanoTime() - lastProgress[0] > viewerIdleNanos, 64L * 1024 * 1024, options,
+        }, () -> System.nanoTime() - lastProgress[0] > viewerIdleNanos, ProtocolCodec.MAX_DATASET_BYTES, options,
         () -> {
           lastProgress[0] = System.nanoTime();
           if (firstChunk[0] == 0) firstChunk[0] = lastProgress[0];
@@ -662,6 +665,8 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
             payload.getAsJsonArray("viewerOmissions").forEach(entry -> omissions.add(entry.getAsString()));
             lastProgress[0] = System.nanoTime();
           }
+        }, row -> {
+          if (knownIds.contains(row.recipeId())) byId.computeIfAbsent(row.recipeId(), ignored -> new ViewerRows()).add(row);
         });
     final long received = System.nanoTime();
     if (!ProtocolCodec.required(views.completion(), "snapshotId").equals(base.snapshotId())
@@ -675,25 +680,21 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
     if (!omissions.isEmpty() && diagnostics.stream().noneMatch(CompanionConnectionService::viewerOmissionSummary))
       diagnostics.add(RecipeViewSlots.CAPABILITY + " slots unavailable = " + omissions.size());
     omissions.forEach(note -> diagnostics.add(RecipeViewSlots.OMISSION_PREFIX + note));
-    final var byId = new HashMap<String, List<RecipeViewSlots>>();
-    for (final var view : views.records()) byId.computeIfAbsent(view.recipeId(), ignored -> new ArrayList<>()).add(view);
+    progress.accept("Attaching verified recipe viewer slots");
+    final int linked = byId.size();
     final var merged = new ArrayList<Recipe>(recipes.size());
     for (final var recipe : recipes) {
       if (cancelled) throw new InterruptedIOException("Synchronization cancelled");
-      final var rows = byId.get(recipe.id());
+      final var rows = byId.remove(recipe.id());
       if (rows == null && (incomplete || !recipe.hasProperty(RecipeViewSlots.CAPABILITY))) {
         merged.add(recipe);
         continue;
       }
-      final var properties = recipe.properties();
-      if (rows == null) properties.remove(RecipeViewSlots.CAPABILITY);
-      else properties.add(RecipeViewSlots.CAPABILITY, ProtocolCodec.GSON.toJsonTree(rows));
-      merged.add(new Recipe(recipe.id(), recipe.type(), recipe.serializer(), recipe.runtimeClass(), recipe.adapter(),
-          recipe.status(), properties, recipe.sourceInformation(), recipe.diagnostics()));
+      merged.add(recipe.withViewerRows(rows));
     }
     final long transferStarted = firstChunk[0] == 0 ? received : firstChunk[0];
     logger.info("Recipe viewer dataset: {} rows for {} recipes, time to first chunk={} ms, transfer and decode={} ms, payload decode={} ms, Desktop merge={} ms, bytes={}",
-        views.records().size(), byId.size(), TimeUnit.NANOSECONDS.toMillis(transferStarted - started),
+        views.completion().get("count").getAsInt(), linked, TimeUnit.NANOSECONDS.toMillis(transferStarted - started),
         TimeUnit.NANOSECONDS.toMillis(received - transferStarted),
         TimeUnit.NANOSECONDS.toMillis(views.decodeNanos()), TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - received),
         views.completion().get("bytes").getAsLong());
@@ -756,19 +757,20 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
   private <T> RecordTransfer.Received<T> dataset(final MessageType request, final MessageType response, final Class<T> type,
       final Consumer<String> progress, final long deadline, final long byteBudget, final JsonObject options) throws IOException {
     return dataset(request, response, type, progress, () -> System.nanoTime() > deadline, byteBudget, options,
-        () -> {}, ignored -> {});
+        () -> {}, ignored -> {}, null);
   }
 
   private <T> RecordTransfer.Received<T> dataset(final MessageType request, final MessageType response, final Class<T> type,
       final Consumer<String> progress, final java.util.function.BooleanSupplier expired, final long byteBudget,
-      final JsonObject options, final Runnable chunkReceived, final Consumer<JsonObject> progressData) throws IOException {
+      final JsonObject options, final Runnable chunkReceived, final Consumer<JsonObject> progressData,
+      final Consumer<T> records) throws IOException {
     if (cancelled) throw new InterruptedIOException("Synchronization cancelled");
     progress.accept("Receiving " + request.name());
     final String id = UUID.randomUUID().toString();
     logger.debug("Runtime request {} awaiting {}", request, response);
     codec.write(socket.getOutputStream(), new ProtocolMessage(request, id, options));
     final long[] lastKeepalive = {System.nanoTime()};
-    return new RecordTransfer(byteBudget).receive(() -> {
+    final RecordTransfer.Receiver receiver = () -> {
       if (cancelled || expired.getAsBoolean())
         throw new SocketTimeoutException("Synchronization deadline exceeded");
       if (System.nanoTime() - lastKeepalive[0] >= syncKeepaliveNanos && pendingKeepalives.isEmpty()) {
@@ -780,7 +782,8 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
       final var message = readMessage();
       if (message.messageType() == response && message.requestId().equals(id)) chunkReceived.run();
       return message;
-    }, id, response, type, p -> {
+    };
+    final Consumer<JsonObject> updates = p -> {
       progressData.accept(p);
       final String stage = p.has("stage") ? p.get("stage").getAsString() : "Synchronizing";
       if (request == MessageType.GET_RECIPE_VIEW_SLOTS && p.has("viewerFps")) {
@@ -790,7 +793,10 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
       } else {
         progress.accept(stage);
       }
-    });
+    };
+    final var transfer = new RecordTransfer(byteBudget);
+    return records == null ? transfer.receive(receiver, id, response, type, updates)
+        : transfer.receive(receiver, id, response, type, updates, records);
   }
 
   private JsonObject request(final MessageType type, final JsonObject payload, final MessageType expected) throws IOException {

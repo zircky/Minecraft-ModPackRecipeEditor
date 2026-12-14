@@ -87,7 +87,7 @@ final class RuntimeRecipeCatalog {
       final var observed = entry.runtime();
       if (!RecipeTypeDefinition.isRecipe(observed.type()) || !RecipeTypeDefinition.isRecipe(observed.serializer())) continue;
       evidence.put(entry.id(), entry);
-      final var state = observed.properties();
+      final var state = observed.propertiesWithoutViewer();
       final String moddedPayload = verifiedModdedPayload(observed, integration);
       final var ae2Projection = ModdedRecipeSchema.neoForgeProjection(observed.serializer());
       final var specialized = verified(entry.id(), observed, instance, validator, gtEditing, verified753, verifiedGt8,
@@ -189,10 +189,10 @@ final class RuntimeRecipeCatalog {
     };
     final boolean neoAe2 = observed.adapter().equals("neoforge-1.21.1-codec")
         && !ae2Class.isEmpty() && observed.runtimeClass().equals(ae2Class)
-        && observed.diagnostics().isEmpty() && !observed.properties().has("runtimeVariants");
+        && observed.diagnostics().isEmpty() && !observed.hasProperty("runtimeVariants");
     if ((!observed.adapter().equals("verified-modded-forge-1.20.1") && !neoAe2)
         || !observed.type().equals(additional.map(AdditionalRecipeSchema::runtimeType).orElse(observed.serializer()))) return "";
-    final var payload = observed.properties().get("codecPayload");
+    final var payload = observed.property("codecPayload");
     if (payload == null || !payload.isJsonObject()) return "";
     final String raw = payload.toString();
     return ModdedRecipeSchema.find(observed.serializer(), raw, integration)
@@ -234,7 +234,7 @@ final class RuntimeRecipeCatalog {
       case "kubejs:shapeless" -> "minecraft:crafting_shapeless";
       default -> "";
     };
-    final var payload = observed.properties().get("codecPayload");
+    final var payload = observed.property("codecPayload");
     if (vanilla.isEmpty() || payload == null || !payload.isJsonObject()) return "";
     final var copy = payload.getAsJsonObject().deepCopy();
     if (!new com.google.gson.JsonPrimitive(observed.serializer()).equals(copy.get("type"))) return "";
@@ -248,7 +248,7 @@ final class RuntimeRecipeCatalog {
                                                final RecipeValidator validator, final boolean verifiedGregTech) {
     final var change = saved.changes().get(entry.id());
     if (change == null || change.type() != RecipeChangeType.UPDATE || previous == null || observed.isEmpty()
-        || entry.runtime().properties().has("runtimeVariants")) return List.of();
+        || entry.runtime().hasProperty("runtimeVariants")) return List.of();
     final var prior = entry.staticDefinitions().isEmpty() ? previous.findById(entry.id()) : entry.staticDefinitions();
     if (entry.staticDefinitions().isEmpty() && change.originals().stream().anyMatch(ref -> new RuntimeRecipeBase().matches(ref.source()))) {
       final boolean installed = exports.verifiesInstalledRevision(instance, entry.id().toString(), "UPDATE", observed);

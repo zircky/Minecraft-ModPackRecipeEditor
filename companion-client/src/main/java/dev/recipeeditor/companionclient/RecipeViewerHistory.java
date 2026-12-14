@@ -28,7 +28,7 @@ public final class RecipeViewerHistory {
     final var refreshedSources = new HashSet<String>();
     for (final var recipe : current.recipes()) {
       if (!recipe.hasProperty(RecipeViewSlots.CAPABILITY)) continue;
-      for (final var row : rows(recipe.properties())) {
+      for (final var row : rows(recipe)) {
         final var source = source(row);
         if (VIEWERS.contains(source)) refreshedSources.add(source);
       }
@@ -43,30 +43,29 @@ public final class RecipeViewerHistory {
 
   private static RuntimeData.Recipe retain(final RuntimeData.Recipe previous, final RuntimeData.Recipe current,
                                            final Set<String> refreshedSources) {
-    if (previous == null || !previous.type().equals(current.type()) || !previous.serializer().equals(current.serializer()))
+    if (previous == null || previous == current || !previous.type().equals(current.type()) || !previous.serializer().equals(current.serializer()))
       return current;
-    final var old = previous.properties();
-    final var next = current.properties();
-    if (!(old.get("codecPayload") instanceof JsonObject payload) || !payload.equals(next.get("codecPayload"))
-        || old.has("runtimeVariants") || next.has("runtimeVariants")) return current;
+    if (!(previous.property("codecPayload") instanceof JsonObject payload) || !payload.equals(current.property("codecPayload"))
+        || previous.hasProperty("runtimeVariants") || current.hasProperty("runtimeVariants")) return current;
 
-    final var observations = rows(next);
-    boolean added = false;
-    for (final var row : rows(old)) {
+    final var retained = new JsonArray();
+    for (final var row : rows(previous)) {
       final var source = source(row);
       if (VIEWERS.contains(source) && !refreshedSources.contains(source)) {
-        observations.add(row);
-        added = true;
+        retained.add(row);
       }
     }
-    if (!added) return current;
+    if (retained.isEmpty()) return current;
+    final var observations = rows(current);
+    observations.addAll(retained);
+    final var next = current.propertiesWithoutViewer();
     next.add(RecipeViewSlots.CAPABILITY, observations);
     return new RuntimeData.Recipe(current.id(), current.type(), current.serializer(), current.runtimeClass(), current.adapter(),
         current.status(), next, current.sourceInformation(), current.diagnostics());
   }
 
-  private static JsonArray rows(final JsonObject properties) {
-    return properties.get(RecipeViewSlots.CAPABILITY) instanceof JsonArray values ? values : new JsonArray();
+  private static JsonArray rows(final RuntimeData.Recipe recipe) {
+    return recipe.property(RecipeViewSlots.CAPABILITY) instanceof JsonArray values ? values : new JsonArray();
   }
 
   private static String source(final com.google.gson.JsonElement row) {

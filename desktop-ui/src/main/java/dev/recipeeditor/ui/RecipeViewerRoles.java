@@ -38,11 +38,11 @@ final class RecipeViewerRoles {
     final var votes = new HashMap<Path, Votes>();
     for (final var recipe : snapshot.recipes()) {
       dev.recipeeditor.core.io.SafeFiles.checkCancelled();
-      final var properties = recipe.properties();
-      if (properties.get(RecipeViewSlots.CAPABILITY) instanceof JsonArray views
-          && properties.get("codecPayload") instanceof JsonObject payload
+      if (recipe.hasProperty(RecipeViewSlots.CAPABILITY)
+          && recipe.property("codecPayload") instanceof JsonObject payload
           && new com.google.gson.JsonPrimitive(recipe.serializer()).equals(payload.get("type"))
-          && !properties.has("runtimeVariants")) {
+          && !recipe.hasProperty("runtimeVariants")
+          && recipe.property(RecipeViewSlots.CAPABILITY) instanceof JsonArray views) {
         final var witnesses = collect(recipe, payload, inferred.find(payload), views, tags);
         recipes.put(recipe.id(), witnesses);
         witnesses.forEach((path, witness) -> {

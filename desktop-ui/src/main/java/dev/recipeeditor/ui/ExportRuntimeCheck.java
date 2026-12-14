@@ -24,7 +24,7 @@ final class ExportRuntimeCheck {
       final var authored = emitted.isEmpty() ? null : JsonParser.parseString(emitted).getAsJsonObject();
       final boolean conditional = authored != null && (authored.has("neoforge:conditions") || authored.has("forge:conditions"));
       if (live == null) return id + " — Not found" + (conditional ? " · loader conditions may have excluded it" : "");
-      final var codec = live.properties().get("codecPayload");
+      final var codec = live.property("codecPayload");
       if (authored != null) {
         authored.remove("neoforge:conditions");
         authored.remove("forge:conditions");

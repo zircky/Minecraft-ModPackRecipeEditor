@@ -18,6 +18,22 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class CompanionProtocolTest {
   @Test
+  void keepsPackedViewerRowsAsArraysInSnapshotJsonAndInJsonTrees() {
+    final var properties = new JsonObject();
+    properties.addProperty("unknown", "preserve me");
+    final var rows = new RuntimeData.ViewerRows();
+    rows.add(new RecipeViewSlots(RecipeViewSlots.Source.jei, "test:machine", "test:recipe", List.of()));
+    final var recipe = new RuntimeData.Recipe("test:recipe", "test:machine", "test:serializer", "test", "test",
+        RuntimeData.Support.UNSUPPORTED, properties, "source", List.of()).withViewerRows(rows);
+    final var gson = ProtocolCodec.GSON;
+    final var wire = gson.toJson(recipe);
+    final var tree = gson.toJsonTree(recipe).getAsJsonObject();
+    assertEquals(com.google.gson.JsonParser.parseString(wire), tree);
+    assertEquals(recipe.properties(), tree.getAsJsonObject("properties"));
+    assertEquals(recipe, gson.fromJson(wire, RuntimeData.Recipe.class));
+    assertEquals(properties, recipe.withViewerRows(null).properties());
+  }
+  @Test
   void handshakeRoundTripAndRequestIdentity() throws Exception {
     final var p = new JsonObject();
     p.addProperty("clientNonce", SessionCredentials.nonce());

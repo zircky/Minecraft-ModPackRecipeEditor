@@ -61,7 +61,8 @@ public final class RuntimeData {
   }
 
   public record Recipe(String id, String type, String serializer, String runtimeClass, String adapter,
-                       Support status, JsonObject properties, String sourceInformation, List<String> diagnostics) {
+                       Support status, @com.google.gson.annotations.SerializedName("properties") RecipeProperties state,
+                       String sourceInformation, List<String> diagnostics) {
     public Recipe {
       location(id);
       if (!"UNKNOWN".equals(type)) location(type);
@@ -71,18 +72,112 @@ public final class RuntimeData {
       text(runtimeClass);
       text(adapter);
       Objects.requireNonNull(status);
-      properties = Objects.requireNonNull(properties).deepCopy();
+      Objects.requireNonNull(state);
       text(sourceInformation);
       diagnostics = List.copyOf(diagnostics);
     }
 
+    public Recipe(final String id, final String type, final String serializer, final String runtimeClass,
+                  final String adapter, final Support status, final JsonObject properties,
+                  final String sourceInformation, final List<String> diagnostics) {
+      this(id, type, serializer, runtimeClass, adapter, status, RecipeProperties.from(properties),
+          sourceInformation, diagnostics);
+    }
+
     public boolean hasProperty(final String name) {
-      return properties.has(name);
+      return state.ordinary.has(name) || state.viewerRows() != null && name.equals(RecipeViewSlots.CAPABILITY);
+    }
+
+    public JsonObject properties() {
+      final var properties = propertiesWithoutViewer();
+      if (state.viewerRows() != null) properties.add(RecipeViewSlots.CAPABILITY, property(RecipeViewSlots.CAPABILITY));
+      return properties;
+    }
+
+    public JsonObject propertiesWithoutViewer() {
+      return state.ordinary.deepCopy();
+    }
+
+    public com.google.gson.JsonElement property(final String name) {
+      if (state.viewerRows() != null && name.equals(RecipeViewSlots.CAPABILITY))
+        return com.google.gson.JsonParser.parseString(state.viewerRows());
+      final var value = state.ordinary.get(name);
+      return value == null ? null : value.deepCopy();
+    }
+
+    public java.util.Set<String> propertyNames() {
+      final var names = new java.util.HashSet<>(state.ordinary.keySet());
+      if (state.viewerRows() != null) names.add(RecipeViewSlots.CAPABILITY);
+      return java.util.Set.copyOf(names);
+    }
+
+    public Recipe withViewerRows(final ViewerRows rows) {
+      return withPackedViewerRows(rows == null ? null : rows.json());
+    }
+
+    public String viewerRowsJson() {
+      return state.viewerRows();
+    }
+
+    /** Restores cache evidence while keeping JSON arrays in the public snapshot format. */
+    public Recipe withStoredViewerRows(final byte[] json) throws java.io.IOException {
+      return withPackedViewerRows(json == null ? null : ProtocolCodec.parse(json).getAsJsonArray().toString());
+    }
+
+    private Recipe withPackedViewerRows(final String rows) {
+      final var ordinary = state.ordinary.has(RecipeViewSlots.CAPABILITY) ? state.ordinary.deepCopy() : state.ordinary;
+      if (ordinary != state.ordinary) ordinary.remove(RecipeViewSlots.CAPABILITY);
+      return new Recipe(id, type, serializer, runtimeClass, adapter, status,
+          new RecipeProperties(ordinary, rows), sourceInformation, diagnostics);
+    }
+  }
+
+  /** Stores canonical JSON for one recipe without keeping a tree of individual viewer variants. */
+  public static final class ViewerRows {
+    private final StringJoiner records = new StringJoiner(",", "[", "]");
+
+    public void add(final RecipeViewSlots row) {
+      records.add(ProtocolCodec.GSON.toJson(row));
+    }
+
+    private String json() {
+      return records.toString();
+    }
+  }
+
+  @com.google.gson.annotations.JsonAdapter(RecipePropertiesAdapter.class)
+  private record RecipeProperties(JsonObject ordinary, String viewerRows) {
+    private static RecipeProperties from(final JsonObject input) {
+      final var copy = Objects.requireNonNull(input).deepCopy();
+      if (copy.get(RecipeViewSlots.CAPABILITY) instanceof com.google.gson.JsonArray rows) {
+        copy.remove(RecipeViewSlots.CAPABILITY);
+        return new RecipeProperties(copy, rows.toString());
+      }
+      return new RecipeProperties(copy, null);
+    }
+
+  }
+
+  public static final class RecipePropertiesAdapter extends com.google.gson.TypeAdapter<RecipeProperties> {
+    @Override
+    public void write(final com.google.gson.stream.JsonWriter writer, final RecipeProperties value) throws java.io.IOException {
+      writer.beginObject();
+      for (final var entry : value.ordinary.entrySet()) {
+        writer.name(entry.getKey());
+        com.google.gson.internal.Streams.write(entry.getValue(), writer);
+      }
+      if (value.viewerRows() != null) {
+        writer.name(RecipeViewSlots.CAPABILITY);
+        if (writer instanceof com.google.gson.internal.bind.JsonTreeWriter)
+          com.google.gson.internal.Streams.write(com.google.gson.JsonParser.parseString(value.viewerRows()), writer);
+        else writer.jsonValue(value.viewerRows());
+      }
+      writer.endObject();
     }
 
     @Override
-    public JsonObject properties() {
-      return properties.deepCopy();
+    public RecipeProperties read(final com.google.gson.stream.JsonReader reader) {
+      return RecipeProperties.from(com.google.gson.JsonParser.parseReader(reader).getAsJsonObject());
     }
   }
 

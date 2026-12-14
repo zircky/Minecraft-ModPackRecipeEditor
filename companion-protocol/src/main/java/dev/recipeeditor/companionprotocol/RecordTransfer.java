@@ -100,7 +100,15 @@ public final class RecordTransfer {
   }
 
   public <T> Received<T> receive(final Receiver receiver, final String request, final MessageType type, final Class<T> recordType, final Consumer<JsonObject> progress) throws IOException {
-    final var decoder = new Decoder<T>(recordType);
+    final var rows = new ArrayList<T>();
+    final var result = receive(receiver, request, type, recordType, progress, rows::add);
+    return new Received<>(rows, result.completion(), result.decodeNanos());
+  }
+
+  /** Consumers must keep changes private until the final checksum and record count are verified. */
+  public <T> Received<T> receive(final Receiver receiver, final String request, final MessageType type,
+      final Class<T> recordType, final Consumer<JsonObject> progress, final Consumer<T> records) throws IOException {
+    final var decoder = new Decoder<>(recordType, records);
     final var digest = digest();
     int sequence = 0;
     long total = 0;
@@ -118,9 +126,9 @@ public final class RecordTransfer {
       if (message.messageType() == MessageType.SYNC_COMPLETED) {
         final String id = ProtocolCodec.required(p, "snapshotId");
         if (snapshot != null && !id.equals(snapshot)) throw new ProtocolException("Mixed snapshot IDs");
-        if (p.get("chunks").getAsInt() != sequence || p.get("count").getAsInt() != decoder.rows.size() || p.get("bytes").getAsLong() != total || !HexFormat.of().formatHex(digest.digest()).equals(ProtocolCodec.required(p, "sha256")) || decoder.pending())
+        if (p.get("chunks").getAsInt() != sequence || p.get("count").getAsInt() != decoder.count || p.get("bytes").getAsLong() != total || !HexFormat.of().formatHex(digest.digest()).equals(ProtocolCodec.required(p, "sha256")) || decoder.pending())
           throw new ProtocolException("Incomplete/corrupt dataset");
-        return new Received<>(decoder.rows, p, decodeNanos);
+        return new Received<>(List.of(), p, decodeNanos);
       }
       if (message.messageType() != type) throw new ProtocolException("Unexpected dataset message");
       final String id = ProtocolCodec.required(p, "snapshotId");
@@ -152,13 +160,15 @@ public final class RecordTransfer {
 
   private static final class Decoder<T> {
     private final Class<T> type;
-    private final List<T> rows = new ArrayList<>();
+    private final Consumer<T> records;
+    private int count;
     private final ByteBuffer size = ByteBuffer.allocate(4);
     private byte[] body;
     private int offset;
 
-    private Decoder(final Class<T> type) {
+    private Decoder(final Class<T> type, final Consumer<T> records) {
       this.type = type;
+      this.records = records;
     }
 
     private boolean pending() {
@@ -187,8 +197,8 @@ public final class RecordTransfer {
         if (offset == body.length) {
           try {
             final T row = Objects.requireNonNull(ProtocolCodec.GSON.fromJson(ProtocolCodec.parse(body), type));
-            if (rows.size() >= 200000) throw new ProtocolException("Record count limit");
-            rows.add(row);
+            if (++count > 200000) throw new ProtocolException("Record count limit");
+            records.accept(row);
           } catch (RuntimeException bad) {
             throw new ProtocolException("Invalid runtime record", bad);
           }

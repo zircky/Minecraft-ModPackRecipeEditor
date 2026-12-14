@@ -16,9 +16,11 @@ import java.util.*;
 import java.util.function.Function;
 
 /**
- * Stores complete, immutable runtime generations. SQLite publishes a generation on commit.
+ * Stores complete runtime generations. Viewer evidence can be attached to the latest generation
+ * in one commit while readers continue to see the previously published snapshot.
  */
 public final class SqliteSnapshotStore {
+  private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(SqliteSnapshotStore.class);
   private static final int APPLICATION_ID = 0x4d524553; // MRES
   private static final int SCHEMA_VERSION = 1;
   private static final long MAX_BYTES = 256L * 1024 * 1024;
@@ -87,22 +89,38 @@ public final class SqliteSnapshotStore {
   }
 
   public void save(final ModpackFingerprint fingerprint, final Snapshot snapshot) throws IOException {
+    save(fingerprint, snapshot, null);
+  }
+
+  /** Adds viewer evidence to the exact base generation already published by Collect All. */
+  public void saveViewer(final ModpackFingerprint fingerprint, final Snapshot base, final Snapshot snapshot) throws IOException {
+    if (!base.snapshotId().equals(snapshot.snapshotId()) || !base.environment().equals(snapshot.environment())
+        || base.recipes().size() != snapshot.recipes().size()) throw new IOException("Viewer evidence does not match the saved base");
+    save(fingerprint, snapshot, base);
+  }
+
+  private void save(final ModpackFingerprint fingerprint, final Snapshot snapshot, final Snapshot base) throws IOException {
     if (!snapshot.complete()) throw new IOException("Cannot publish a partial runtime snapshot");
     final Path file = database(fingerprint);
     checkPath(file);
     Files.createDirectories(file.getParent());
+    final long started = System.nanoTime();
+    final var budget = new Budget();
+    long opened, written, committed;
     try (var connection = connect(file, false)) {
+      if (pragma(connection, "application_id") != 0 || pragma(connection, "user_version") != 0) verifySchema(connection);
+      else verifyEmptyDatabase(connection);
+      try (var statement = connection.createStatement(); var mode = statement.executeQuery("PRAGMA journal_mode=WAL")) {
+        if (!mode.next() || !"wal".equalsIgnoreCase(mode.getString(1))) throw new IOException("Could not enable SQLite WAL");
+      }
+      try (var statement = connection.createStatement()) {
+        statement.execute("PRAGMA synchronous=NORMAL");
+      }
+      opened = System.nanoTime();
       connection.setAutoCommit(false);
       try {
         initialize(connection);
-        verify(connection);
-        final long generation = insertMetadata(connection, fingerprint, snapshot);
-        final var budget = new Budget();
-        writeRows(connection, "registry", generation, snapshot.registries(), row -> row.kind() + ":" + row.id(), budget);
-        writeRows(connection, "tags", generation, snapshot.tags(), row -> row.kind() + ":" + row.id(), budget);
-        writeRows(connection, "recipes", generation, snapshot.recipes(), Recipe::id, budget);
-        writeRows(connection, "mods", generation, snapshot.mods(), Mod::id, budget);
-        writeRows(connection, "materials", generation, snapshot.materials(), Material::id, budget);
+        verifySchema(connection);
         try (var statement = connection.createStatement()) {
           statement.executeUpdate("""
               CREATE TABLE IF NOT EXISTS recipe_types (
@@ -111,10 +129,30 @@ public final class SqliteSnapshotStore {
                 PRIMARY KEY (generation, ordinal), UNIQUE (generation, resource_key)
               ) WITHOUT ROWID
               """);
+          statement.executeUpdate("""
+              CREATE TABLE IF NOT EXISTS recipe_view_rows (
+                generation INTEGER NOT NULL, ordinal INTEGER NOT NULL, payload BLOB,
+                PRIMARY KEY (generation, ordinal),
+                FOREIGN KEY (generation, ordinal) REFERENCES recipes(generation, ordinal) ON DELETE CASCADE
+              ) WITHOUT ROWID
+              """);
+        }
+        final long generation;
+        if (base == null) {
+          generation = insertMetadata(connection, fingerprint, snapshot);
+          writeRows(connection, "registry", generation, snapshot.registries(), row -> row.kind() + ":" + row.id(), budget);
+          writeRows(connection, "tags", generation, snapshot.tags(), row -> row.kind() + ":" + row.id(), budget);
+          writeRows(connection, "recipes", generation, snapshot.recipes(), Recipe::id, budget);
+          writeRows(connection, "mods", generation, snapshot.mods(), Mod::id, budget);
+          writeRows(connection, "materials", generation, snapshot.materials(), Material::id, budget);
+        } else {
+          generation = updateViewerRows(connection, fingerprint, base, snapshot, budget);
         }
         writeRows(connection, "recipe_types", generation, new RecipeTypeRegistry().discover(snapshot),
             RecipeTypeRegistry.Descriptor::type, budget);
+        written = System.nanoTime();
         connection.commit();
+        committed = System.nanoTime();
       } catch (SQLException | IOException | RuntimeException failure) {
         try {
           connection.rollback();
@@ -126,6 +164,76 @@ public final class SqliteSnapshotStore {
     } catch (SQLException | RuntimeException failure) {
       throw new IOException("Could not save runtime snapshot database", failure);
     }
+    LOG.info("SQLite runtime save: stage={} journal=WAL synchronous=NORMAL transactions=1 rows={} batches={} payloadBytes={} compressedViewerBytes={} dbBytes={} openMs={} writeMs={} commitMs={} closeMs={}",
+        base == null ? "base" : "viewer", budget.rows, budget.batches, budget.total, budget.stored, Files.size(file),
+        millis(opened - started), millis(written - opened), millis(committed - written), millis(System.nanoTime() - committed));
+  }
+
+  private static long millis(final long nanos) {
+    return java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(nanos);
+  }
+
+  private long updateViewerRows(final Connection connection, final ModpackFingerprint fingerprint, final Snapshot base,
+                                final Snapshot snapshot, final Budget budget) throws SQLException, IOException {
+    final long generation;
+    try (var statement = connection.prepareStatement("""
+        UPDATE snapshots SET diagnostics = ?
+        WHERE generation = (SELECT MAX(generation) FROM snapshots)
+          AND fingerprint = ? AND snapshot_id = ? AND environment = ? AND recipe_count = ?
+        RETURNING generation
+        """)) {
+      statement.setString(1, boundedMetadata(snapshot.diagnostics(), ProtocolCodec.MAX_RECORD_BYTES));
+      statement.setString(2, fingerprint.value());
+      statement.setString(3, base.snapshotId());
+      statement.setString(4, boundedMetadata(base.environment(), ProtocolCodec.MAX_FRAME_BYTES));
+      statement.setInt(5, base.recipes().size());
+      try (var result = statement.executeQuery()) {
+        if (!result.next()) throw new IOException("Base runtime generation changed before viewer publication");
+        generation = result.getLong(1);
+      }
+    }
+    final var compressor = new java.util.zip.Deflater(java.util.zip.Deflater.BEST_SPEED);
+    final var bytes = new java.io.ByteArrayOutputStream();
+    try (var statement = connection.prepareStatement("""
+        INSERT INTO recipe_view_rows (generation, ordinal, payload) VALUES (?, ?, ?)
+        ON CONFLICT (generation, ordinal) DO UPDATE SET payload = excluded.payload
+        """)) {
+      int pending = 0;
+      for (int i = 0; i < snapshot.recipes().size(); i++) {
+        final var previous = base.recipes().get(i);
+        final var recipe = snapshot.recipes().get(i);
+        if (previous == recipe) continue;
+        if (!previous.id().equals(recipe.id())) throw new IOException("Viewer recipe order changed");
+        final String json = recipe.viewerRowsJson();
+        statement.setLong(1, generation);
+        statement.setInt(2, i);
+        if (json == null) statement.setNull(3, java.sql.Types.BLOB);
+        else {
+          final byte[] raw = json.getBytes(StandardCharsets.UTF_8);
+          budget.add(raw.length);
+          bytes.reset();
+          compressor.reset();
+          try (var out = new java.util.zip.DeflaterOutputStream(bytes, compressor)) {
+            out.write(raw);
+          }
+          budget.stored += bytes.size();
+          statement.setBytes(3, bytes.toByteArray());
+        }
+        statement.addBatch();
+        if (++pending == 256) {
+          executeBatch(statement, budget);
+          pending = 0;
+        }
+      }
+      if (pending > 0) executeBatch(statement, budget);
+    } finally {
+      compressor.end();
+    }
+    try (var statement = connection.prepareStatement("DELETE FROM recipe_types WHERE generation = ?")) {
+      statement.setLong(1, generation);
+      statement.executeUpdate();
+    }
+    return generation;
   }
 
   /**
@@ -185,7 +293,7 @@ public final class SqliteSnapshotStore {
             decode(result.getString("environment"), Environment.class, ProtocolCodec.MAX_FRAME_BYTES),
             readRows(connection, "registry", generation, Registry.class, 200_000, result.getInt("registry_count"), budget),
             readRows(connection, "tags", generation, Tag.class, 100_000, result.getInt("tag_count"), budget),
-            readRows(connection, "recipes", generation, Recipe.class, 200_000, result.getInt("recipe_count"), budget),
+            readRecipes(connection, generation, result.getInt("recipe_count"), budget),
             readRows(connection, "mods", generation, Mod.class, 4096, result.getInt("mod_count"), budget),
             List.of(decode(result.getString("diagnostics"), String[].class, ProtocolCodec.MAX_RECORD_BYTES)),
             readRows(connection, "materials", generation, Material.class, 20_000, result.getInt("material_count"), budget)));
@@ -193,6 +301,34 @@ public final class SqliteSnapshotStore {
     } catch (SQLException | RuntimeException failure) {
       throw new IOException("Could not read runtime snapshot database", failure);
     }
+  }
+
+  private List<Recipe> readRecipes(final Connection connection, final long generation, final int count,
+                                   final Budget budget) throws SQLException, IOException {
+    final var recipes = readRows(connection, "recipes", generation, Recipe.class, 200_000, count, budget);
+    try (var statement = connection.createStatement(); var table = statement.executeQuery(
+        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'recipe_view_rows'")) {
+      if (!table.next()) return recipes;
+    }
+    try (var statement = connection.prepareStatement("SELECT ordinal, payload FROM recipe_view_rows WHERE generation = ? ORDER BY ordinal")) {
+      statement.setLong(1, generation);
+      try (var rows = statement.executeQuery()) {
+        while (rows.next()) {
+          final int ordinal = rows.getInt(1);
+          if (ordinal < 0 || ordinal >= recipes.size()) throw new IOException("Invalid viewer row ordinal");
+          final byte[] packed = rows.getBytes(2);
+          byte[] json = null;
+          if (packed != null) {
+            try (var in = new java.util.zip.InflaterInputStream(new java.io.ByteArrayInputStream(packed))) {
+              json = in.readNBytes(ProtocolCodec.MAX_RECORD_BYTES + 1);
+            }
+            budget.add(json.length);
+          }
+          recipes.set(ordinal, recipes.get(ordinal).withStoredViewerRows(json));
+        }
+      }
+    }
+    return recipes;
   }
 
   private Connection connect(final Path file, final boolean readOnly) throws SQLException {
@@ -205,10 +341,8 @@ public final class SqliteSnapshotStore {
 
   private void initialize(final Connection connection) throws SQLException, IOException {
     if (pragma(connection, "application_id") != 0 || pragma(connection, "user_version") != 0) return;
+    verifyEmptyDatabase(connection);
     try (var statement = connection.createStatement()) {
-      try (var tables = statement.executeQuery("SELECT 1 FROM sqlite_schema LIMIT 1")) {
-        if (tables.next()) throw new IncompatibleSchema("Unrecognized SQLite database");
-      }
       statement.executeUpdate("""
           CREATE TABLE snapshots (
             generation INTEGER PRIMARY KEY, fingerprint TEXT NOT NULL,
@@ -232,13 +366,23 @@ public final class SqliteSnapshotStore {
     }
   }
 
+  private void verifyEmptyDatabase(final Connection connection) throws SQLException, IOException {
+    try (var statement = connection.createStatement(); var tables = statement.executeQuery("SELECT 1 FROM sqlite_schema LIMIT 1")) {
+      if (tables.next()) throw new IncompatibleSchema("Unrecognized SQLite database");
+    }
+  }
+
   private void verify(final Connection connection) throws SQLException, IOException {
+    verifySchema(connection);
+    try (var statement = connection.createStatement(); var result = statement.executeQuery("PRAGMA quick_check(1)")) {
+      if (!result.next() || !"ok".equals(result.getString(1))) throw new IOException("SQLite integrity check failed");
+    }
+  }
+
+  private void verifySchema(final Connection connection) throws SQLException, IOException {
     if (pragma(connection, "application_id") != APPLICATION_ID
         || pragma(connection, "user_version") != SCHEMA_VERSION) {
       throw new IncompatibleSchema("Unrecognized runtime database or unsupported schema version");
-    }
-    try (var statement = connection.createStatement(); var result = statement.executeQuery("PRAGMA quick_check(1)")) {
-      if (!result.next() || !"ok".equals(result.getString(1))) throw new IOException("SQLite integrity check failed");
     }
   }
 
@@ -293,10 +437,20 @@ public final class SqliteSnapshotStore {
         statement.setString(3, key.apply(row));
         statement.setString(4, json);
         statement.addBatch();
-        if ((index + 1) % 256 == 0) statement.executeBatch();
+        if ((index + 1) % 256 == 0) executeBatch(statement, budget);
       }
-      statement.executeBatch();
+      if (rows.size() % 256 != 0) executeBatch(statement, budget);
     }
+  }
+
+  private static void executeBatch(final java.sql.PreparedStatement statement, final Budget budget) throws SQLException, IOException {
+    final int[] changes = statement.executeBatch();
+    for (final int count : changes) {
+      if (count != 1 && count != java.sql.Statement.SUCCESS_NO_INFO)
+        throw new IOException("Unexpected SQLite row count while publishing snapshot");
+    }
+    budget.rows += changes.length;
+    budget.batches++;
   }
 
   private <T> List<T> readRows(final Connection connection, final String table, final long generation,
@@ -341,6 +495,8 @@ public final class SqliteSnapshotStore {
 
   private static final class Budget {
     private long total;
+    private long stored;
+    private int rows, batches;
 
     void add(final String json) throws IOException {
       add(json.getBytes(StandardCharsets.UTF_8).length);
