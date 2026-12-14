@@ -26,6 +26,7 @@ public final class SqliteSnapshotStore {
   private static final long MAX_BYTES = 256L * 1024 * 1024;
   private static final List<String> DATASETS = List.of("registry", "tags", "recipes", "mods", "materials");
   private static final com.google.gson.Gson JSON = ProtocolCodec.GSON.newBuilder().serializeNulls().create();
+  private static final com.google.gson.Gson BASE_JSON = JSON.newBuilder().registerTypeAdapterFactory(new SortedMaps()).create();
   private final Path cache;
 
   public SqliteSnapshotStore(final Path cache) {
@@ -448,7 +449,7 @@ public final class SqliteSnapshotStore {
     try (var statement = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?, ?)")) {
       for (int index = 0; index < rows.size(); index++) {
         final T row = rows.get(index);
-        final String json = JSON.toJson(row);
+        final String json = (payloads == null ? JSON : BASE_JSON).toJson(row);
         final byte[] raw = json.getBytes(StandardCharsets.UTF_8);
         budget.add(raw.length);
         statement.setLong(1, generation);
@@ -604,6 +605,32 @@ public final class SqliteSnapshotStore {
       return java.security.MessageDigest.getInstance("SHA-256");
     } catch (java.security.NoSuchAlgorithmException impossible) {
       throw new AssertionError(impossible);
+    }
+  }
+
+  /** Stabilizes content hashes when immutable maps have different iteration orders across JVMs. */
+  private static final class SortedMaps implements com.google.gson.TypeAdapterFactory {
+    @Override
+    public <T> com.google.gson.TypeAdapter<T> create(final com.google.gson.Gson gson,
+        final com.google.gson.reflect.TypeToken<T> type) {
+      if (!Map.class.isAssignableFrom(type.getRawType())) return null;
+      final var delegate = gson.getDelegateAdapter(this, type);
+      return new com.google.gson.TypeAdapter<T>() {
+        @Override
+        public void write(final com.google.gson.stream.JsonWriter writer, final T value) throws IOException {
+          if (value instanceof Map<?, ?> map && map.size() > 1 && map.keySet().stream().allMatch(String.class::isInstance)) {
+            final var sorted = new TreeMap<String, Object>();
+            map.forEach((key, entry) -> sorted.put((String) key, entry));
+            @SuppressWarnings("unchecked") final T ordered = (T) sorted;
+            delegate.write(writer, ordered);
+          } else delegate.write(writer, value);
+        }
+
+        @Override
+        public T read(final com.google.gson.stream.JsonReader reader) throws IOException {
+          return delegate.read(reader);
+        }
+      };
     }
   }
 
