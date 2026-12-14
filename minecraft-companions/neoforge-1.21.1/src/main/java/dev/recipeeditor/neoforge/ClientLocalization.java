@@ -21,6 +21,8 @@ final class ClientLocalization {
   private CompletableFuture<Map<String, Map<String, String>>> active;
   private Iterator<Runnable> jobs;
   private String language;
+  private long started, workingNanos, fpsSum;
+  private int slices, processedNames, minBudgetMs, maxBudgetMs;
 
   CompletableFuture<Map<String, Map<String, String>>> capture() {
     final var client = Minecraft.getInstance();
@@ -43,25 +45,44 @@ final class ClientLocalization {
       BuiltInRegistries.FLUID.forEach(value -> work.add(() -> fluid(value)));
       jobs = work.iterator();
       active = result;
+      started = System.nanoTime();
+      workingNanos = fpsSum = 0;
+      slices = processedNames = maxBudgetMs = 0;
+      minBudgetMs = Integer.MAX_VALUE;
     });
     return result;
   }
 
   void tick(final ClientTickEvent.Post event) {
     if (active == null) return;
-    final long deadline = System.nanoTime() + 4_000_000L;
+    final int fps = Minecraft.getInstance().getFps();
+    final int budgetMs = Math.clamp(240 / Math.max(1, fps), 4, 20);
+    final long sliceStarted = System.nanoTime();
+    final long deadline = sliceStarted + budgetMs * 1_000_000L;
     int processed = 0;
-    while (jobs.hasNext() && processed++ < 64 && System.nanoTime() < deadline) {
+    while (jobs.hasNext() && processed < 768 && System.nanoTime() < deadline) {
+      processed++;
       try {
         jobs.next().run();
       } catch (RuntimeException | LinkageError unavailable) {
         com.mojang.logging.LogUtils.getLogger().debug("Registry name unavailable", unavailable);
       }
     }
+    slices++;
+    processedNames += processed;
+    fpsSum += fps;
+    minBudgetMs = Math.min(minBudgetMs, budgetMs);
+    maxBudgetMs = Math.max(maxBudgetMs, budgetMs);
+    workingNanos += System.nanoTime() - sliceStarted;
     if (!jobs.hasNext()) {
       final var result = active;
       active = null;
       jobs = null;
+      com.mojang.logging.LogUtils.getLogger().info(
+          "Runtime localization: entries={} localized={} slices={} meanFps={} budgetMs={}-{} wallMs={} workMs={}",
+          processedNames, names.size(), slices, fpsSum / Math.max(1, slices), minBudgetMs, maxBudgetMs,
+          java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started),
+          java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(workingNanos));
       if (language.equals(Minecraft.getInstance().getLanguageManager().getSelected()))
         result.complete(Map.copyOf(names));
       else result.completeExceptionally(new IllegalStateException("Client language changed during collection"));

@@ -121,18 +121,25 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
       return CompletableFuture.failedFuture(new IllegalStateException("Open a local world or start a dedicated server"));
     final long expected = generation;
     final var result = new CompletableFuture<RuntimeData.Snapshot>();
-    progress.accept("Collecting localized registry presentation");
-    ClientRuntimeBridge.names().completeOnTimeout(Map.of(), 45, TimeUnit.SECONDS).whenComplete((names, error) -> current.execute(() -> {
+    progress.accept("Collecting registry data and client localization");
+    final var localizeStarted = System.nanoTime();
+    final var names = ClientRuntimeBridge.names().completeOnTimeout(Map.of(), 45, TimeUnit.SECONDS)
+        .exceptionally(failure -> Map.of()).thenApply(rows -> {
+          com.mojang.logging.LogUtils.getLogger().info("Runtime localization result: elapsedMs={} rows={}",
+              TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - localizeStarted), rows.size());
+          return rows;
+        });
+    current.execute(() -> {
       try {
         if (cancelled.getAsBoolean()) throw new CancellationException();
         if (current != server || expected != generation) throw new IllegalStateException("Runtime changed");
         if (active != null) throw new IllegalStateException("Collection already active");
-        active = new Job(current, session, expected, cancelled, progress, result, error == null ? names : Map.of());
+        active = new Job(current, session, expected, cancelled, progress, result, names);
         scheduleBatch(current, active);
       } catch (RuntimeException | LinkageError failure) {
         result.completeExceptionally(failure);
       }
-    }));
+    });
     return result;
   }
 
@@ -164,18 +171,27 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
     if (active != job) return;
     try {
       if (job.result.isDone() || job.cancelled.getAsBoolean()) throw new CancellationException("Collection cancelled");
-      final long deadline = System.nanoTime() + 8_000_000L;
+      final long budget = Math.clamp(50_000_000L - current.getAverageTickTimeNanos(), 4_000_000L, 12_000_000L);
+      final long deadline = System.nanoTime() + budget;
       final int before = job.completed;
-      while (job.work.hasNext() && job.completed - before < 512 && System.nanoTime() < deadline) {
-        job.work.next().run();
-        job.completed++;
-      }
+      while (job.work.hasNext() && job.completed - before < 768 && System.nanoTime() < deadline) job.runNext();
       if (before / 512 != job.completed / 512) {
         job.progress.accept("Collected " + job.completed + " / " + job.total + " registry, tag and recipe records");
       }
       if (!job.work.hasNext()) {
-        active = null;
-        job.result.complete(job.snapshot());
+        job.names.whenComplete((names, error) -> current.execute(() -> {
+          if (active != job) return;
+          active = null;
+          if (job.cancelled.getAsBoolean() || job.result.isDone()) {
+            job.result.completeExceptionally(new CancellationException("Collection cancelled"));
+            return;
+          }
+          try {
+            job.result.complete(job.snapshot(names));
+          } catch (RuntimeException | LinkageError failure) {
+            job.result.completeExceptionally(failure);
+          }
+        }));
       } else scheduleBatch(current, job);
     } catch (RuntimeException | LinkageError failure) {
       active = null;
@@ -204,29 +220,63 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
     private final BooleanSupplier cancelled;
     private final Consumer<String> progress;
     private final CompletableFuture<RuntimeData.Snapshot> result;
+    private final CompletableFuture<Map<String, Map<String, String>>> names;
+    private final long started = System.nanoTime();
+    private final long modulesNanos;
+    private final int registryEnd, tagEnd;
+    private final long[] workNanos = new long[3];
+    private final long[] endNanos = new long[3];
     private int completed;
 
     private Job(final MinecraftServer server, final String session, final long generation, final BooleanSupplier cancelled,
                 final Consumer<String> progress, final CompletableFuture<RuntimeData.Snapshot> result,
-                final Map<String, Map<String, String>> names) {
+                final CompletableFuture<Map<String, Map<String, String>>> names) {
       this.session = session;
       this.generation = generation;
       this.cancelled = cancelled;
       this.progress = progress;
       this.result = result;
+      this.names = names;
       mods = ModList.get().getMods().stream()
           .map(mod -> new RuntimeData.Mod(mod.getModId(), mod.getVersion().toString(), mod.getDisplayName())).toList();
+      modulesNanos = System.nanoTime() - started;
       final var jobs = new ArrayList<Runnable>();
+      final var tagJobs = new ArrayList<Runnable>();
       final var registry = new RegistryCollector();
-      registry.schedule(server, jobs, registries::add, tags::add, names);
+      registry.schedule(server, jobs, tagJobs, registries::add, tags::add);
+      registryEnd = jobs.size();
+      jobs.addAll(tagJobs);
+      tagEnd = jobs.size();
       new RecipeCollector().schedule(server, jobs, recipes::add);
       total = jobs.size();
       work = jobs.iterator();
-      if (names.isEmpty()) diagnostics.add("Client localization unavailable; names use game API fallback");
       progress.accept("Collecting " + total + " registry, tag and recipe records");
     }
 
-    private RuntimeData.Snapshot snapshot() {
+    private void runNext() {
+      final int stage = completed < registryEnd ? 0 : completed < tagEnd ? 1 : 2;
+      final long before = System.nanoTime();
+      work.next().run();
+      completed++;
+      endNanos[stage] = System.nanoTime();
+      workNanos[stage] += endNanos[stage] - before;
+    }
+
+    private RuntimeData.Snapshot snapshot(final Map<String, Map<String, String>> names) {
+      if (names.isEmpty()) diagnostics.add("Client localization unavailable; names use game API fallback");
+      else registries.replaceAll(row -> {
+        final var values = names.get(row.kind() + ":" + row.id());
+        if (values == null) return row;
+        final var metadata = new TreeMap<>(row.metadata());
+        metadata.putAll(values);
+        final var name = metadata.getOrDefault("name." + metadata.getOrDefault("runtimeNameLanguage", ""), row.displayName());
+        return new RuntimeData.Registry(row.kind(), row.id(), name, row.runtimeClass(), metadata, row.stateProperties());
+      });
+      com.mojang.logging.LogUtils.getLogger().info(
+          "Runtime base capture: elapsedMs={} mods={} modsMs={} registries={} registryWorkMs={} registryEndMs={} tags={} tagWorkMs={} tagEndMs={} recipes={} recipeWorkMs={} recipeEndMs={}",
+          millis(System.nanoTime() - started), mods.size(), millis(modulesNanos), registries.size(),
+          millis(workNanos[0]), sinceStart(0), tags.size(), millis(workNanos[1]), sinceStart(1),
+          recipes.size(), millis(workNanos[2]), sinceStart(2));
       final long partial = recipes.stream().filter(recipe -> recipe.status() != RuntimeData.Support.SUPPORTED).count();
       if (mods.stream().anyMatch(mod -> mod.id().equals("gtceu"))) {
         final var machines = registries.stream().filter(row -> row.kind() == RuntimeData.Kind.RECIPE_TYPE
@@ -244,6 +294,14 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
       final var env = new RuntimeData.Environment(session, gameDirectory(), "1.21.1", "NEOFORGE",
           loaderVersion(), CompanionIdentity.version(), generation, Instant.now().toString());
       return new RuntimeData.Snapshot(2, UUID.randomUUID().toString(), true, env, registries, tags, recipes, mods, diagnostics);
+    }
+
+    private long sinceStart(final int stage) {
+      return endNanos[stage] == 0 ? 0 : millis(endNanos[stage] - started);
+    }
+
+    private long millis(final long nanos) {
+      return TimeUnit.NANOSECONDS.toMillis(nanos);
     }
   }
 }
