@@ -99,6 +99,13 @@ final class RecipeViewerRoles {
 
   private static Map<Path, Witness> collectRows(final RuntimeData.Recipe recipe, final Map<Path, Witness> witnesses,
       final Map<Content, List<InferredRecipeSlots.Slot>> jsonSlots, final List<RecipeViewSlots> views) {
+    if (views.stream().filter(Objects::nonNull).filter(view -> recipe.id().equals(view.recipeId()))
+        .anyMatch(view -> view.slots().stream().anyMatch(slot -> slot.role() != RecipeViewSlots.Role.RENDER_ONLY
+            && slot.hasTruncatedVariants()))) {
+      jsonSlots.values().forEach(slots -> slots.forEach(slot -> witnesses.put(key(recipe.serializer(), slot),
+          new Witness(Set.of(), Set.of(), "Recipe viewer truncated its ingredient alternatives", slot.display().toString()))));
+      return Map.copyOf(witnesses);
+    }
     final var matched = new HashMap<Content, EnumSet<Direction>>();
     final var sourceRoles = new HashMap<Content, EnumMap<RecipeViewSlots.Source, EnumSet<Direction>>>();
     final var quantitiesDiffer = new HashSet<Content>();

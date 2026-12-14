@@ -21,6 +21,8 @@ import java.util.stream.StreamSupport;
 /** JEI discovers this class only when its own client plugin loader runs. */
 @JeiPlugin
 public final class JeiRecipeViews implements IModPlugin {
+  private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(JeiRecipeViews.class);
+  private static final java.util.concurrent.atomic.AtomicBoolean EMPTY_INGREDIENT_REPORTED = new java.util.concurrent.atomic.AtomicBoolean();
   @Override
   public ResourceLocation getPluginUid() {
     return ResourceLocation.fromNamespaceAndPath("mre_companion", "recipe_views");
@@ -28,6 +30,7 @@ public final class JeiRecipeViews implements IModPlugin {
 
   @Override
   public void onRuntimeAvailable(final IJeiRuntime runtime) {
+    EMPTY_INGREDIENT_REPORTED.set(false);
     RecipeViewerCapture.register(Source.jei, () -> {
       final var focus = runtime.getJeiHelpers().getFocusFactory().getEmptyFocusGroup();
       // Count borrowed recipe references once. Layout creation remains lazy and frame-budgeted.
@@ -100,24 +103,33 @@ public final class JeiRecipeViews implements IModPlugin {
   private static Slot normalizeSlot(final IRecipeSlotView slot, final Role role) {
     final var variants = new LinkedHashSet<Variant>();
     Kind kind = null;
+    boolean truncated = false;
     for (final var ingredient : slot.getAllIngredientsList()) {
+      if (ingredient == null) {
+        if (EMPTY_INGREDIENT_REPORTED.compareAndSet(false, true))
+          LOG.debug("JEI supplied an empty ingredient placeholder", new Throwable("First empty JEI ingredient"));
+        continue;
+      }
       final var value = ingredient.getIngredient();
+      if (value == null) continue;
       final Kind next;
+      final Variant variant;
       if (value instanceof ItemStack item && !item.isEmpty()) {
         next = Kind.ITEM;
-        variants.add(new Variant(BuiltInRegistries.ITEM.getKey(item.getItem()).toString(), item.getCount(),
-            !item.getComponentsPatch().isEmpty()));
+        variant = new Variant(BuiltInRegistries.ITEM.getKey(item.getItem()).toString(), item.getCount(),
+            !item.getComponentsPatch().isEmpty());
       } else if (value instanceof FluidStack fluid && !fluid.isEmpty()) {
         next = Kind.FLUID;
-        variants.add(new Variant(BuiltInRegistries.FLUID.getKey(fluid.getFluid()).toString(), fluid.getAmount(),
-            !fluid.getComponentsPatch().isEmpty()));
+        variant = new Variant(BuiltInRegistries.FLUID.getKey(fluid.getFluid()).toString(), fluid.getAmount(),
+            !fluid.getComponentsPatch().isEmpty());
       } else if (value instanceof ItemStack || value instanceof FluidStack) {
         continue;
       } else throw new IllegalArgumentException("Unsupported JEI ingredient");
       if (kind != null && next != kind) throw new IllegalArgumentException("Mixed JEI resource kinds");
       kind = next;
-      if (variants.size() > RecipeViewSlots.MAX_VARIANTS) throw new IllegalArgumentException("JEI variant limit");
+      if (variants.size() < RecipeViewSlots.MAX_VARIANTS) variants.add(variant);
+      else if (!variants.contains(variant)) truncated = true;
     }
-    return variants.isEmpty() ? null : Slot.of(role, kind, List.copyOf(variants));
+    return variants.isEmpty() ? null : Slot.of(role, kind, List.copyOf(variants), truncated);
   }
 }

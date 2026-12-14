@@ -23,6 +23,18 @@ final class RecipeViewerRolesTest {
   private final InferredRecipeSlots inferred = new InferredRecipeSlots(Map.of());
 
   @Test
+  void truncatedViewerVariantsSurviveTransportWithoutConfirmingRole() {
+    final var truncated = Slot.of(Role.INPUT, Kind.ITEM, List.of(new Variant("fixture:part", 2, false)), true);
+    final var encoded = ProtocolCodec.GSON.toJson(truncated);
+    final var decoded = ProtocolCodec.GSON.fromJson(encoded, Slot.class);
+    assertTrue(decoded.hasTruncatedVariants());
+    assertEquals(truncated.variants(), decoded.variants());
+    assertEquals(0, decoded.amount());
+    assertFalse(ProtocolCodec.GSON.toJson(slot(Role.INPUT, 2)).contains("variantsTruncated"));
+    assertFalse(slot(snapshot(List.of(recipe(0, RAW, decoded))), RAW).editable());
+  }
+
+  @Test
   void singleWitnessConfirmsExistingRecipeButTenAreRequiredForCreation() {
     final var recipes = IntStream.range(0, 10).mapToObj(i -> recipe(i, RAW, slot(Role.INPUT, 2))).toList();
     final var insufficient = new ArrayList<>(recipes.subList(0, 9));

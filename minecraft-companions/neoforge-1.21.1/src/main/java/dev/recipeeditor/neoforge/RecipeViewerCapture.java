@@ -21,7 +21,8 @@ import java.util.stream.Stream;
 
 @EventBusSubscriber(modid = "mre_companion", value = Dist.CLIENT)
 final class RecipeViewerCapture {
-  static final long MAX_VIEW_BYTES = 64L * 1024 * 1024;
+  // Leave room in the protocol dataset for diagnostics and omitted IDs.
+  static final long MAX_VIEW_BYTES = ProtocolCodec.MAX_DATASET_BYTES - 8L * 1024 * 1024;
   record Query(Set<String> ids, long maxBytes, BooleanSupplier cancelled, Consumer<String> progress) {}
   interface SlotCapture {
     List<RecipeViewSlots.Slot> get(java.util.function.LongConsumer layoutTiming);
@@ -351,6 +352,8 @@ final class RecipeViewerCapture {
         recipes.computeIfAbsent(row.recipeId(), ignored -> new LinkedHashSet<>()).add(row);
         bytes += wireSize;
         count(row.source(), "linked");
+        if (row.slots().stream().anyMatch(RecipeViewSlots.Slot::hasTruncatedVariants))
+          count(row.source(), "observations with truncated variants");
       } catch (RuntimeException | LinkageError unavailable) {
         count(row.source(), "slots unavailable");
         omit(row.source(), row.categoryId(), row.recipeId(), failureReason(unavailable));

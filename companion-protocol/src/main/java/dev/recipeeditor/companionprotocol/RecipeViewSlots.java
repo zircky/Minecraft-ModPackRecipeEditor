@@ -25,19 +25,32 @@ public record RecipeViewSlots(Source source, String categoryId, String recipeId,
   }
 
   /** Amount is zero when alternatives have different quantities. Fluids use millibuckets. */
-  public record Slot(Role role, Kind kind, long amount, List<Variant> variants) {
+  public record Slot(Role role, Kind kind, long amount, List<Variant> variants, Boolean variantsTruncated) {
+    public Slot(final Role role, final Kind kind, final long amount, final List<Variant> variants) {
+      this(role, kind, amount, variants, false);
+    }
     public Slot {
       Objects.requireNonNull(role);
       Objects.requireNonNull(kind);
       variants = List.copyOf(variants);
+      if (!Boolean.TRUE.equals(variantsTruncated)) variantsTruncated = null;
       if (variants.isEmpty() || variants.size() > MAX_VARIANTS || amount < 0
           || amount > 0 && variants.stream().anyMatch(v -> v.amount() != amount))
         throw new IllegalArgumentException("Invalid recipe view variants");
     }
 
+    public boolean hasTruncatedVariants() {
+      return Boolean.TRUE.equals(variantsTruncated);
+    }
+
     public static Slot of(final Role role, final Kind kind, final List<Variant> variants) {
+      return of(role, kind, variants, false);
+    }
+
+    public static Slot of(final Role role, final Kind kind, final List<Variant> variants, final boolean variantsTruncated) {
       final long amount = variants.get(0).amount();
-      return new Slot(role, kind, variants.stream().allMatch(v -> v.amount() == amount) ? amount : 0, variants);
+      return new Slot(role, kind, !variantsTruncated && variants.stream().allMatch(v -> v.amount() == amount) ? amount : 0,
+          variants, variantsTruncated);
     }
   }
 
