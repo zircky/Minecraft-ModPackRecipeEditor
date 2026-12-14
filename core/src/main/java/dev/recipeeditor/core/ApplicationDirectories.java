@@ -106,7 +106,12 @@ public record ApplicationDirectories(Path roaming, Path local, Path legacy, Path
   }
 
   public void create() throws IOException {
-    for (final var path : List.of(roaming, profiles(), cache(), logs(), snapshots(), temporary())) {
+    createRuntimeDirectories();
+    Files.createDirectories(logs());
+  }
+
+  public void createRuntimeDirectories() throws IOException {
+    for (final var path : List.of(roaming, profiles(), cache(), snapshots(), temporary())) {
       Files.createDirectories(path);
     }
   }

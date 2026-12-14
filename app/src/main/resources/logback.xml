@@ -1,13 +1,11 @@
 <configuration>
     <conversionRule conversionWord="safeMessage" class="dev.recipeeditor.app.dev.SafeLogMessageConverter"/>
-    <property name="LOG_DIR" value="${mre.logDirectory:-${LOCALAPPDATA:-${user.home}/AppData/Local}/MinecraftRecipeEditor/logs}"/>
     <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
         <encoder><pattern>%d{HH:mm:ss.SSS} %-5level %logger{36} - %safeMessage%nopex%n</pattern></encoder>
     </appender>
-    <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
-        <file>${LOG_DIR}/application.log</file>
-        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
-            <fileNamePattern>${LOG_DIR}/application.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
+    <appender name="FILE" class="dev.recipeeditor.app.dev.LiteralDirectoryFileAppender">
+        <rollingPolicy class="ch.qos.logback.core.rolling.LiteralDirectoryRollingPolicy">
+            <fileNamePattern>application.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
             <maxFileSize>10MB</maxFileSize>
             <maxHistory>14</maxHistory>
             <totalSizeCap>200MB</totalSizeCap>
