@@ -28,22 +28,34 @@ public final class SqliteSnapshotStore {
   private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(SqliteSnapshotStore.class);
   private static final int APPLICATION_ID = 0x4d524553; // MRES
   private static final int SCHEMA_VERSION = 2;
-  private static final long MAX_BYTES = 256L * 1024 * 1024;
+  private static final long MIB = 1024L * 1024;
+  private static final Map<String, Long> TABLE_LIMITS = Map.of(
+      "registry", 96 * MIB, "tags", 64 * MIB, "recipes", 256 * MIB,
+      "mods", 16 * MIB, "materials", 32 * MIB, "recipe_types", 32 * MIB,
+      "recipe_view_rows", 192 * MIB);
+  public static final int DEFAULT_GENERATIONS = 2;
   private static final List<String> DATASETS = List.of("registry", "tags", "recipes", "mods", "materials");
   private static final com.google.gson.Gson JSON = ProtocolCodec.GSON.newBuilder().serializeNulls().create();
   private static final com.google.gson.Gson BASE_JSON = JSON.newBuilder().registerTypeAdapterFactory(new SortedMaps()).create();
   private final Path cache;
   private final BooleanSupplier keepMigrationBackup;
   private final Consumer<String> cacheNotice;
+  private final java.util.function.IntSupplier retainedGenerations;
 
   public SqliteSnapshotStore(final Path cache) {
-    this(cache, () -> true, ignored -> {});
+    this(cache, () -> false, ignored -> {});
   }
 
   public SqliteSnapshotStore(final Path cache, final BooleanSupplier keepMigrationBackup, final Consumer<String> cacheNotice) {
+    this(cache, keepMigrationBackup, () -> DEFAULT_GENERATIONS, cacheNotice);
+  }
+
+  public SqliteSnapshotStore(final Path cache, final BooleanSupplier keepMigrationBackup,
+                             final java.util.function.IntSupplier retainedGenerations, final Consumer<String> cacheNotice) {
     this.cache = cache.toAbsolutePath().normalize();
     this.keepMigrationBackup = Objects.requireNonNull(keepMigrationBackup);
     this.cacheNotice = Objects.requireNonNull(cacheNotice);
+    this.retainedGenerations = Objects.requireNonNull(retainedGenerations);
   }
 
   public Path database(final ModpackFingerprint fingerprint) {
@@ -178,6 +190,7 @@ public final class SqliteSnapshotStore {
             writeRows(connection, "mods", generation, snapshot.mods(), Mod::id, budget, payloads);
             writeRows(connection, "materials", generation, snapshot.materials(), Material::id, budget, payloads);
           }
+          writeViewerRows(connection, generation, null, snapshot, budget);
         } else {
           generation = updateViewerRows(connection, fingerprint, base, snapshot, budget);
         }
@@ -200,12 +213,24 @@ public final class SqliteSnapshotStore {
       throw new IOException("Could not save runtime snapshot database", failure);
     }
     if (backup != null) finishMigration(file, backup, generation, snapshot.snapshotId(), keepBackup);
+    if (base == null) {
+      try (var maintenance = connect(file, false)) {
+        maintenance.setAutoCommit(false);
+        prune(maintenance, fingerprint);
+        maintenance.commit();
+      } catch (SQLException failure) {
+        LOG.warn("Snapshot committed, but generation cleanup failed: {}", file, failure);
+        notice("Snapshot saved. Previous generations could not be cleaned up. Use Optimize cache to retry.");
+      }
+    }
+    expireBackups(file);
     LOG.info("SQLite runtime save: stage={} journal=WAL synchronous={} transactions=1 rows={} batches={} payloadBytes={} compressedBaseBytes={} reusedPayloads={} compressedViewerBytes={} dbBytes={} openMs={} writeMs={} commitMs={} closeMs={}",
         base == null ? "base" : "viewer", synchronous, budget.rows, budget.batches, budget.total, budget.compressed, budget.reused, budget.stored, Files.size(file),
         millis(opened - started), millis(written - opened), millis(committed - written), millis(System.nanoTime() - committed));
   }
 
   private Path backUpSchemaOne(final Path file) throws IOException, SQLException {
+    requireSpace(file, 2);
     notice("Backing up the schema 1 runtime cache before upgrade…");
     final String stamp = java.time.format.DateTimeFormatter.ofPattern("uuuuMMdd-HHmmss")
         .withZone(java.time.ZoneOffset.UTC).format(java.time.Instant.now());
@@ -252,16 +277,43 @@ public final class SqliteSnapshotStore {
       notice("Cache upgrade verification failed. Schema 1 backup kept at " + backup);
       return;
     }
-    if (!keepBackup) {
-      try {
-        Files.delete(backup);
-        notice("Cache upgraded to schema 2 and verified. The backup was removed per the retention setting.");
-        return;
-      } catch (IOException failure) {
-        LOG.warn("Could not remove cache backup {}", backup, failure);
-      }
+    try {
+      final var key = new ModpackFingerprint(file.getParent().getFileName().toString());
+      if (!loadLatest(key).map(Snapshot::snapshotId).orElse("").equals(snapshotId))
+        throw new IOException("Could not reopen the verified runtime generation");
+      final var verified = backup.resolveSibling(backup.getFileName().toString().replace(".backup.db", ".verified.backup.db"));
+      Files.setLastModifiedTime(backup, java.nio.file.attribute.FileTime.from(java.time.Instant.now()));
+      Files.move(backup, verified, StandardCopyOption.ATOMIC_MOVE);
+      notice("Cache upgraded to schema 2 and verified. Backup retained "
+          + (keepBackup ? "indefinitely" : "for 7 days") + " at " + verified);
+    } catch (IOException failure) {
+      LOG.warn("Could not confirm cache backup retention {}", backup, failure);
+      notice("Cache backup retained pending successful verification at " + backup);
     }
-    notice("Cache upgraded to schema 2 and verified. Schema 1 backup kept at " + backup);
+  }
+
+  private void expireBackups(final Path file) {
+    if (keepMigrationBackup.getAsBoolean()) return;
+    final var cutoff = java.time.Instant.now().minus(java.time.Duration.ofDays(7));
+    try (var files = Files.newDirectoryStream(file.getParent(), "snapshot.schema1-*.verified.backup.db")) {
+      for (final var backup : files) {
+        if (Files.isRegularFile(backup, LinkOption.NOFOLLOW_LINKS)
+            && Files.getLastModifiedTime(backup, LinkOption.NOFOLLOW_LINKS).toInstant().isBefore(cutoff)) {
+          Files.deleteIfExists(backup);
+          notice("Removed expired verified runtime cache backup " + backup.getFileName());
+        }
+      }
+    } catch (IOException failure) {
+      LOG.warn("Could not expire verified runtime cache backups: {}", file, failure);
+    }
+  }
+
+  private void requireSpace(final Path file, final int copies) throws IOException {
+    final var wal = file.resolveSibling(file.getFileName() + "-wal");
+    final long cacheBytes = Files.size(file) + (Files.exists(wal) ? Files.size(wal) : 0);
+    final long required = copies * cacheBytes + 16 * MIB;
+    if (Files.getFileStore(file).getUsableSpace() < required)
+      throw new IOException("Runtime cache maintenance needs at least " + required + " free bytes on the cache volume");
   }
 
   private void notice(final String message) {
@@ -288,20 +340,111 @@ public final class SqliteSnapshotStore {
     }
   }
 
-  /** On-demand compaction. Preserves the schema and all saved generations. */
+  private void prune(final Connection connection, final ModpackFingerprint fingerprint) throws SQLException {
+    final int keep = Math.clamp(retainedGenerations.getAsInt(), 1, 10);
+    final String obsolete = "SELECT generation FROM snapshots WHERE fingerprint = ? ORDER BY generation DESC LIMIT -1 OFFSET ?";
+    try (var query = connection.prepareStatement(obsolete)) {
+      query.setString(1, fingerprint.value());
+      query.setInt(2, keep);
+      try (var rows = query.executeQuery()) {
+        if (!rows.next()) return;
+      }
+    }
+    final var tables = new ArrayList<>(DATASETS);
+    tables.addAll(List.of("recipe_view_rows", "recipe_types", "snapshots"));
+    for (final String table : tables) {
+      try (var delete = connection.prepareStatement("DELETE FROM " + table + " WHERE generation IN (" + obsolete + ")")) {
+        delete.setString(1, fingerprint.value());
+        delete.setInt(2, keep);
+        delete.executeUpdate();
+      }
+    }
+    deleteUnusedPayloads(connection);
+  }
+
+  private void deleteUnusedPayloads(final Connection connection) throws SQLException {
+    final String references = DATASETS.stream().map(table -> "SELECT payload FROM " + table + " WHERE typeof(payload) = 'blob'")
+        .collect(java.util.stream.Collectors.joining(" UNION ALL "));
+    try (var command = connection.createStatement()) {
+      command.executeUpdate("DELETE FROM snapshot_payloads WHERE digest NOT IN (" + references + ")");
+    }
+  }
+
+  /** On-demand conversion of legacy payloads followed by compaction. */
   public void optimize(final ModpackFingerprint fingerprint) throws IOException {
     final Path file = database(fingerprint);
     checkPath(file);
     if (!Files.isRegularFile(file)) throw new IOException("The runtime cache no longer exists.");
+    requireSpace(file, 3);
     notice("Optimizing runtime cache…");
+    Path backup = null;
+    long generation = 0;
+    String snapshotId = null;
     try (var connection = connect(file, false); var command = connection.createStatement()) {
       verify(connection);
+      connection.setAutoCommit(false);
+      try {
+        if (pragma(connection, "user_version") == 1) {
+          backup = backUpSchemaOne(file);
+          command.executeUpdate("CREATE TABLE IF NOT EXISTS snapshot_payloads (digest BLOB PRIMARY KEY, payload BLOB NOT NULL) WITHOUT ROWID");
+          command.executeUpdate("CREATE TABLE IF NOT EXISTS recipe_types (generation INTEGER NOT NULL REFERENCES snapshots(generation), ordinal INTEGER NOT NULL, resource_key TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (generation, ordinal), UNIQUE (generation, resource_key)) WITHOUT ROWID");
+          command.executeUpdate("CREATE TABLE IF NOT EXISTS recipe_view_rows (generation INTEGER NOT NULL, ordinal INTEGER NOT NULL, payload BLOB, PRIMARY KEY (generation, ordinal), FOREIGN KEY (generation, ordinal) REFERENCES recipes(generation, ordinal) ON DELETE CASCADE) WITHOUT ROWID");
+          command.executeUpdate("PRAGMA user_version = " + SCHEMA_VERSION);
+          try (var rows = command.executeQuery("SELECT generation, snapshot_id FROM snapshots ORDER BY generation DESC LIMIT 1")) {
+            if (!rows.next()) throw new IOException("No runtime generation to verify");
+            generation = rows.getLong(1);
+            snapshotId = rows.getString(2);
+          }
+        }
+        prune(connection, fingerprint);
+        try (var payloads = new PayloadWriter(connection, new Budget())) {
+          for (final String table : DATASETS) recode(connection, table, payloads);
+        }
+        deleteUnusedPayloads(connection);
+        connection.commit();
+      } catch (IOException | SQLException | RuntimeException failure) {
+        connection.rollback();
+        throw failure;
+      }
+      connection.setAutoCommit(true);
       command.execute("VACUUM");
       command.execute("PRAGMA wal_checkpoint(TRUNCATE)");
       notice("Checking optimized runtime cache…");
       verify(connection);
     } catch (SQLException failure) {
       throw new IOException("Could not optimize runtime cache", failure);
+    }
+    if (backup != null) finishMigration(file, backup, generation, snapshotId, keepMigrationBackup.getAsBoolean());
+    expireBackups(file);
+  }
+
+  private void recode(final Connection connection, final String table, final PayloadWriter payloads) throws SQLException, IOException {
+    notice("Compressing legacy " + table + " rows…");
+    try (var select = connection.prepareStatement("SELECT generation, ordinal, payload FROM " + table
+        + " WHERE (generation, ordinal) > (?, ?) AND typeof(payload) = 'text' ORDER BY generation, ordinal LIMIT 128");
+         var update = connection.prepareStatement("UPDATE " + table + " SET payload = ? WHERE generation = ? AND ordinal = ?")) {
+      long generation = Long.MIN_VALUE;
+      int ordinal = -1;
+      while (true) {
+        select.setLong(1, generation);
+        select.setInt(2, ordinal);
+        int count = 0;
+        try (var rows = select.executeQuery()) {
+          while (rows.next()) {
+            final byte[] raw = rows.getString(3).getBytes(StandardCharsets.UTF_8);
+            if (raw.length > ProtocolCodec.MAX_RECORD_BYTES) throw new IOException("Oversized legacy payload in " + table);
+            update.setBytes(1, payloads.reference(raw));
+            generation = rows.getLong(1);
+            ordinal = rows.getInt(2);
+            update.setLong(2, generation);
+            update.setInt(3, ordinal);
+            update.addBatch();
+            count++;
+          }
+        }
+        if (count == 0) return;
+        update.executeBatch();
+      }
     }
   }
 
@@ -328,6 +471,16 @@ public final class SqliteSnapshotStore {
         generation = result.getLong(1);
       }
     }
+    writeViewerRows(connection, generation, base, snapshot, budget);
+    try (var statement = connection.prepareStatement("DELETE FROM recipe_types WHERE generation = ?")) {
+      statement.setLong(1, generation);
+      statement.executeUpdate();
+    }
+    return generation;
+  }
+
+  private void writeViewerRows(final Connection connection, final long generation, final Snapshot base,
+                               final Snapshot snapshot, final Budget budget) throws SQLException, IOException {
     final var compressor = new java.util.zip.Deflater(java.util.zip.Deflater.BEST_SPEED);
     final var bytes = new java.io.ByteArrayOutputStream();
     try (var statement = connection.prepareStatement("""
@@ -336,17 +489,18 @@ public final class SqliteSnapshotStore {
         """)) {
       int pending = 0;
       for (int i = 0; i < snapshot.recipes().size(); i++) {
-        final var previous = base.recipes().get(i);
+        final var previous = base == null ? null : base.recipes().get(i);
         final var recipe = snapshot.recipes().get(i);
         if (previous == recipe) continue;
-        if (!previous.id().equals(recipe.id())) throw new IOException("Viewer recipe order changed");
+        if (previous != null && !previous.id().equals(recipe.id())) throw new IOException("Viewer recipe order changed");
         final String json = recipe.viewerRowsJson();
+        if (base == null && json == null) continue;
         statement.setLong(1, generation);
         statement.setInt(2, i);
         if (json == null) statement.setNull(3, java.sql.Types.BLOB);
         else {
           final byte[] raw = json.getBytes(StandardCharsets.UTF_8);
-          budget.add(raw.length);
+          budget.add("recipe_view_rows", raw.length);
           bytes.reset();
           compressor.reset();
           try (var out = new java.util.zip.DeflaterOutputStream(bytes, compressor)) {
@@ -365,11 +519,6 @@ public final class SqliteSnapshotStore {
     } finally {
       compressor.end();
     }
-    try (var statement = connection.prepareStatement("DELETE FROM recipe_types WHERE generation = ?")) {
-      statement.setLong(1, generation);
-      statement.executeUpdate();
-    }
-    return generation;
   }
 
   /**
@@ -395,7 +544,7 @@ public final class SqliteSnapshotStore {
           final var budget = new Budget();
           while (result.next()) {
             final byte[] json = result.getString(1).getBytes(StandardCharsets.UTF_8);
-            budget.add(json.length);
+            budget.add("recipe_types", json.length);
             rows.add(decode(json, RecipeTypeRegistry.Descriptor.class, ProtocolCodec.MAX_RECORD_BYTES));
           }
         }
@@ -447,19 +596,21 @@ public final class SqliteSnapshotStore {
         "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'recipe_view_rows'")) {
       if (!table.next()) return recipes;
     }
-    try (var statement = connection.prepareStatement("SELECT ordinal, payload FROM recipe_view_rows WHERE generation = ? ORDER BY ordinal")) {
+    try (var statement = connection.prepareStatement("SELECT ordinal, payload, length(payload) FROM recipe_view_rows WHERE generation = ? ORDER BY ordinal")) {
       statement.setLong(1, generation);
       try (var rows = statement.executeQuery()) {
         while (rows.next()) {
           final int ordinal = rows.getInt(1);
           if (ordinal < 0 || ordinal >= recipes.size()) throw new IOException("Invalid viewer row ordinal");
+          if (rows.getLong(3) > ProtocolCodec.MAX_RECORD_BYTES + 65536L)
+            throw new IOException("Oversized compressed viewer row");
           final byte[] packed = rows.getBytes(2);
           byte[] json = null;
           if (packed != null) {
             try (var in = new java.util.zip.InflaterInputStream(new java.io.ByteArrayInputStream(packed))) {
               json = in.readNBytes(ProtocolCodec.MAX_RECORD_BYTES + 1);
             }
-            budget.add(json.length);
+            budget.add("recipe_view_rows", json.length);
           }
           recipes.set(ordinal, recipes.get(ordinal).withStoredViewerRows(json));
         }
@@ -574,9 +725,11 @@ public final class SqliteSnapshotStore {
     try (var statement = connection.prepareStatement("INSERT INTO " + table + " VALUES (?, ?, ?, ?)")) {
       for (int index = 0; index < rows.size(); index++) {
         final T row = rows.get(index);
-        final String json = (payloads == null ? JSON : BASE_JSON).toJson(row);
+        final Object serialized = payloads != null && row instanceof Recipe recipe && recipe.hasProperty(
+            dev.recipeeditor.companionprotocol.RecipeViewSlots.CAPABILITY) ? recipe.withStoredViewerRows(null) : row;
+        final String json = (payloads == null ? JSON : BASE_JSON).toJson(serialized);
         final byte[] raw = json.getBytes(StandardCharsets.UTF_8);
-        budget.add(raw.length);
+        budget.add(table, raw.length);
         statement.setLong(1, generation);
         statement.setInt(2, index);
         statement.setString(3, key.apply(row));
@@ -606,9 +759,9 @@ public final class SqliteSnapshotStore {
     final boolean references = pragma(connection, "user_version") >= SCHEMA_VERSION;
     final var digest = references ? payloadDigest() : null;
     final String sql = references
-        ? "SELECT r.ordinal, r.payload, p.payload, typeof(r.payload) FROM " + table
+        ? "SELECT r.ordinal, r.payload, p.payload, typeof(r.payload), length(CAST(r.payload AS BLOB)), length(p.payload) FROM " + table
             + " r LEFT JOIN snapshot_payloads p ON p.digest = r.payload WHERE r.generation = ? ORDER BY r.ordinal"
-        : "SELECT ordinal, payload FROM " + table + " WHERE generation = ? ORDER BY ordinal";
+        : "SELECT ordinal, payload, length(CAST(payload AS BLOB)) FROM " + table + " WHERE generation = ? ORDER BY ordinal";
     try (var statement = connection.prepareStatement(sql)) {
       statement.setLong(1, generation);
       try (var result = statement.executeQuery()) {
@@ -617,14 +770,18 @@ public final class SqliteSnapshotStore {
             throw new IOException("Invalid record sequence in " + table);
           }
           final byte[] json;
+          if (result.getLong(references ? 5 : 3) > ProtocolCodec.MAX_RECORD_BYTES)
+            throw new IOException("Oversized snapshot record in " + table);
           if (references && "blob".equals(result.getString(4))) {
+            if (result.getLong(6) > ProtocolCodec.MAX_RECORD_BYTES + 65536L)
+              throw new IOException("Oversized compressed snapshot record in " + table);
             final var packed = result.getBytes(3);
             if (packed == null) throw new IOException("Missing shared runtime payload in " + table);
             try (var in = new java.util.zip.InflaterInputStream(new java.io.ByteArrayInputStream(packed))) {
               json = in.readNBytes(ProtocolCodec.MAX_RECORD_BYTES + 1);
             }
           } else json = result.getString(2).getBytes(StandardCharsets.UTF_8);
-          budget.add(json.length);
+          budget.add(table, json.length);
           if (references && "blob".equals(result.getString(4)) && !Arrays.equals(result.getBytes(2), digest.digest(json)))
             throw new IOException("Shared runtime payload checksum mismatch in " + table);
           rows.add(decode(json, type, ProtocolCodec.MAX_RECORD_BYTES));
@@ -659,15 +816,13 @@ public final class SqliteSnapshotStore {
     private long compressed, reused;
     private int rows, batches;
 
-    void add(final String json) throws IOException {
-      add(json.getBytes(StandardCharsets.UTF_8).length);
-    }
+    private final Map<String, Long> decoded = new HashMap<>();
 
-    void add(final int bytes) throws IOException {
+    void add(final String table, final int bytes) throws IOException {
       total += bytes;
-      if (bytes > ProtocolCodec.MAX_RECORD_BYTES || total > MAX_BYTES) {
-        throw new IOException("Snapshot record or total byte limit exceeded");
-      }
+      final long used = decoded.merge(table, (long) bytes, Long::sum);
+      if (bytes > ProtocolCodec.MAX_RECORD_BYTES || used > TABLE_LIMITS.get(table))
+        throw new IOException("Snapshot byte limit exceeded in " + table + " (" + used + " bytes)");
     }
   }
 

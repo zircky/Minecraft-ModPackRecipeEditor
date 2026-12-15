@@ -101,6 +101,21 @@ final class RecipeViewerRolesTest {
   }
 
   @Test
+  void staleViewerHistoryExpiresWhileRecentUnrefreshedEvidenceKeepsItsCaptureTime() {
+    final var row = recipe(0, RAW, slot(Role.INPUT, 2), Source.emi, null);
+    final var now = java.time.Instant.now();
+    final var fresh = snapshot(List.of(row), now.minus(java.time.Duration.ofDays(5)).toString());
+    final var stale = snapshot(List.of(row), now.minus(java.time.Duration.ofDays(31)).toString());
+    final var next = snapshot(List.of(recipe(0, RAW, List.of())), now.toString());
+    final var retained = RecipeViewerHistory.merge(fresh, next);
+    final var repeated = RecipeViewerHistory.merge(retained, next);
+    final var observations = repeated.recipes().getFirst().property(RecipeViewSlots.CAPABILITY).getAsJsonArray();
+    assertEquals(1, observations.size());
+    assertEquals(fresh.environment().collectedAt(), observations.get(0).getAsJsonObject().get("historyCapturedAt").getAsString());
+    assertEquals(next, RecipeViewerHistory.merge(stale, next));
+  }
+
+  @Test
   void coverageCountsSourcesAndMissingRecipesByRuntimeType() {
     final var withBoth = recipe(0, RAW, slot(Role.INPUT, 2), Source.emi, Role.INPUT);
     final var without = recipe(1, RAW, List.of());
@@ -249,8 +264,12 @@ final class RecipeViewerRolesTest {
   private static JsonObject payload(final String raw) { return JsonParser.parseString(raw).getAsJsonObject(); }
 
   private static RuntimeData.Snapshot snapshot(final List<RuntimeData.Recipe> recipes) {
+    return snapshot(recipes, "test");
+  }
+
+  private static RuntimeData.Snapshot snapshot(final List<RuntimeData.Recipe> recipes, final String collectedAt) {
     return new RuntimeData.Snapshot(2, "viewer-tests", true,
-        new RuntimeData.Environment("test", "test", "1.21.1", "NEOFORGE", "test", "test", 0, "test"),
+        new RuntimeData.Environment("test", "test", "1.21.1", "NEOFORGE", "test", "test", 0, collectedAt),
         List.of(), List.of(), recipes, List.of(), List.of());
   }
 }

@@ -81,13 +81,17 @@ final class SnapshotSchemaMigrationTest {
       statement.execute("DROP TRIGGER interrupt_second_recipe");
       store.save(KEY, successor(prior));
       assertEquals(2, number(file, "PRAGMA user_version"));
+      final var verified = backups(file).stream().filter(path -> path.toString().endsWith(".verified.backup.db"))
+          .findFirst().orElseThrow();
+      assertTrue(messages.stream().anyMatch(note -> note.contains("retained for 7 days")));
+      Files.setLastModifiedTime(verified, java.nio.file.attribute.FileTime.from(java.time.Instant.now().minus(java.time.Duration.ofDays(8))));
+      store.save(KEY, successor(prior));
       assertEquals(List.of(backup), backups(file));
-      assertTrue(messages.stream().anyMatch(note -> note.contains("removed per the retention setting")));
     }
   }
 
   @Test
-  void compactsOnlyWhenRequestedAndPreservesTheLegacySchema() throws Exception {
+  void compactsOnlyWhenRequestedAndReencodesLegacyRows() throws Exception {
     final var store = fixture(true, new ArrayList<>());
     final var file = store.database(KEY);
     final var original = store.loadLatest(KEY).orElseThrow();
@@ -102,7 +106,9 @@ final class SnapshotSchemaMigrationTest {
     store.optimize(KEY);
     assertEquals(0, store.space(KEY).reclaimableBytes());
     assertTrue(store.space(KEY).databaseBytes() < space.databaseBytes());
-    assertEquals(1, number(file, "PRAGMA user_version"));
+    assertEquals(2, number(file, "PRAGMA user_version"));
+    assertEquals(0, number(file, "SELECT count(*) FROM recipes WHERE typeof(payload) = 'text'"));
+    assertEquals(1, number(backups(file).getFirst(), "PRAGMA user_version"));
     assertEquals(original, store.loadLatest(KEY).orElseThrow());
   }
 

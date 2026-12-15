@@ -36,6 +36,8 @@ final class SnapshotPersistenceTest {
     final var fingerprint = ModpackFingerprint.calculate(SnapshotFingerprintTest.pack(root));
     final Path cache = root.resolve("cache with spaces");
     final var store = new SqliteSnapshotStore(cache);
+    store.save(fingerprint, new Snapshot(legacy.schemaVersion(), "expired", true, legacy.environment(),
+        legacy.registries(), legacy.tags(), legacy.recipes(), legacy.mods(), legacy.diagnostics(), legacy.materials()));
     store.save(fingerprint, legacy);
     store.save(fingerprint, latest);
     assertEquals(latest, new SqliteSnapshotStore(cache).loadLatest(fingerprint).orElseThrow());

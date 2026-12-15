@@ -69,11 +69,14 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   private final Label previewAvailability = new Label();
   private final Label snapshotStatus = new Label("Snapshot: NOT_AVAILABLE");
   private static final String KEEP_CACHE_BACKUPS = "keepRuntimeCacheUpgradeBackups";
+  private static final String CACHE_GENERATIONS = "runtimeCacheGenerations";
   private final Label cacheMaintenance = new Label();
   private final Button optimizeCache = new Button("Optimize cache");
-  private final CheckBox keepCacheBackups = new CheckBox("Keep schema upgrade backups");
+  private final CheckBox keepCacheBackups = new CheckBox("Keep verified backups indefinitely");
+  private final Spinner<Integer> cacheGenerations = new Spinner<>(1, 10, SqliteSnapshotStore.DEFAULT_GENERATIONS);
   private final SqliteSnapshotStore store = new SqliteSnapshotStore(ApplicationDirectories.current().cache(),
-      () -> previewPreferences.getBoolean(KEEP_CACHE_BACKUPS, true),
+      () -> previewPreferences.getBoolean(KEEP_CACHE_BACKUPS, false),
+      () -> previewPreferences.getInt(CACHE_GENERATIONS, SqliteSnapshotStore.DEFAULT_GENERATIONS),
       message -> Platform.runLater(() -> {
         if (!this.closed) cacheMaintenance.setText(message);
       }));
@@ -207,10 +210,13 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     diagnostics.setEditable(false);
     offline.setOnAction(event -> openCached());
     optimizeCache.setOnAction(event -> optimizeCache());
-    keepCacheBackups.setSelected(previewPreferences.getBoolean(KEEP_CACHE_BACKUPS, true));
+    keepCacheBackups.setSelected(previewPreferences.getBoolean(KEEP_CACHE_BACKUPS, false));
     keepCacheBackups.selectedProperty().addListener((ignored, previous, selected) ->
         previewPreferences.putBoolean(KEEP_CACHE_BACKUPS, selected));
-    keepCacheBackups.setTooltip(new Tooltip("Keep the timestamped backup after a verified schema upgrade. Failed upgrades always retain the backup."));
+    keepCacheBackups.setTooltip(new Tooltip("Verified backups expire after 7 days during cache maintenance. Failed upgrades retain their backups."));
+    cacheGenerations.getValueFactory().setValue(Math.clamp(previewPreferences.getInt(CACHE_GENERATIONS,
+        SqliteSnapshotStore.DEFAULT_GENERATIONS), 1, 10));
+    cacheGenerations.valueProperty().addListener((ignored, previous, value) -> previewPreferences.putInt(CACHE_GENERATIONS, value));
     cacheMaintenance.setWrapText(true);
     cacheMaintenance.setManaged(false);
     cacheMaintenance.textProperty().addListener((ignored, previous, text) -> cacheMaintenance.setManaged(!text.isBlank()));
@@ -222,7 +228,8 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     sceneProperty().addListener((obs, before, scene) -> monitorInstallation());
     installCompanion.setOnAction(event -> installBundledCompanion());
     remoteCompanion.setOnAction(event -> downloadCompanion());
-    final var actions = new FlowPane(installCompanion, connect, disconnect, sync, retryViewer, refreshGregTech, cancel, load, offline, view, optimizeCache, keepCacheBackups);
+    final var cacheRetention = new HBox(6, new Label("Cache generations"), cacheGenerations);
+    final var actions = new FlowPane(installCompanion, connect, disconnect, sync, retryViewer, refreshGregTech, cancel, load, offline, view, optimizeCache, cacheRetention, keepCacheBackups);
     actions.getStyleClass().add("filter-row");
     final var top = new VBox(new Label("Runtime connection · read only / localhost"), bundledCompanion,
         new HBox(8, remoteVersion, fetchReleases, remoteCompanion), new HBox(10, session, browse),
@@ -1352,7 +1359,8 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     cacheOperation(() -> store.space(key), before -> {
       final var review = new UiTheme().apply(new Alert(Alert.AlertType.CONFIRMATION,
           "Current database: " + mib(before.databaseBytes()) + ". Estimated free pages: " + mib(before.reclaimableBytes())
-              + ". SQLite may temporarily need up to twice the current database size in free disk space.",
+              + ". Optimization retains " + cacheGenerations.getValue() + " generations, compresses legacy rows and reclaims free pages."
+              + " Allow up to three database copies and 16 MiB of free space.",
           ButtonType.OK, ButtonType.CANCEL));
       review.setTitle("Optimize cache");
       if (review.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) {
@@ -1429,6 +1437,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     offline.setDisable(busy || pack == null);
     optimizeCache.setDisable(busy || collecting || !hasOpenedCache());
     keepCacheBackups.setDisable(busy || collecting);
+    cacheGenerations.setDisable(busy || collecting);
     session.setDisable(busy);
   }
 
