@@ -1003,10 +1003,11 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
                 collectionLog("Base collection finished", collectionStarted);
                 showCollectionStage(selected, "2/4 Saving base runtime snapshot");
                 final long saving = System.nanoTime();
+                final var prior = selected != null && previous == null
+                    ? lifecycle.previousViewerEvidence(selected).orElse(null) : previous;
                 final var retained = selected != null && data.viewerCollectionPending()
-                    ? dev.recipeeditor.companionclient.RecipeViewerHistory.merge(
-                        previous == null ? lifecycle.previousViewerEvidence(selected).orElse(null) : previous, data) : data;
-                final var saved = saveCollected(selected, before, retainPreviewScope(selected, before, previousFile, previous, retained), handshake);
+                    ? RecipeViewerHistory.merge(prior, data) : data;
+                final var saved = saveCollected(selected, before, retainPreviewScope(selected, before, previousFile, prior, retained), handshake);
                 collectionLog("Base persistence finished", saving);
                 return saved;
               }, storage)
@@ -1068,7 +1069,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
           showCollectionStage(selected, "4/4 Saving viewer slots");
           final long saving = System.nanoTime();
           final var merged = selected == null ? data
-              : dev.recipeeditor.companionclient.RecipeViewerHistory.merge(base.snapshot(), data);
+              : RecipeViewerHistory.merge(base.snapshot(), data);
           final var saved = saveCollected(selected, base.fingerprint(), merged, base.snapshot(), handshake);
           collectionLog("Viewer persistence finished", saving);
           return saved;
@@ -1092,11 +1093,23 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
                                                   final RuntimeData.Snapshot previous, final RuntimeData.Snapshot next) {
     final var notes = new ArrayList<String>(next.diagnostics());
     notes.removeIf(note -> note.startsWith(RuntimeData.PREVIEW_SCOPE) || note.startsWith(SnapshotLifecycle.PREVIOUS_PREVIEW_FINGERPRINT)
-        || note.startsWith(dev.recipeeditor.companionclient.SnapshotRenderIdentity.NOTE));
+        || SnapshotRenderIdentity.isIdentityNote(note));
     if (selected != null && !next.gregTechOnly()) {
       try {
-        final var identity = dev.recipeeditor.companionclient.SnapshotRenderIdentity.calculate(selected, next);
-        notes.add(dev.recipeeditor.companionclient.SnapshotRenderIdentity.NOTE + identity);
+        final var identity = SnapshotRenderIdentity.calculate(selected, next);
+        notes.add(SnapshotRenderIdentity.NOTE + identity);
+        if (previous != null && previous.environment().companionVersion().equals(next.environment().companionVersion())) {
+          final var alias = SnapshotRenderIdentity.verifiedLegacyAlias(selected, previous, identity);
+          alias.ifPresent(value -> notes.add(SnapshotRenderIdentity.LEGACY_ALIAS + value));
+          if (alias.isEmpty()) {
+            SnapshotRenderIdentity.from(previous).ifPresent(old -> {
+              if (!old.equals(identity)) notes.add(SnapshotRenderIdentity.STALE_SCOPE + old);
+              else previous.diagnostics().stream()
+                  .filter(note -> note.startsWith(SnapshotRenderIdentity.STALE_SCOPE))
+                  .findFirst().ifPresent(notes::add);
+            });
+          }
+        }
       } catch (IOException unavailable) {
         notes.add("Content-based preview reuse is unavailable: " + unavailable.getMessage());
       }

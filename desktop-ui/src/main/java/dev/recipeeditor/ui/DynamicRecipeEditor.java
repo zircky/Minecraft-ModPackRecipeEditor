@@ -112,6 +112,8 @@ final class DynamicRecipeEditor {
               if (!liveValidation) slot.describeTooltip("", "\nNo matching saved successful check. Verify in Minecraft.");
               return;
             }
+            if (structureOnly(serializer, target))
+              slot.describeTooltip("", "\n" + structureOnlyMessage(language));
             slot.editable(() -> pickInferredResource(slot, target, discovery, language, allowed,
                 SlotCapabilityChecks.quantityLimit(recipe.rawJson(), target, discovery), editSlot), null);
           };
@@ -128,6 +130,18 @@ final class DynamicRecipeEditor {
             ? readOnlyField(entry.getKey() + " · read-only selector", entry.getValue())
             : field(entry.getKey(), entry.getValue(), List.of(new Field(entry.getKey(), -1)), discovery, language, edit)));
     return content;
+  }
+
+  static boolean structureOnly(final String serializer, final InferredRecipeSlots.Slot slot) {
+    return slot.isTag() && (serializer.equals("immersiveengineering:generator_fuel") && slot.pointer().equals("/fluidTag")
+        || serializer.equals("immersiveengineering:mineral_mix") && (slot.pointer().startsWith("/ores/")
+            || slot.pointer().startsWith("/spoils/")));
+  }
+
+  static String structureOnlyMessage(final String language) {
+    return "ru_ru".equalsIgnoreCase(language)
+        ? "Проверено только по структуре. Сериализатор принимает отсутствующие теги."
+        : "Checked for structure only. The serializer accepts unresolved tags.";
   }
 
   private Optional<dev.recipeeditor.recipeengine.RecipeMachineLayout.Direction> confirmRole(final Button owner,

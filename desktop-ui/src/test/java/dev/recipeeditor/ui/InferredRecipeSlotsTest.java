@@ -41,6 +41,8 @@ final class InferredRecipeSlotsTest {
     final var slots = inference.find(root);
     assertEquals(List.of("/ores/0", "/spoils/0"), slots.stream().map(InferredRecipeSlots.Slot::pointer).toList());
     assertTrue(slots.stream().allMatch(slot -> slot.role() == Direction.OUTPUT && slot.kind() == SlotKind.ITEM));
+    assertTrue(DynamicRecipeEditor.structureOnly("immersiveengineering:mineral_mix", slots.getFirst()));
+    assertFalse(DynamicRecipeEditor.structureOnly("immersiveengineering:mineral_mix", slots.getLast()));
     assertTrue(new InferredRecipeSlots(Map.of()).find(root).stream().noneMatch(InferredRecipeSlots.Slot::editable));
     final var replacement = JsonParser.parseString(slots.get(1)
         .replace(root.toString(), ResourceLocation.parse("minecraft:sand"), 1, false)).getAsJsonObject();
@@ -62,6 +64,8 @@ final class InferredRecipeSlotsTest {
     assertEquals(Direction.INPUT, slot.role());
     assertEquals(SlotKind.FLUID, slot.kind());
     assertTrue(slot.isTag());
+    assertTrue(DynamicRecipeEditor.structureOnly("immersiveengineering:generator_fuel", slot));
+    assertTrue(DynamicRecipeEditor.structureOnlyMessage("ru_ru").startsWith("Проверено только по структуре"));
     assertEquals("c:biodiesel", slot.reference().toString());
     assertTrue(slot.amountKey().isEmpty());
     final var expected = root.deepCopy();

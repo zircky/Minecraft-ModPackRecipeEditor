@@ -68,6 +68,28 @@ final class PreviewCachePersistenceTest {
   }
 
   @Test
+  void reusesVerifiedContentAndMarksPreviewsFromChangedAssetsStale() throws Exception {
+    final var item = entry();
+    final var index = new RegistryIndex(List.of(item));
+    final var emptyHash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest());
+    final byte[] image = png(64);
+    final String previous = "a".repeat(64);
+    final var key = item.id() + "|default|" + emptyHash + "|64";
+    new PersistentItemPreviews(directory).write("inventory-content|" + previous + "|native-renderer-5", key, "test", 64, image, "");
+    final var environment = new RuntimeData.Environment("test", directory.toString(), "1.21.1", "NEOFORGE", "21", "0.3.5", 1, "2026-12-16");
+    try (var provider = new InventoryPreviewProvider(directory)) {
+      final var verified = new RuntimeData.Snapshot(1, "verified", true, environment, List.of(), List.of(), List.of(), List.of(),
+          List.of("Inventory render inputs v2: " + "b".repeat(64), "Verified previous inventory render inputs: " + previous));
+      provider.bindSnapshot(index, verified, "with-optimizers");
+      assertArrayEquals(image, provider.previewOffline(item, index, directory, 64, "").get(5, TimeUnit.SECONDS).png());
+      final var changed = new RuntimeData.Snapshot(1, "changed", true, environment, List.of(), List.of(), List.of(), List.of(),
+          List.of("Inventory render inputs v2: " + "c".repeat(64), "Changed previous inventory render inputs: " + previous));
+      provider.bindSnapshot(index, changed, "with-replaced-texture");
+      assertEquals(1, provider.collect(InventoryPreviewProvider.CollectionMode.VALIDATE, () -> false, () -> false, ignored -> {}).stale());
+    }
+  }
+
+  @Test
   void collectsMissingPreviewsAndReopensNativeAlphaOffline() throws Exception {
     final var captures = new java.util.concurrent.atomic.AtomicInteger();
     final var temporary = new java.util.concurrent.atomic.AtomicBoolean(true);

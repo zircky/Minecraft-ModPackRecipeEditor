@@ -212,7 +212,9 @@ public final class SqliteSnapshotStore {
       if (failure instanceof IOException io) throw io;
       throw new IOException("Could not save runtime snapshot database", failure);
     }
+    final long connectionClosed = System.nanoTime();
     if (backup != null) finishMigration(file, backup, generation, snapshot.snapshotId(), keepBackup);
+    final long cleanupStarted = System.nanoTime();
     if (base == null) {
       try (var maintenance = connect(file, false)) {
         maintenance.setAutoCommit(false);
@@ -223,10 +225,12 @@ public final class SqliteSnapshotStore {
         notice("Snapshot saved. Previous generations could not be cleaned up. Use Optimize cache to retry.");
       }
     }
+    final long cleanupFinished = System.nanoTime();
     expireBackups(file);
-    LOG.info("SQLite runtime save: stage={} journal=WAL synchronous={} transactions=1 rows={} batches={} payloadBytes={} compressedBaseBytes={} reusedPayloads={} compressedViewerBytes={} dbBytes={} openMs={} writeMs={} commitMs={} closeMs={}",
+    LOG.info("SQLite runtime save: stage={} journal=WAL synchronous={} transactions=1 rows={} batches={} payloadBytes={} compressedBaseBytes={} reusedPayloads={} compressedViewerBytes={} dbBytes={} openMs={} writeMs={} commitMs={} closeMs={} existingPayloads={} digestIndexMs={} generationCleanupMs={}",
         base == null ? "base" : "viewer", synchronous, budget.rows, budget.batches, budget.total, budget.compressed, budget.reused, budget.stored, Files.size(file),
-        millis(opened - started), millis(written - opened), millis(committed - written), millis(System.nanoTime() - committed));
+        millis(opened - started), millis(written - opened), millis(committed - written), millis(connectionClosed - committed),
+        budget.existingPayloads, budget.digestIndexMillis, millis(cleanupFinished - cleanupStarted));
   }
 
   private Path backUpSchemaOne(final Path file) throws IOException, SQLException {
@@ -815,6 +819,8 @@ public final class SqliteSnapshotStore {
     private long stored;
     private long compressed, reused;
     private int rows, batches;
+    private int existingPayloads;
+    private long digestIndexMillis;
 
     private final Map<String, Long> decoded = new HashMap<>();
 
@@ -839,9 +845,12 @@ public final class SqliteSnapshotStore {
     PayloadWriter(final Connection connection, final Budget budget) throws SQLException {
       this.budget = budget;
       digest = payloadDigest();
+      final long started = System.nanoTime();
       try (var statement = connection.createStatement(); var rows = statement.executeQuery("SELECT digest FROM snapshot_payloads")) {
         while (rows.next()) hashes.add(java.nio.ByteBuffer.wrap(rows.getBytes(1)));
       }
+      budget.existingPayloads = hashes.size();
+      budget.digestIndexMillis = millis(System.nanoTime() - started);
       insert = connection.prepareStatement("INSERT INTO snapshot_payloads VALUES (?, ?)");
       compressor = new java.util.zip.Deflater(java.util.zip.Deflater.BEST_SPEED);
     }

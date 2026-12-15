@@ -1532,7 +1532,9 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
                 : projectSlotRoles.get(ProjectSlotRoles.key(recipe.type().displayId(), slot, root));
             final var candidate = saved == null ? slot : slot.withUserRole(saved.role());
             if (candidate.editable() && !inferredCapabilities.available(inferredModsHash, recipe, candidate, editorDiscovery, null).join().isEmpty())
-              return new BadgeData("DYNAMIC_EDITABLE", "At least one visual slot has a matching successful serializer check.");
+              return new BadgeData("DYNAMIC_EDITABLE", DynamicRecipeEditor.structureOnly(recipe.type().displayId(), candidate)
+                  ? DynamicRecipeEditor.structureOnlyMessage(language.getValue())
+                  : "At least one visual slot has a matching successful serializer check.");
           }
         }
         return new BadgeData("DYNAMIC_READ_ONLY", slots.stream().anyMatch(InferredRecipeSlots.Slot::editable)

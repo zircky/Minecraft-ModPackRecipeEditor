@@ -1,6 +1,7 @@
 package dev.recipeeditor.companionclient;
 
 import dev.recipeeditor.core.importing.*;
+import dev.recipeeditor.companionprotocol.RuntimeData;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -28,6 +29,9 @@ final class SnapshotRenderIdentityTest {
     final var added = new ModpackDefinition(root, root, before.structure(), before.minecraftVersion(), before.loader(), mods);
     assertNotEquals(fingerprintBefore, ModpackFingerprint.calculate(added));
     assertEquals(renderBefore, SnapshotRenderIdentity.calculate(added, fixture));
+    final var changedRecipes = new RuntimeData.Snapshot(fixture.schemaVersion(), fixture.snapshotId(), true,
+        fixture.environment(), fixture.registries(), List.of(), List.of(), fixture.mods(), fixture.diagnostics(), fixture.materials());
+    assertEquals(renderBefore, SnapshotRenderIdentity.calculate(added, changedRecipes));
 
     archive("sodium", "assets/minecraft/textures/item/iron_ingot.png");
     assertNotEquals(renderBefore, SnapshotRenderIdentity.calculate(added, fixture));

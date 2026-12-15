@@ -151,7 +151,7 @@ public final class InventoryPreviewProvider implements AutoCloseable {
   private static final String SURFACE_ROCK_CLASS = "com.gregtechceu.gtceu.api.item.SurfaceRockBlockItem";
   private static final Set<String> EMPTY_MINECRAFT_ITEMS = Set.of("air", "cave_air", "void_air");
 
-  private record SnapshotScope(RegistryIndex registry, String key, String installationKey, String previousKey, String foilKey, String rockKey, String batchKey, String legacyKey,
+  private record SnapshotScope(RegistryIndex registry, String key, String verifiedContentKey, String staleContentKey, String installationKey, String previousKey, String foilKey, String rockKey, String batchKey, String legacyKey,
                                String revision, String loader, String sessionId, Path instance,
                                Set<ResourceLocation> emptyItems, java.util.concurrent.atomic.AtomicReference<Boolean> compatibleLegacy) {
   }
@@ -202,11 +202,19 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     final String installationKey = prefix + revision;
     final String key = dev.recipeeditor.companionclient.SnapshotRenderIdentity.from(data)
         .map(hash -> "inventory-content|" + hash + "|" + revision).orElse(installationKey);
-    snapshot = new SnapshotScope(registry, key, installationKey, prefix + FIRST_NATIVE_REVISION, prefix + FOIL_BUFFER_REVISION,
+    final String verifiedContentKey = contentNote(data, dev.recipeeditor.companionclient.SnapshotRenderIdentity.LEGACY_ALIAS, revision);
+    final String staleContentKey = contentNote(data, dev.recipeeditor.companionclient.SnapshotRenderIdentity.STALE_SCOPE, revision);
+    snapshot = new SnapshotScope(registry, key, verifiedContentKey, staleContentKey, installationKey, prefix + FIRST_NATIVE_REVISION, prefix + FOIL_BUFFER_REVISION,
         prefix + SURFACE_ROCK_REVISION, prefix + BATCHED_GUI_REVISION, prefix + data.previewScopeId() + "|" + FIRST_NATIVE_REVISION, revision, environment.loader(),
         environment.sessionId(), Path.of(environment.sourceInstance()).toAbsolutePath().normalize(),
         java.util.concurrent.ConcurrentHashMap.newKeySet(), new java.util.concurrent.atomic.AtomicReference<>());
     notifyViews();
+  }
+
+  private String contentNote(final RuntimeData.Snapshot data, final String prefix, final String revision) {
+    return data.diagnostics().stream().filter(note -> note.startsWith(prefix))
+        .map(note -> note.substring(prefix.length())).filter(hash -> hash.matches("[a-f0-9]{64}"))
+        .map(hash -> "inventory-content|" + hash + "|" + revision).findFirst().orElse("");
   }
 
   private String rendererRevision(final String loader, final String version) {
@@ -292,6 +300,13 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     final var stable = disk.read(scope.key(), key, request.size(), null);
     if (stable.status() == PersistentItemPreviews.Status.READY
         || stable.status() == PersistentItemPreviews.Status.NOT_RENDERABLE) return stable;
+    if (!scope.verifiedContentKey().isEmpty()) {
+      final var verified = disk.read(scope.verifiedContentKey(), key, request.size(), null);
+      if (verified.status() == PersistentItemPreviews.Status.READY) return verified;
+    }
+    if (!scope.staleContentKey().isEmpty() && disk.read(scope.staleContentKey(), key, request.size(), null).status()
+        == PersistentItemPreviews.Status.READY)
+      return new PersistentItemPreviews.Entry(PersistentItemPreviews.Status.STALE, null, "Render assets changed");
     if (!scope.key().equals(scope.installationKey())) {
       Boolean compatible = scope.compatibleLegacy().get();
       if (compatible == null) {
@@ -829,7 +844,9 @@ public final class InventoryPreviewProvider implements AutoCloseable {
       final var state = stored.status();
       if (!scope.key().equals(scope.installationKey())) {
         final var representation = new ItemPreviewRequest(item.resourceId(), cachedPreview.resolution(), item.variant(), item.nbt());
-        if (disk.belongsTo(stored, scope.key(), diskKey(representation))) coverage.contentCached();
+        final String representationKey = diskKey(representation);
+        if (disk.belongsTo(stored, scope.key(), representationKey) || !scope.verifiedContentKey().isEmpty()
+            && disk.belongsTo(stored, scope.verifiedContentKey(), representationKey)) coverage.contentCached();
       }
       if (state == PersistentItemPreviews.Status.NOT_RENDERABLE) rememberEmpty(scope, item);
       final boolean localized = stored.localizedName() != null;

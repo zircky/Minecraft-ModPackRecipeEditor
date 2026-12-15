@@ -16,7 +16,10 @@ import java.util.zip.ZipFile;
 
 /** Content evidence for persistent inventory previews. The project fingerprint is deliberately independent. */
 public final class SnapshotRenderIdentity {
-  public static final String NOTE = "Inventory render inputs v1: ";
+  public static final String NOTE = "Inventory render inputs v2: ";
+  private static final String LEGACY_NOTE = "Inventory render inputs v1: ";
+  public static final String LEGACY_ALIAS = "Verified previous inventory render inputs: ";
+  public static final String STALE_SCOPE = "Changed previous inventory render inputs: ";
   private static final Set<RuntimeData.Kind> RENDERED_KINDS = EnumSet.of(RuntimeData.Kind.ITEM, RuntimeData.Kind.BLOCK,
       RuntimeData.Kind.FLUID);
   private static final Set<String> RENDER_OPTIONS = Set.of("resourcePacks", "incompatibleResourcePacks", "lang",
@@ -25,28 +28,52 @@ public final class SnapshotRenderIdentity {
   private SnapshotRenderIdentity() {}
 
   public static Optional<String> from(final RuntimeData.Snapshot snapshot) {
-    return snapshot.diagnostics().stream().filter(note -> note.startsWith(NOTE)).map(note -> note.substring(NOTE.length()))
+    return note(snapshot, NOTE).or(() -> note(snapshot, LEGACY_NOTE));
+  }
+
+  private static Optional<String> note(final RuntimeData.Snapshot snapshot, final String prefix) {
+    return snapshot.diagnostics().stream().filter(note -> note.startsWith(prefix)).map(note -> note.substring(prefix.length()))
         .filter(hash -> hash.matches("[a-f0-9]{64}")).findFirst();
   }
 
+  public static Optional<String> verifiedLegacyAlias(final ModpackDefinition pack, final RuntimeData.Snapshot previous,
+                                                       final String currentIdentity) throws IOException {
+    if (note(previous, NOTE).filter(currentIdentity::equals).isPresent()) return note(previous, LEGACY_ALIAS);
+    final var legacy = note(previous, LEGACY_NOTE);
+    if (legacy.isEmpty() || !legacy.get().equals(calculate(pack, previous, true))) return Optional.empty();
+    return currentIdentity.equals(calculate(pack, previous)) ? legacy : Optional.empty();
+  }
+
+  public static boolean isIdentityNote(final String note) {
+    return note.startsWith(NOTE) || note.startsWith(LEGACY_NOTE) || note.startsWith(LEGACY_ALIAS) || note.startsWith(STALE_SCOPE);
+  }
+
   public static String calculate(final ModpackDefinition pack, final RuntimeData.Snapshot snapshot) throws IOException {
+    return calculate(pack, snapshot, false);
+  }
+
+  private static String calculate(final ModpackDefinition pack, final RuntimeData.Snapshot snapshot, final boolean legacy) throws IOException {
     final var digest = sha256();
     final var namespaces = new HashSet<>(Set.of("minecraft"));
     final var environment = snapshot.environment();
-    add(digest, NOTE, environment.minecraftVersion(), environment.loader(), environment.loaderVersion(), environment.companionVersion());
-    snapshot.registries().stream().sorted(Comparator.comparing(RuntimeData.Registry::kind).thenComparing(RuntimeData.Registry::id))
+    add(digest, legacy ? LEGACY_NOTE : NOTE, environment.minecraftVersion(), environment.loader(), environment.loaderVersion(),
+        legacy ? environment.companionVersion() : "");
+    snapshot.registries().stream().filter(row -> legacy || RENDERED_KINDS.contains(row.kind()))
+        .sorted(Comparator.comparing(RuntimeData.Registry::kind).thenComparing(RuntimeData.Registry::id))
         .forEach(row -> {
           add(digest, row.kind().name(), row.id(), row.runtimeClass());
           new TreeMap<>(row.metadata()).forEach((key, value) -> add(digest, key, value));
           new TreeMap<>(row.stateProperties()).forEach((key, value) -> add(digest, key, value.toString()));
           if (RENDERED_KINDS.contains(row.kind())) namespaces.add(dev.recipeeditor.core.ResourceLocation.parse(row.id()).namespace());
         });
-    snapshot.tags().stream().sorted(Comparator.comparing(RuntimeData.Tag::kind).thenComparing(RuntimeData.Tag::id))
-        .forEach(row -> add(digest, row.kind().name(), row.id(), row.entries().stream().sorted().toList().toString()));
-    snapshot.recipes().stream().sorted(Comparator.comparing(RuntimeData.Recipe::id)).forEach(row -> {
-      final var codec = row.property("codecPayload");
-      add(digest, row.id(), row.type(), row.serializer(), codec == null ? row.propertiesWithoutViewer().toString() : codec.toString());
-    });
+    if (legacy) {
+      snapshot.tags().stream().sorted(Comparator.comparing(RuntimeData.Tag::kind).thenComparing(RuntimeData.Tag::id))
+          .forEach(row -> add(digest, row.kind().name(), row.id(), row.entries().stream().sorted().toList().toString()));
+      snapshot.recipes().stream().sorted(Comparator.comparing(RuntimeData.Recipe::id)).forEach(row -> {
+        final var codec = row.property("codecPayload");
+        add(digest, row.id(), row.type(), row.serializer(), codec == null ? row.propertiesWithoutViewer().toString() : codec.toString());
+      });
+    }
 
     final var root = pack.gameDirectory().toRealPath();
     final var ownedArchives = new TreeMap<Path, List<String>>();
@@ -56,13 +83,14 @@ public final class SnapshotRenderIdentity {
     }
     for (final var archive : ownedArchives.entrySet()) {
       final var file = checked(archive.getKey());
-      if (archive.getValue().stream().anyMatch(namespaces::contains)) {
+      final boolean ownsResources = archive.getValue().stream().anyMatch(namespaces::contains);
+      if (legacy && ownsResources) {
         add(digest, "recipe-or-item-owner", archive.getValue().stream().sorted().toList().toString(), ModpackFingerprint.hashFile(file));
         continue;
       }
       // A client-only mod can still override assets owned by a registered namespace.
       try (var zip = new ZipFile(file.toFile())) {
-        final var assets = zip.stream().filter(entry -> !entry.isDirectory() && sharedAsset(entry.getName(), namespaces))
+        final var assets = zip.stream().filter(entry -> !entry.isDirectory() && sharedAsset(entry.getName(), namespaces, !legacy && ownsResources))
             .sorted(Comparator.comparing(java.util.zip.ZipEntry::getName)).toList();
         for (final var asset : assets) {
           final var hash = sha256();
@@ -97,10 +125,10 @@ public final class SnapshotRenderIdentity {
     return HexFormat.of().formatHex(digest.digest());
   }
 
-  private static boolean sharedAsset(final String path, final Set<String> namespaces) {
+  private static boolean sharedAsset(final String path, final Set<String> namespaces, final boolean ownsResources) {
     final String[] parts = path.split("/", 4);
     if (parts.length < 4 || !parts[0].equals("assets")) return false;
-    return Set.of("atlases", "shaders").contains(parts[2]) || namespaces.contains(parts[1])
+    return Set.of("atlases", "shaders").contains(parts[2]) || (ownsResources || namespaces.contains(parts[1]))
         && Set.of("models", "textures", "items", "blockstates", "particles", "optifine").contains(parts[2]);
   }
 
