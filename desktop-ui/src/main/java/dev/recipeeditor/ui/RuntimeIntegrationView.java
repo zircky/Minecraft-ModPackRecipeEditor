@@ -267,10 +267,10 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   private Tab viewerCoverageTab() {
     viewerCoverage.getColumns().add(viewerColumn("Recipe type", RecipeViewerCoverage.Row::type));
     viewerCoverage.getColumns().add(viewerColumn("Observed sources", RecipeViewerCoverage.Row::sources));
-    viewerCoverage.getColumns().add(viewerColumn("EMI recipes", RecipeViewerCoverage.Row::emi));
-    viewerCoverage.getColumns().add(viewerColumn("JEI recipes", RecipeViewerCoverage.Row::jei));
-    viewerCoverage.getColumns().add(viewerColumn("Both", RecipeViewerCoverage.Row::both));
-    viewerCoverage.getColumns().add(viewerColumn("Without viewer", RecipeViewerCoverage.Row::missing));
+    viewerCoverage.getColumns().add(viewerColumn("With EMI alone", RecipeViewerCoverage.Row::emi));
+    viewerCoverage.getColumns().add(viewerColumn("With JEI alone", RecipeViewerCoverage.Row::jei));
+    viewerCoverage.getColumns().add(viewerColumn("Accumulated", RecipeViewerCoverage.Row::either));
+    viewerCoverage.getColumns().add(viewerColumn("Neither", RecipeViewerCoverage.Row::missing));
     viewerCoverage.getColumns().add(viewerColumn("Next collection", row -> row.guidance(installedViewers())));
     viewerCoverage.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
     final var content = new VBox(8, viewerAvailability, viewerCoverageSummary, viewerCoverage);
@@ -1263,10 +1263,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
       CompletableFuture.supplyAsync(() -> RecipeViewerCoverage.count(data), storage).thenAccept(rows -> Platform.runLater(() -> {
         if (closed || snapshot != data) return;
         viewerCoverage.getItems().setAll(rows);
-        viewerCoverageSummary.setText(rows.stream().filter(row -> row.emi() == 0 && row.jei() == 0).count()
-            + " of " + rows.size() + " types have no viewer coverage · "
-            + rows.stream().mapToInt(RecipeViewerCoverage.Row::missing).sum() + " of " + data.recipes().size()
-            + " recipes have no linked slots");
+        viewerCoverageSummary.setText(RecipeViewerCoverage.summarize(rows, data.recipes().size()));
       }));
     }
     snapshotStatus.setText(data.viewerCollectionFailure().map(reason -> "Snapshot: PARTIALLY_COLLECTED - " + reason)
@@ -1277,7 +1274,10 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     counts.setText("Items: " + count(RuntimeData.Kind.ITEM) + "   Blocks: " + count(RuntimeData.Kind.BLOCK) + "   Fluids: " + count(RuntimeData.Kind.FLUID) + "   Recipe types: " + count(RuntimeData.Kind.RECIPE_TYPE) + "   Serializers: " + count(RuntimeData.Kind.RECIPE_SERIALIZER) + "   Tags: " + data.tags().size() + "   Recipes: " + data.recipes().size());
     lastSync.setText((cached ? "Cached snapshot collected: " : "Last sync: ") + data.environment().collectedAt());
     registries.getItems().setAll(data.registries());
-    diagnostics.setText(String.join("\n", data.diagnostics()) + "\nSnapshot: " + file + "\nRuntime confidence applies only to this environment/time. Original source JSON is not inferred.");
+    diagnostics.setText(data.diagnostics().stream()
+        .map(note -> note.replaceFirst(" \\(\\d+ without a verified editor projection\\)$", ""))
+        .collect(java.util.stream.Collectors.joining("\n")) + "\nSnapshot: " + file
+        + "\nRuntime confidence applies only to this environment/time. Original source JSON is not inferred.");
     final var excluded = data.recipes().stream().filter(recipe ->
         !dev.recipeeditor.recipeengine.RecipeTypeDefinition.isRecipe(recipe.type())
             || !dev.recipeeditor.recipeengine.RecipeTypeDefinition.isRecipe(recipe.serializer()))

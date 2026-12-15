@@ -92,6 +92,34 @@ final class ExportPlannerTest {
   }
 
   @Test
+  void findsExplicitOperationsInAnotherScriptWithoutGuessingBroadOrComputedIds() throws Exception {
+    final var f = new ExportFixtures(root);
+    final var scripts = Files.createDirectories(f.source.resolve("kubejs/server_scripts/local/automation"));
+    Files.writeString(scripts.resolve("rewrite_conveyors.js"), """
+        ServerEvents.recipes(recipes => {
+          const id = 'factory:conveyors/computed';
+          recipes.remove({id});
+          recipes.remove({id: 'factory:conveyors/obsolete'});
+          recipes.replaceInput({id: 'factory:conveyors/iron'}, 'minecraft:iron_ingot', 'minecraft:copper_ingot');
+          recipes.shaped('minecraft:lever', ['P'], {P: 'minecraft:stick'}).id('factory:conveyors/lever');
+          recipes.remove({output: 'minecraft:lever'});
+          recipes.remove({mod: 'factory'});
+          recipes.remove({type: 'minecraft:crafting_shaped'});
+        });
+        """);
+    final var plan = f.plan(List.of("obsolete", "iron", "lever", "computed").stream()
+        .map(name -> f.create("factory:conveyors/" + name, f.raw)).toList(), ExportFormat.DATAPACK);
+    assertTrue(plan.valid(), plan.diagnostics().toString());
+    final var warnings = plan.diagnostics().stream().filter(d -> d.code() == ExportDiagnostic.Code.RECIPE_LOAD_ORDER).toList();
+    assertEquals(Set.of("factory:conveyors/obsolete", "factory:conveyors/iron", "factory:conveyors/lever"),
+        warnings.stream().flatMap(d -> d.recipeIds().stream()).map(ResourceLocation::toString)
+            .collect(java.util.stream.Collectors.toSet()));
+    assertTrue(warnings.stream().allMatch(d -> d.target().endsWith("rewrite_conveyors.js")));
+    assertTrue(plan.diagnostics().stream().anyMatch(d -> d.code() == ExportDiagnostic.Code.KUBEJS_SCRIPT_COVERAGE
+        && d.message().contains("computed IDs")));
+  }
+
+  @Test
   void autoPrefersDatapackButExposesAlternativesAndPerRecipeChoice() throws Exception {
     final var f = new ExportFixtures(root);
     final var c = f.create("crafttweaker:new", f.raw);

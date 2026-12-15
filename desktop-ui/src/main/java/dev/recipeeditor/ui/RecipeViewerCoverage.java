@@ -12,6 +12,8 @@ import java.util.TreeMap;
 
 final class RecipeViewerCoverage {
   record Row(String type, int emi, int jei, int both, int missing) {
+    int either() { return emi + jei - both; }
+
     String sources() {
       return emi > 0 ? jei > 0 ? "EMI + JEI" : "EMI" : jei > 0 ? "JEI" : "None";
     }
@@ -30,6 +32,22 @@ final class RecipeViewerCoverage {
       final String name = viewer.toUpperCase(java.util.Locale.ROOT);
       return installed.contains(viewer) ? "Collect with " + name + "." : "Try enabling " + name + " in the launcher.";
     }
+  }
+
+  static String summarize(final List<Row> rows, final int recipes) {
+    return String.join("\n",
+        line("With EMI alone", rows, recipes, Row::emi),
+        line("With JEI alone", rows, recipes, Row::jei),
+        line("Accumulated EMI or JEI", rows, recipes, Row::either));
+  }
+
+  private static String line(final String label, final List<Row> rows, final int recipes,
+                             final java.util.function.ToIntFunction<Row> count) {
+    final int linked = rows.stream().mapToInt(count).sum();
+    final long types = rows.stream().filter(row -> count.applyAsInt(row) > 0).count();
+    final double percent = recipes == 0 ? 0 : 100.0 * linked / recipes;
+    return String.format(java.util.Locale.ROOT, "%s · %,d / %,d recipes (%.1f%%) · %,d / %,d types · %,d without slots",
+        label, linked, recipes, percent, types, rows.size(), recipes - linked);
   }
 
   static List<Row> count(final RuntimeData.Snapshot data) {

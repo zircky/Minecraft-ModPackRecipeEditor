@@ -113,17 +113,14 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   private record BadgeData(String value, String details) {
   }
 
-  private record GroupBadges(BadgeData status, BadgeData change) {
-  }
-
   private record Projection(List<RecipeGroupingService.Group> groups, List<String> types,
                             Map<RecipeDefinition, RecipeGroupingService.Group> selection,
-                            Map<RecipeGroupingService.Group, GroupBadges> badges) {
+                            Map<RecipeGroupingService.Group, BadgeData> badges) {
   }
 
   private final LinkedHashMap<Query, Projection> projections = new LinkedHashMap<>(4, 0.75f, true);
   private Map<RecipeDefinition, RecipeGroupingService.Group> selectionGroups = Map.of();
-  private Map<RecipeGroupingService.Group, GroupBadges> groupBadges = Map.of();
+  private Map<RecipeGroupingService.Group, BadgeData> groupBadges = Map.of();
   private final javafx.animation.PauseTransition searchDelay = new javafx.animation.PauseTransition(javafx.util.Duration.millis(200));
   private String appliedLanguage;
   private String appliedSource;
@@ -243,7 +240,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     count.setCellValueFactory(cell -> new javafx.beans.property.ReadOnlyIntegerWrapper(cell.getValue().size()));
     count.setPrefWidth(65);
     table.getColumns().add(count);
-    table.getColumns().add(badgeColumn("Status", false));
+    table.getColumns().add(badgeColumn("Editing", false));
     table.getColumns().add(badgeColumn("Change", true));
     table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
     table.setItems(groups);
@@ -699,10 +696,10 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final var grouped = grouping.group(accepted, query.grouped());
     performance.debug("Recipe grouping: recipes={}, groups={}, filterMs={}, groupingMs={}", accepted.size(), grouped.size(),
         java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(groupingStarted - started), elapsed(groupingStarted));
-    if (query.sort().isEmpty()) return projection(grouped, types, query.source(), evidence, Map.of());
+    if (query.sort().isEmpty()) return projection(grouped, types, Map.of());
     final var ordered = new ArrayList<>(grouped);
     ordered.sort(groupOrder(query, names, evidence));
-    return projection(List.copyOf(ordered), types, query.source(), evidence, Map.of());
+    return projection(List.copyOf(ordered), types, Map.of());
   }
 
   private boolean matches(final RecipeDefinition recipe, final RecipeFilterState state, final RecipeDisplayNameResolver names,
@@ -716,17 +713,15 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   }
 
   private Projection projection(final List<RecipeGroupingService.Group> values, final List<String> types,
-                                final String source, final Map<ResourceLocation, dev.recipeeditor.companionclient.RecipeMergeService.Entry> evidence,
-                                final Map<RecipeGroupingService.Group, GroupBadges> previous) {
+                                final Map<RecipeGroupingService.Group, BadgeData> previous) {
     final var selection = new IdentityHashMap<RecipeDefinition, RecipeGroupingService.Group>();
-    final var badges = new IdentityHashMap<RecipeGroupingService.Group, GroupBadges>();
+    final var badges = new IdentityHashMap<RecipeGroupingService.Group, BadgeData>();
     for (final var group : values) {
       dev.recipeeditor.core.io.SafeFiles.checkCancelled();
       group.recipes().forEach(recipe -> selection.put(recipe, group));
       if (group.size() < 2) continue;
       final var retained = previous.get(group);
-      badges.put(group, retained != null ? retained : new GroupBadges(
-          groupBadge(group, recipe -> parseStatus(recipe, source, evidence.get(recipe.id()))), groupBadge(group, this::changeStatus)));
+      badges.put(group, retained != null ? retained : groupBadge(group, this::changeStatus));
     }
     return new Projection(values, types, selection, badges);
   }
@@ -766,7 +761,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     replacements.forEach((key, members) -> values.add(grouping.orderedGroup(key, members)));
     values.addAll(individual);
     return projection(List.copyOf(values), prepared.types().stream().filter(RecipeTypeDefinition::isRecipe).toList(),
-        query.source(), evidence, previous.badges());
+        previous.badges());
   }
 
   private Comparator<RecipeGroupingService.Group> groupOrder(final Query query, final RecipeDisplayNameResolver names,
@@ -784,7 +779,6 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
                   : displays.computeIfAbsent(key.first(), recipe -> names.resolve(recipe, query.filter().language())).name();
           case "Type" ->
               displays.computeIfAbsent(key.first(), recipe -> names.resolve(recipe, query.filter().language())).type();
-          case "Status" -> aggregate(key, recipe -> parseStatus(recipe, query.source(), evidence.get(recipe.id())));
           case "Change" -> aggregate(key, this::changeStatus);
           default -> "";
         }), String.CASE_INSENSITIVE_ORDER);
@@ -1513,6 +1507,42 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     return "No verified original or dynamic editing base for this recipe.";
   }
 
+  private BadgeData editingStatus(final RecipeDefinition recipe) {
+    final boolean canOpen = canEdit(recipe);
+    final boolean dynamic = dynamicRecipe(recipe);
+    if (canOpen && !dynamic)
+      return new BadgeData("SPECIALIZED_EDITOR", "This recipe opens in its dedicated editor.");
+    if (recipe.status() == RecipeParseStatus.INVALID)
+      return new BadgeData("NO_EDITOR", "The recipe JSON is invalid. See Diagnostics.");
+    final var observed = observation(recipe);
+    final var parsed = dynamic ? com.google.gson.JsonParser.parseString(recipe.rawJson())
+        : observed == null ? null : observed.runtime().property("codecPayload");
+    if (parsed instanceof com.google.gson.JsonObject root) {
+      if (!DynamicRecipeEditor.hasEditableFields(root))
+        return new BadgeData("NOTHING_TO_EDIT", "The serializer exposes no editable fields for this recipe.");
+      if (canOpen && dynamic) {
+        final var roles = runtime == null ? RecipeViewerRoles.EMPTY : runtime.viewerRoles();
+        final var slots = new InferredRecipeSlots().find(root, roles, recipe.id().toString());
+        if (slots.isEmpty())
+          return new BadgeData("FIELDS_ONLY", "This recipe opens in a structured editor. No visual slot shape was identified.");
+        if (inferredCapabilities.hasSavedChecks()) {
+          for (final var slot : slots) {
+            final var saved = projectSlotRoles == null || slot.confidence() != InferredRecipeSlots.Confidence.LOW
+                || slot.referenceKey().isEmpty() ? null
+                : projectSlotRoles.get(ProjectSlotRoles.key(recipe.type().displayId(), slot, root));
+            final var candidate = saved == null ? slot : slot.withUserRole(saved.role());
+            if (candidate.editable() && !inferredCapabilities.available(inferredModsHash, recipe, candidate, editorDiscovery, null).join().isEmpty())
+              return new BadgeData("DYNAMIC_EDITABLE", "At least one visual slot has a matching successful serializer check.");
+          }
+        }
+        return new BadgeData("DYNAMIC_READ_ONLY", slots.stream().anyMatch(InferredRecipeSlots.Slot::editable)
+            ? "Slot actions require successful serializer checks for this recipe. Open Edit recipe to check in Minecraft."
+            : "Structured fields are available. Visual slots need a confirmed role and successful serializer checks.");
+      }
+    }
+    return new BadgeData("NO_EDITOR", editorUnavailableReason(recipe));
+  }
+
   private boolean canDuplicate(final RecipeDefinition recipe) {
     if (runtimePreparing || readOnlyModRecipe(recipe) || editor.hasConflict(recipe.id()) || editor.status(recipe.id()) == RecipeModificationStatus.DELETED
         || recipe.status() == RecipeParseStatus.INVALID) return false;
@@ -1824,17 +1854,17 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
 
   private TableColumn<RecipeGroupingService.Group, BadgeData> badgeColumn(final String title, final boolean change) {
     final var column = new TableColumn<RecipeGroupingService.Group, BadgeData>(title);
-    column.setPrefWidth(102);
+    column.setPrefWidth(change ? 102 : 148);
+    column.setSortable(change);
     column.setComparator(Comparator.comparing(BadgeData::value));
     column.setCellValueFactory(cell -> {
       final var group = cell.getValue();
+      if (!change) return new javafx.beans.property.ReadOnlyObjectWrapper<>(group.size() == 1
+          ? editingStatus(group.first()) : new BadgeData("GROUPED", "Select a recipe page to see its editing status."));
       final var prepared = groupBadges.get(group);
-      if (prepared != null)
-        return new javafx.beans.property.ReadOnlyObjectWrapper<>(change ? prepared.change() : prepared.status());
+      if (prepared != null) return new javafx.beans.property.ReadOnlyObjectWrapper<>(prepared);
       final var recipe = group.first();
-      final String details = change || recipe.diagnostics().isEmpty() ? "" : recipe.diagnostics().getFirst().message();
-      return new javafx.beans.property.ReadOnlyObjectWrapper<>(
-          new BadgeData(change ? changeStatus(recipe) : parseStatus(recipe), details));
+      return new javafx.beans.property.ReadOnlyObjectWrapper<>(new BadgeData(changeStatus(recipe), ""));
     });
     column.setCellFactory(view -> new TableCell<>() {
       private final StatusBadge badge = new StatusBadge();
@@ -1924,7 +1954,13 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     machineName.setTooltip(new Tooltip(recipe.type().displayId()));
     final String quantity = gregTech ? presentation.previewOutput().map(out -> out.kind() == dev.recipeeditor.registry.ResourceKind.FLUID
         ? " · " + out.amount() + " mB" : " · ×" + out.amount()).orElse("") : "";
-    viewer.getChildren().addAll(label(presentation.name() + quantity), machineName, label("Recipe ID: " + recipe.id()), label("Recipe status: " + parseStatus(recipe) + " · " + editor.status(recipe.id()) + (editor.hasConflict(recipe.id()) ? " · SOURCE CONFLICT" : "")));
+    final var editing = editingStatus(recipe);
+    final var editingBadge = new StatusBadge();
+    editingBadge.update("Editing", editing.value(), editing.details());
+    final var editingReason = label(editing.details());
+    editingReason.setWrapText(true);
+    viewer.getChildren().addAll(label(presentation.name() + quantity), machineName, label("Recipe ID: " + recipe.id()),
+        new HBox(8, editingBadge, label(changeStatus(recipe))), editingReason);
     if (observed != null) GregTechConcreteRecipeWarning.describe(observed.runtime()).ifPresent(message -> {
       final var warning = label(message);
       warning.setWrapText(true);

@@ -65,6 +65,13 @@
     "base": {"role": "INPUT", "kind": "ITEM"},
     "addition": {"role": "INPUT", "kind": "ITEM"}
   },
+  "immersiveengineering:mineral_mix": {
+    "ores": {"role": "OUTPUT", "kind": "ITEM"},
+    "spoils": {"role": "OUTPUT", "kind": "ITEM"}
+  },
+  "immersiveengineering:generator_fuel": {
+    "fluidTag": {"role": "INPUT", "kind": "FLUID"}
+  },
   "twilightforest:scepter_repair": {
     "scepter": {"role": "INPUT", "kind": "ITEM"},
     "repair_ingredients": {"role": "INPUT", "kind": "ITEM"}

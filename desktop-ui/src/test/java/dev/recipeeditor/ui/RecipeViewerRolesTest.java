@@ -111,6 +111,11 @@ final class RecipeViewerRolesTest {
     assertEquals(1, row.jei());
     assertEquals(1, row.both());
     assertEquals(1, row.missing());
+    assertEquals(1, row.either());
+    final var summary = RecipeViewerCoverage.summarize(List.of(new RecipeViewerCoverage.Row("fixture:press", 9, 4, 3, 0)), 10);
+    assertTrue(summary.contains("With EMI alone · 9 / 10 recipes (90.0%)"));
+    assertTrue(summary.contains("With JEI alone · 4 / 10 recipes (40.0%)"));
+    assertTrue(summary.contains("Accumulated EMI or JEI · 10 / 10 recipes (100.0%)"));
   }
 
   @Test

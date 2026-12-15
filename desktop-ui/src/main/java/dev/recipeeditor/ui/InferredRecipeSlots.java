@@ -20,6 +20,7 @@ import java.util.Optional;
 /** Projects resource shapes and tracks the evidence behind each slot role. */
 final class InferredRecipeSlots {
   private static final String SCALAR_REFERENCE = "$scalar";
+  private static final String SCALAR_TAG = "$scalar-tag";
   private final Map<String, Map<String, RecipeRoleContracts.Rule>> contracts;
 
   InferredRecipeSlots() {
@@ -99,8 +100,12 @@ final class InferredRecipeSlots {
 
     ResourceLocation reference() {
       final String key = referenceKey.equals("id") || referenceKey.equals(SCALAR_REFERENCE)
-          ? kind.name().toLowerCase(Locale.ROOT) : referenceKey;
+          ? kind.name().toLowerCase(Locale.ROOT) : isTag() ? "tag" : referenceKey;
       return ResourceLocation.parse(display.getAsJsonObject().get(key).getAsString());
+    }
+
+    boolean isTag() {
+      return referenceKey.equals("tag") || referenceKey.equals(SCALAR_TAG);
     }
 
     int amount() {
@@ -121,16 +126,16 @@ final class InferredRecipeSlots {
     }
 
     boolean allowsTag() {
-      return referenceKey.equals("tag") || referenceKey.equals("item") && role == Direction.INPUT
+      return isTag() || referenceKey.equals("item") && role == Direction.INPUT
           && !display.getAsJsonObject().has("type") && !display.getAsJsonObject().has("components")
           && !display.getAsJsonObject().has("nbt") && !display.getAsJsonObject().has("nbtSnbt");
     }
 
     String replace(final String raw, final ResourceLocation id, final int amount, final boolean tag) {
-      if (!editable() || tag && !allowsTag() || !tag && referenceKey.equals("tag"))
+      if (!editable() || tag && !allowsTag() || !tag && isTag())
         throw new IllegalArgumentException("Unsupported reference change");
       final var root = JsonParser.parseString(raw);
-      if (referenceKey.equals(SCALAR_REFERENCE)) {
+      if (referenceKey.equals(SCALAR_REFERENCE) || referenceKey.equals(SCALAR_TAG)) {
         final var parent = locate(root, valueAddress.subList(0, valueAddress.size() - 1));
         parent.addProperty(valueAddress.getLast().key(), id.toString());
       } else {
@@ -191,19 +196,27 @@ final class InferredRecipeSlots {
       }
       final var field = rule == null ? generalField(entry.getKey(), pairedFluidRecipe, fluidBlockConversion) : Field.fromRule(rule);
       if (field == null) return;
+      if (mineralOutputs(entry.getKey()) && !entry.getValue().isJsonArray()) return;
       if (entry.getValue() instanceof JsonPrimitive scalar && scalar.isString() && field.kind() != null) {
         try {
           final var display = new JsonObject();
-          display.addProperty(field.kind().name().toLowerCase(Locale.ROOT), ResourceLocation.parse(scalar.getAsString()).toString());
-          final String reference = isReagent(entry.getKey()) || fieldKey(entry.getKey()).equals("mold") ? SCALAR_REFERENCE : "";
+          final boolean fluidTag = field.kind() == SlotKind.FLUID && fieldKey(entry.getKey()).equals("fluidtag");
+          display.addProperty(fluidTag ? "tag" : field.kind().name().toLowerCase(Locale.ROOT), ResourceLocation.parse(scalar.getAsString()).toString());
+          final String reference = fluidTag ? SCALAR_TAG
+              : isReagent(entry.getKey()) || fieldKey(entry.getKey()).equals("mold") ? SCALAR_REFERENCE : "";
           result.add(new Slot(entry.getKey(), 0, path, path, path, field.role(), field.kind(), field.confidence(), field.roleSource(), reference, "", display));
         } catch (IllegalArgumentException invalid) { /* Unknown scalar remains in Raw JSON. */ }
       } else if (entry.getValue() instanceof JsonArray entries) {
         if (entry.getKey().equals("ingredient")) {
           add(result, entry.getKey(), 0, path, field, entries, true);
         } else {
-          for (int i = 0; i < entries.size() && i < 256; i++)
-            add(result, entry.getKey(), i, child(path, new Step(null, i)), field, entries.get(i), true);
+          final boolean mineralOutputs = mineralOutputs(entry.getKey());
+          for (int i = 0; i < entries.size() && i < 256; i++) {
+            final var value = entries.get(i);
+            if (mineralOutputs && (!(value instanceof JsonObject mineral) || !(mineral.get("output") instanceof JsonObject)
+                || !(mineral.get("chance") instanceof JsonPrimitive chance) || !chance.isNumber())) continue;
+            add(result, entry.getKey(), i, child(path, new Step(null, i)), field, value, true);
+          }
         }
       } else {
         if (entry.getValue() instanceof JsonObject map) {
@@ -502,13 +515,19 @@ final class InferredRecipeSlots {
           new Field(Direction.OUTPUT, null);
       case "secondaryoutput", "secondaryoutputs", "strippingsecondaries", "secondaries", "slag" ->
           Field.explicit(Direction.OUTPUT, null);
+      case "ores", "spoils" -> Field.explicit(Direction.OUTPUT, SlotKind.ITEM);
       case "mold", "soil" -> Field.explicit(Direction.AUXILIARY, SlotKind.ITEM);
       case "tickinputs" -> new Field(Direction.INPUT, null);
       case "tickoutputs" -> new Field(Direction.OUTPUT, null);
       case "catalyst", "catalysts", "tool", "tools" -> new Field(Direction.AUXILIARY, null);
       case "fluid", "inputfluid", "inputfluids", "fluidinput", "fluidinputs" -> new Field(Direction.INPUT, SlotKind.FLUID);
+      case "fluidtag" -> Field.explicit(Direction.INPUT, SlotKind.FLUID);
       case "outputfluid", "outputfluids", "fluidoutput", "fluidoutputs" -> new Field(Direction.OUTPUT, SlotKind.FLUID);
       default -> null;
     };
+  }
+
+  private static boolean mineralOutputs(final String field) {
+    return fieldKey(field).equals("ores") || fieldKey(field).equals("spoils");
   }
 }

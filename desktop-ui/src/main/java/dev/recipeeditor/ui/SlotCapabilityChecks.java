@@ -38,6 +38,7 @@ final class SlotCapabilityChecks {
   synchronized List<StoredSlotCapability> snapshot() { return List.copyOf(saved.values()); }
   synchronized void markSaved(final List<StoredSlotCapability> snapshot) { dirty = !snapshot.equals(snapshot()); }
   synchronized boolean dirty() { return dirty; }
+  synchronized boolean hasSavedChecks() { return !saved.isEmpty(); }
 
   CompletableFuture<Set<Action>> available(final String modsHash, final dev.recipeeditor.recipeengine.RecipeDefinition recipe,
       final InferredRecipeSlots.Slot slot, final DiscoveryResult discovery,
@@ -124,7 +125,7 @@ final class SlotCapabilityChecks {
     if (!slot.editable()) return Map.of();
     final var kind = ResourceKind.valueOf(slot.kind().name());
     final var original = slot.reference();
-    final boolean tag = slot.referenceKey().equals("tag");
+    final boolean tag = slot.isTag();
     final var tags = discovery.recipes().tagIndex();
     final var probes = new EnumMap<Action, String>(Action.class);
     final var alternate = tag ? tags.definitions().stream().filter(entry -> entry.kind() == kind)
@@ -142,7 +143,7 @@ final class SlotCapabilityChecks {
   }
 
   static int quantityLimit(final String raw, final InferredRecipeSlots.Slot slot, final DiscoveryResult discovery) {
-    if (slot.kind() != SlotKind.ITEM || slot.referenceKey().equals("tag")
+    if (slot.kind() != SlotKind.ITEM || slot.isTag()
         || slot.role() == dev.recipeeditor.recipeengine.RecipeMachineLayout.Direction.INPUT) return 1_000_000;
     final var evidence = discovery.registry().find(slot.reference()).stream().filter(entry -> entry.kind() == ResourceKind.ITEM)
         .map(dev.recipeeditor.registry.RegistryEntry::metadata).filter(data -> data.containsKey(RuntimeData.REGISTRY_STACK_LIMIT)).findFirst();

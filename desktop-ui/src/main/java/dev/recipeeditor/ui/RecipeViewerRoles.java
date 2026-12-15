@@ -208,7 +208,7 @@ final class RecipeViewerRoles {
         || display.has("nbtSnbt") || display.has("count") && slot.amountKey().isEmpty()
         || display.has("amount") && slot.amountKey().isEmpty()) return null;
     final String id = slot.reference().toString();
-    final var variants = slot.referenceKey().equals("tag")
+    final var variants = slot.isTag()
         ? tags.getOrDefault(new Tag(RuntimeData.Kind.valueOf(slot.kind().name()), id), Set.of())
         : Set.of(id);
     if (variants.isEmpty() || variants.size() > RecipeViewSlots.MAX_VARIANTS) return null;

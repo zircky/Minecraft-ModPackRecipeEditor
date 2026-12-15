@@ -33,6 +33,44 @@ final class InferredRecipeSlotsTest {
   }
 
   @Test
+  void mineralSlotsReplaceOnlyTheNestedReferenceAndKeepChance() {
+    final var root = JsonParser.parseString("""
+        {"type":"immersiveengineering:mineral_mix","ores":[{"chance":0.3,"output":{"tag":"c:ores/tin"}}],
+         "spoils":[{"chance":0.7,"output":{"id":"minecraft:gravel"}}],"weight":15}
+        """).getAsJsonObject();
+    final var slots = inference.find(root);
+    assertEquals(List.of("/ores/0", "/spoils/0"), slots.stream().map(InferredRecipeSlots.Slot::pointer).toList());
+    assertTrue(slots.stream().allMatch(slot -> slot.role() == Direction.OUTPUT && slot.kind() == SlotKind.ITEM));
+    assertTrue(new InferredRecipeSlots(Map.of()).find(root).stream().noneMatch(InferredRecipeSlots.Slot::editable));
+    final var replacement = JsonParser.parseString(slots.get(1)
+        .replace(root.toString(), ResourceLocation.parse("minecraft:sand"), 1, false)).getAsJsonObject();
+    final var expected = root.deepCopy();
+    expected.getAsJsonArray("spoils").get(0).getAsJsonObject().getAsJsonObject("output").addProperty("id", "minecraft:sand");
+    assertEquals(expected, replacement);
+    assertTrue(inference.find(JsonParser.parseString("""
+        {"type":"other:recipe","ores":[{"tag":"c:ores/tin"}],"spoils":{"id":"minecraft:gravel"}}
+        """).getAsJsonObject()).isEmpty());
+  }
+
+  @Test
+  void generatorFuelKeepsTheScalarTagAndHasNoQuantityAction() {
+    final var root = JsonParser.parseString("""
+        {"type":"immersiveengineering:generator_fuel","fluidTag":"c:biodiesel","burnTime":250}
+        """).getAsJsonObject();
+    final var slot = inference.find(root).getFirst();
+    assertEquals("/fluidTag", slot.pointer());
+    assertEquals(Direction.INPUT, slot.role());
+    assertEquals(SlotKind.FLUID, slot.kind());
+    assertTrue(slot.isTag());
+    assertEquals("c:biodiesel", slot.reference().toString());
+    assertTrue(slot.amountKey().isEmpty());
+    final var expected = root.deepCopy();
+    expected.addProperty("fluidTag", "c:creosote");
+    assertEquals(expected, JsonParser.parseString(slot.replace(root.toString(), ResourceLocation.parse("c:creosote"), 1, true)));
+    assertThrows(IllegalArgumentException.class, () -> slot.replace(root.toString(), ResourceLocation.parse("minecraft:water"), 1, false));
+  }
+
+  @Test
   void generalNamesAreReadOnlyWithoutRoleEvidence() {
     final var root = JsonParser.parseString("""
         {"type":"fixture:processor","result":{"id":"fixture:result","count":2}}
