@@ -9,12 +9,25 @@
 - Collect NeoForge codec key hints for registered serializers when available.
 - Save and reopen dynamic recipe drafts offline. Validate the exact draft in Minecraft to enable export.
 - Show Minecraft client FPS and estimated viewer capture time during runtime collection. Warn when the client reports fewer than 10 FPS.
+- Show recipe viewer coverage for EMI alone, JEI alone and the accumulated observations separately, with recipe and type totals.
+- Show which editor a recipe opens in, why a recipe has limited editing, and whether dynamic slots have matching successful checks.
+- Project Immersive Engineering mineral ores and spoils and the generator fuel tag as visual slots. Slot actions still require successful serializer checks.
+
+### Changed
+
+- NeoForge Companion 0.3.5 overlaps client localization with the base registry and recipe scan and adjusts the collection budget to client FPS and server tick duration.
 
 ### Fixed
 
 - Generate the Companion identity resources without retaining a Gradle script reference in the task action.
 - Preserve the original Forge and NeoForge loader conditions when exporting runtime-backed recipes as Datapack JSON or KubeJS JSON. Re-export older affected recipes to restore conditions that were omitted.
 - Warn when the imported instance contains a competing datapack or KubeJS JSON definition, or a KubeJS script explicitly targets the same recipe ID.
+- Explain which KubeJS operations still need manual review, including broad removal filters and computed recipe IDs.
+
+### Known limitations
+
+- A large SQLite snapshot can save successfully and exceed the 256 MiB decoded read budget on reopening. This occurred with the 42,506-recipe NeoForge test pack and a full JEI overlay.
+- A different JSON member order or a recipe whose ID changes between Minecraft sessions can invalidate a preview cache scope. Stored PNGs remain on disk.
 
 ## 1.20.0-alpha — Unreleased
 
