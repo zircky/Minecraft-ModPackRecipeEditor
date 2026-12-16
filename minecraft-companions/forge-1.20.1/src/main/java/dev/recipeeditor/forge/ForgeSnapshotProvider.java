@@ -2,9 +2,14 @@ package dev.recipeeditor.forge;
 
 import dev.recipeeditor.companionprotocol.RuntimeData;
 import dev.recipeeditor.companionserver.SnapshotProvider;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.item.crafting.Recipe;
+import net.minecraft.world.item.crafting.RecipeSerializer;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.loading.*;
+import net.minecraftforge.registries.ForgeRegistries;
 
 import java.util.*;
 import java.util.concurrent.*;
@@ -14,6 +19,7 @@ import java.util.function.*;
  * Game API stays on the server thread; at most 128 records / 4ms per tick. DTOs cross threads only.
  */
 public final class ForgeSnapshotProvider implements SnapshotProvider {
+  private static final ResourceLocation GT_MACHINE_SERIALIZER = new ResourceLocation("gtceu", "machine");
   private volatile MinecraftServer server;
   private volatile long generation;
   private volatile String build = "UNKNOWN";
@@ -52,23 +58,32 @@ public final class ForgeSnapshotProvider implements SnapshotProvider {
         return;
       }
       try {
-        final var key = net.minecraft.resources.ResourceLocation.tryParse(recipe.get("type").getAsString());
+        final var key = ResourceLocation.tryParse(recipe.get("type").getAsString());
         if (key == null) {
           result.complete("Invalid recipe serializer ID");
           return;
         }
-        final var serializer = net.minecraftforge.registries.ForgeRegistries.RECIPE_SERIALIZERS.getValue(key);
+        final var serializer = ForgeRegistries.RECIPE_SERIALIZERS.getValue(key);
         if (serializer == null) {
           result.complete("Recipe serializer is not registered: " + key);
           return;
         }
-        final var decoded = serializer.fromJson(new net.minecraft.resources.ResourceLocation(id), recipe);
-        result.complete(decoded != null && decoded.getSerializer() == serializer ? "" : "Serializer did not return its own recipe");
+        final var decoded = serializer.fromJson(new ResourceLocation(id), recipe);
+        result.complete(decoded != null && (decoded.getSerializer() == serializer || matchesGregTechMachine(key, serializer, decoded))
+            ? "" : "Serializer did not return its own recipe");
       } catch (RuntimeException | LinkageError failed) {
         result.complete(Objects.toString(failed.getMessage(), failed.getClass().getSimpleName()));
       }
     });
     return result;
+  }
+
+  private static boolean matchesGregTechMachine(final ResourceLocation key, final RecipeSerializer<?> serializer,
+                                                final Recipe<?> decoded) {
+    if (!key.getNamespace().equals("gtceu") || !key.equals(BuiltInRegistries.RECIPE_TYPE.getKey(decoded.getType()))) return false;
+    // GT registers a serializer per machine ID; the decoded recipe reports the shared machine serializer.
+    final var canonical = ForgeRegistries.RECIPE_SERIALIZERS.getValue(GT_MACHINE_SERIALIZER);
+    return canonical != null && serializer.getClass() == canonical.getClass() && decoded.getSerializer() == canonical;
   }
 
   public void start(final MinecraftServer server) {
