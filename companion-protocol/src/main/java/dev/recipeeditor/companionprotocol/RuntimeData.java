@@ -302,8 +302,10 @@ public final class RuntimeData {
     }
   }
 
+  private static final java.util.regex.Pattern RESOURCE_LOCATION = java.util.regex.Pattern.compile("[a-z0-9_.-]+:[a-z0-9/._-]+");
+
   public static void location(final String value) {
-    if (value == null || value.length() > 1024 || !value.matches("[a-z0-9_.-]+:[a-z0-9/._-]+"))
+    if (value == null || value.length() > 1024 || !RESOURCE_LOCATION.matcher(value).matches())
       throw new IllegalArgumentException("Invalid resource location");
   }
 
