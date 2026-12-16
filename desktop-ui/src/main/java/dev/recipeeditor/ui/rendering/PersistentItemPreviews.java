@@ -20,6 +20,7 @@ import java.util.HexFormat;
  */
 final class PersistentItemPreviews {
   private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(PersistentItemPreviews.class);
+  static final String ENDER_IO_EMPTY_MODEL = "ENDER_IO_ITEM_MODEL_EMPTY";
   enum Status {READY, NOT_COLLECTED, STALE, CORRUPTED, INCOMPATIBLE, FAILED, UNSUPPORTED, NOT_RENDERABLE, TEMPORARILY_UNAVAILABLE}
 
   record Entry(Status status, byte[] png, String diagnostic, ItemPreviewResponse.LocalizedName localizedName) {
@@ -35,7 +36,11 @@ final class PersistentItemPreviews {
   }
 
   Entry read(final String scope, final String key, final int size, final String currentContext) {
-    return read(file(scope, key), size, currentContext);
+    final var entry = read(file(scope, key), size, currentContext);
+    final var diagnostic = previewDiagnostic(key, entry.diagnostic());
+    if (entry.status() == Status.FAILED && !diagnostic.equals(entry.diagnostic()))
+      return new Entry(Status.UNSUPPORTED, null, diagnostic);
+    return entry;
   }
 
   boolean belongsTo(final Entry entry, final String scope, final String key) {
@@ -136,9 +141,16 @@ final class PersistentItemPreviews {
                                    final String diagnostic) throws IOException {
     final var existing = read(scope, key, size, null);
     if (existing.status() == Status.READY) return existing;
-    final var status = failureStatus(diagnostic);
-    if (status != Status.TEMPORARILY_UNAVAILABLE) write(scope, key, context, size, new byte[0], diagnostic);
-    return new Entry(status, null, diagnostic);
+    final var reason = previewDiagnostic(key, diagnostic);
+    final var status = failureStatus(reason);
+    if (status != Status.TEMPORARILY_UNAVAILABLE) write(scope, key, context, size, new byte[0], reason);
+    return new Entry(status, null, reason);
+  }
+
+  private static String previewDiagnostic(final String key, final String diagnostic) {
+    if (!diagnostic.equals("EMPTY_ITEM_RENDER")) return diagnostic;
+    return key.startsWith("enderio:clear_glass") || key.startsWith("enderio:fused_quartz") || key.startsWith("enderio:painted_")
+        ? ENDER_IO_EMPTY_MODEL : diagnostic;
   }
 
   static Status failureStatus(final String diagnostic) {
@@ -147,7 +159,7 @@ final class PersistentItemPreviews {
            "CLIENT_MODULE_PENDING", "RESOURCE_INITIALIZATION_PENDING", "CLIENT_DISCONNECTED",
            "NATIVE_MEMORY_EXHAUSTED", "VERTEX_BUFFER_UNAVAILABLE" -> Status.TEMPORARILY_UNAVAILABLE;
       case "EMPTY_DEFAULT_STACK" -> Status.NOT_RENDERABLE;
-      case "MISSING_BAKED_ITEM_MODEL", "ITEMSTACK_VARIANT_UNAVAILABLE" -> Status.UNSUPPORTED;
+      case "MISSING_BAKED_ITEM_MODEL", "ITEMSTACK_VARIANT_UNAVAILABLE", "CUSTOM_ITEM_RENDERER_EMPTY", ENDER_IO_EMPTY_MODEL -> Status.UNSUPPORTED;
       case "ITEM_NOT_REGISTERED" -> Status.INCOMPATIBLE;
       default -> Status.FAILED;
     };

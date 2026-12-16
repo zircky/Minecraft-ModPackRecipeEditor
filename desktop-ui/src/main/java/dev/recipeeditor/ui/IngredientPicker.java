@@ -88,7 +88,7 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
     initOwner(owner);
     new UiTheme().apply(getDialogPane());
     setTitle(chance != null && !chance.input() ? (kind == ResourceKind.FLUID ? "Pick fluid result" : "Pick result")
-        : kind == ResourceKind.FLUID ? "Pick fluid reference" : "Pick ingredient");
+        : kind == ResourceKind.FLUID ? "Pick fluid reference" : kind == ResourceKind.CHEMICAL ? "Pick chemical reference" : "Pick ingredient");
     setResizable(true);
     final var search = new TextField();
     search.setPromptText("Search name / ID");
@@ -122,6 +122,7 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
     validation.setId("ingredient-validation");
     final String exactMode = switch (kind) {
       case FLUID -> "Exact Fluid";
+      case CHEMICAL -> "Exact Chemical";
       case BLOCK -> "Exact Block";
       default -> "Exact Item";
     };
@@ -293,6 +294,7 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
       if (Objects.equals(original.id(), state.location()) &&
           (original.kind() == RecipeSlotContent.Kind.TAG) == state.tagMode()) return existing.get();
       if (!state.tagMode() && kind == ResourceKind.FLUID) return "{\"fluid\":\"" + state.location() + "\"}";
+      if (!state.tagMode() && kind == ResourceKind.CHEMICAL) return "{\"chemical\":\"" + state.location() + "\"}";
       return new RecipeFormService().ingredient(state.location(), state.tagMode());
     };
     final Runnable preview = () -> {

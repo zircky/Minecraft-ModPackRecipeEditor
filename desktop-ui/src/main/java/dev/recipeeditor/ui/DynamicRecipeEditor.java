@@ -297,7 +297,9 @@ final class DynamicRecipeEditor {
                                     final java.util.function.BiConsumer<InferredRecipeSlots.Slot, UnaryOperator<String>> edit) {
     if (owner.getScene() == null) return;
     final var labels = java.util.Map.of("Replace resource", SlotCapabilityChecks.Action.REPLACE,
-        "Change quantity", SlotCapabilityChecks.Action.QUANTITY, "Use item tag", SlotCapabilityChecks.Action.ITEM_TO_TAG);
+        "Change quantity", SlotCapabilityChecks.Action.QUANTITY,
+        target.kind() == dev.recipeeditor.recipeengine.RecipeMachineLayout.SlotKind.CHEMICAL ? "Use chemical tag" : "Use item tag",
+        SlotCapabilityChecks.Action.ITEM_TO_TAG);
     final var available = labels.keySet().stream().filter(label -> allowed.contains(labels.get(label))).sorted().toList();
     final var window = owner.getScene().getWindow();
     final var operation = available.size() == 1 ? Optional.of(available.getFirst()) : chooseOperation(window, available);

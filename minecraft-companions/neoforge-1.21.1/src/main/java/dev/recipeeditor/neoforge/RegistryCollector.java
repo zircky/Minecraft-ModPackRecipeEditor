@@ -18,6 +18,9 @@ import java.util.*;
 import java.util.function.Consumer;
 
 final class RegistryCollector {
+  static final net.minecraft.resources.ResourceLocation CHEMICALS =
+      net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("mekanism", "chemical");
+
   void schedule(final MinecraftServer server, final List<Runnable> jobs, final List<Runnable> tagJobs,
                 final Consumer<dev.recipeeditor.companionprotocol.RuntimeData.Registry> output,
                 final Consumer<Tag> tags) {
@@ -92,6 +95,8 @@ final class RegistryCollector {
     tags(items, Kind.ITEM, tagJobs, tags);
     tags(blocks, Kind.BLOCK, tagJobs, tags);
     tags(fluids, Kind.FLUID, tagJobs, tags);
+    final var chemicals = BuiltInRegistries.REGISTRY.get(CHEMICALS);
+    if (chemicals != null) chemicals(chemicals, jobs, tagJobs, output, tags);
     final String world = server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).toAbsolutePath().normalize().toString();
     final var biomes = registry.registryOrThrow(Registries.BIOME);
     biomes.forEach(biome -> jobs.add(() -> {
@@ -105,6 +110,16 @@ final class RegistryCollector {
       output.accept(new dev.recipeeditor.companionprotocol.RuntimeData.Registry(Kind.DIMENSION, id, id,
           level.getClass().getName(), Map.of("world", world), Map.of()));
     }));
+  }
+
+  private <T> void chemicals(final Registry<T> registry, final List<Runnable> jobs, final List<Runnable> tagJobs,
+                             final Consumer<RuntimeData.Registry> output, final Consumer<Tag> tags) {
+    registry.forEach(value -> jobs.add(() -> {
+      final var id = registry.getKey(value);
+      if (id == null || id.equals(net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("mekanism", "empty"))) return;
+      row(output, Kind.CHEMICAL, registry, value, id.toString(), Map.of("registry", CHEMICALS.toString()), Map.of());
+    }));
+    tags(registry, Kind.CHEMICAL, tagJobs, tags);
   }
 
   private <T> void row(final Consumer<dev.recipeeditor.companionprotocol.RuntimeData.Registry> output,

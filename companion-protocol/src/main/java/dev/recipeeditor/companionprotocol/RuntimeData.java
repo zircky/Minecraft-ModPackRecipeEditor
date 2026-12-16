@@ -18,7 +18,10 @@ public final class RuntimeData {
   private RuntimeData() {
   }
 
-  public enum Kind {ITEM, BLOCK, FLUID, RECIPE_TYPE, RECIPE_SERIALIZER, GTCEU_MACHINE, BIOME, DIMENSION}
+  public static final String CHEMICAL_REGISTRY = "chemical-registry-v1";
+  public static final String INCLUDE_CHEMICALS = "includeChemicals";
+
+  public enum Kind {ITEM, BLOCK, FLUID, CHEMICAL, RECIPE_TYPE, RECIPE_SERIALIZER, GTCEU_MACHINE, BIOME, DIMENSION}
 
   public enum Support {SUPPORTED, PARTIALLY_SUPPORTED, UNSUPPORTED}
 
@@ -52,7 +55,7 @@ public final class RuntimeData {
 
   public record Tag(Kind kind, String id, List<String> entries) {
     public Tag {
-      if (kind != Kind.ITEM && kind != Kind.BLOCK && kind != Kind.FLUID && kind != Kind.BIOME)
+      if (kind != Kind.ITEM && kind != Kind.BLOCK && kind != Kind.FLUID && kind != Kind.CHEMICAL && kind != Kind.BIOME)
         throw new IllegalArgumentException("Invalid tag registry");
       location(id);
       entries = List.copyOf(entries);

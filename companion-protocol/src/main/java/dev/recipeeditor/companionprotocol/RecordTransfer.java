@@ -50,6 +50,12 @@ public final class RecordTransfer {
 
   public void send(final Sender sender, final String requestId, final MessageType type, final String snapshotId,
                    final Iterable<?> rows, final JsonObject metadata, final BooleanSupplier cancelled) throws IOException {
+    send(sender, requestId, type, snapshotId, rows, metadata, cancelled, false);
+  }
+
+  public void send(final Sender sender, final String requestId, final MessageType type, final String snapshotId,
+                   final Iterable<?> rows, final JsonObject metadata, final BooleanSupplier cancelled,
+                   final boolean compactViewer) throws IOException {
     final var digest = digest();
     final var buffer = new ByteArrayOutputStream(49152);
     final long[] total = {0};
@@ -57,7 +63,8 @@ public final class RecordTransfer {
     int count = 0;
     for (final var row : rows) {
       if (cancelled.getAsBoolean()) throw new InterruptedIOException("Synchronization cancelled");
-      final byte[] bytes = ProtocolCodec.GSON.toJson(row).getBytes(StandardCharsets.UTF_8);
+      final Object encoded = compactViewer && row instanceof RecipeViewSlots view ? CompactRecipeView.encode(view) : row;
+      final byte[] bytes = ProtocolCodec.GSON.toJson(encoded).getBytes(StandardCharsets.UTF_8);
       if (bytes.length > ProtocolCodec.MAX_RECORD_BYTES) throw new ProtocolException("Runtime record size limit");
       final byte[] size = ByteBuffer.allocate(4).putInt(bytes.length).array();
       append(sender, requestId, type, snapshotId, size, buffer, digest, total, sequence, cancelled);
@@ -196,7 +203,10 @@ public final class RecordTransfer {
         at += n;
         if (offset == body.length) {
           try {
-            final T row = Objects.requireNonNull(ProtocolCodec.GSON.fromJson(ProtocolCodec.parse(body), type));
+            final var json = ProtocolCodec.parse(body);
+            final T row = type == RecipeViewSlots.class && json.isJsonArray()
+                ? type.cast(CompactRecipeView.decode(json.getAsJsonArray()))
+                : Objects.requireNonNull(ProtocolCodec.GSON.fromJson(json, type));
             if (++count > 200000) throw new ProtocolException("Record count limit");
             records.accept(row);
           } catch (RuntimeException bad) {

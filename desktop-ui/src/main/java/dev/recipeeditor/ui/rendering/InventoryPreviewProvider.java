@@ -303,6 +303,8 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     if (!scope.verifiedContentKey().isEmpty()) {
       final var verified = disk.read(scope.verifiedContentKey(), key, request.size(), null);
       if (verified.status() == PersistentItemPreviews.Status.READY) return verified;
+      if (stable.status() == PersistentItemPreviews.Status.NOT_COLLECTED
+          && verified.diagnostic().equals(PersistentItemPreviews.ENDER_IO_EMPTY_MODEL)) return verified;
     }
     if (!scope.staleContentKey().isEmpty() && disk.read(scope.staleContentKey(), key, request.size(), null).status()
         == PersistentItemPreviews.Status.READY)
@@ -1039,7 +1041,8 @@ public final class InventoryPreviewProvider implements AutoCloseable {
       case MISSING ->
           state == PersistentItemPreviews.Status.NOT_COLLECTED || state == PersistentItemPreviews.Status.STALE
               || state == PersistentItemPreviews.Status.CORRUPTED || state == PersistentItemPreviews.Status.TEMPORARILY_UNAVAILABLE;
-      case FAILED -> state == PersistentItemPreviews.Status.FAILED;
+      case FAILED -> state == PersistentItemPreviews.Status.FAILED
+          || stored.diagnostic().equals(PersistentItemPreviews.ENDER_IO_EMPTY_MODEL);
       case INCOMPATIBLE ->
           state == PersistentItemPreviews.Status.STALE || state == PersistentItemPreviews.Status.CORRUPTED
               || state == PersistentItemPreviews.Status.INCOMPATIBLE;

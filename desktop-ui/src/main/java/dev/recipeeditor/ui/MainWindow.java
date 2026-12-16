@@ -609,6 +609,7 @@ public final class MainWindow {
       case ITEM -> NavigationSection.ITEMS;
       case BLOCK -> NavigationSection.ITEMS;
       case FLUID -> NavigationSection.FLUIDS;
+      case CHEMICAL -> NavigationSection.RECIPES;
     });
     resources.showResource(form.kind(), form.resourceId());
   }

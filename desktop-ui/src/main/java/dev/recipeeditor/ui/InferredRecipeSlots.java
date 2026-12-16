@@ -126,7 +126,7 @@ final class InferredRecipeSlots {
     }
 
     boolean allowsTag() {
-      return isTag() || referenceKey.equals("item") && role == Direction.INPUT
+      return isTag() || (referenceKey.equals("item") || referenceKey.equals("chemical")) && role == Direction.INPUT
           && !display.getAsJsonObject().has("type") && !display.getAsJsonObject().has("components")
           && !display.getAsJsonObject().has("nbt") && !display.getAsJsonObject().has("nbtSnbt");
     }
@@ -194,7 +194,9 @@ final class InferredRecipeSlots {
             new Field(Direction.INPUT, SlotKind.ITEM));
         return;
       }
-      final var field = rule == null ? generalField(entry.getKey(), pairedFluidRecipe, fluidBlockConversion) : Field.fromRule(rule);
+      final var chemical = mekanismChemicalField(root, entry.getKey(), entry.getValue());
+      final var field = rule != null ? Field.fromRule(rule) : chemical != null ? chemical
+          : generalField(entry.getKey(), pairedFluidRecipe, fluidBlockConversion);
       if (field == null) return;
       if (mineralOutputs(entry.getKey()) && !entry.getValue().isJsonArray()) return;
       if (entry.getValue() instanceof JsonPrimitive scalar && scalar.isString() && field.kind() != null) {
@@ -364,7 +366,7 @@ final class InferredRecipeSlots {
       slots.add(new Slot(group, index, address, path, path, field.role(), kind, field.confidence(), field.roleSource(), "", "", object.deepCopy()));
       return;
     }
-    final var keys = List.of("item", "fluid", "block", "tag", "id").stream().filter(object::has).toList();
+    final var keys = List.of("item", "fluid", "chemical", "block", "tag", "id").stream().filter(object::has).toList();
     if (keys.isEmpty() && unwrap && object.get("ingredient") instanceof JsonObject ingredient) {
       final var hint = object.has("millibuckets") ? field.withKind(SlotKind.FLUID) : field;
       add(slots, group, index, address, child(path, new Step("ingredient", -1)), hint, ingredient, false);
@@ -394,16 +396,18 @@ final class InferredRecipeSlots {
     final boolean fluidEvidence = type.equals("neoforge:tag") || type.equals("neoforge:single")
         || object.has("millibuckets") || field.kind() == SlotKind.FLUID
         || group.equals("results") && key.equals("id") && object.has("amount");
-    if ((key.equals("id") || key.equals("tag")) && object.has("amount") && !fluidEvidence) return;
+    if ((key.equals("id") || key.equals("tag")) && object.has("amount") && !fluidEvidence && field.kind() != SlotKind.CHEMICAL) return;
     final var kind = switch (key) {
       case "item" -> SlotKind.ITEM;
       case "fluid" -> SlotKind.FLUID;
+      case "chemical" -> SlotKind.CHEMICAL;
       case "block" -> SlotKind.BLOCK;
       default -> field.kind() != null ? field.kind() : type.equals("neoforge:block_tag") ? SlotKind.BLOCK
           : fluidEvidence ? SlotKind.FLUID : SlotKind.ITEM;
     };
     if (field.kind() != null && field.kind() != kind) return;
-    final String amountKey = kind == SlotKind.FLUID ? object.has("millibuckets") ? "millibuckets" : "amount" : "count";
+    final String amountKey = kind == SlotKind.CHEMICAL ? "amount"
+        : kind == SlotKind.FLUID ? object.has("millibuckets") ? "millibuckets" : "amount" : "count";
     if (object.has(amountKey) && !positiveInteger(object.get(amountKey))) return;
     final var display = object.deepCopy();
     if (key.equals("id")) {
@@ -525,6 +529,26 @@ final class InferredRecipeSlots {
       case "outputfluid", "outputfluids", "fluidoutput", "fluidoutputs" -> new Field(Direction.OUTPUT, SlotKind.FLUID);
       default -> null;
     };
+  }
+
+  private static Field mekanismChemicalField(final JsonObject recipe, final String name, final JsonElement value) {
+    if (!(recipe.get("type") instanceof JsonPrimitive id) || !id.isString()
+        || !id.getAsString().startsWith("mekanism:") || !(value instanceof JsonObject stack) || !stack.has("amount")) return null;
+    final String machine = id.getAsString().substring("mekanism:".length());
+    if (name.endsWith("chemical_input") || name.endsWith("input") && stack.has("chemical"))
+      return Field.explicit(Direction.INPUT, SlotKind.CHEMICAL);
+    if (name.endsWith("chemical_output")) return Field.explicit(Direction.OUTPUT, SlotKind.CHEMICAL);
+    if (name.equals("input") && (machine.equals("activating") || machine.equals("centrifuging") || machine.equals("crystallizing")))
+      return Field.explicit(Direction.INPUT, SlotKind.CHEMICAL);
+    if (name.equals("output") && switch (machine) {
+      case "activating", "centrifuging", "chemical_conversion", "chemical_infusing", "dissolution", "oxidizing",
+           "pigment_extracting", "pigment_mixing", "washing" -> true;
+      default -> false;
+    }) return Field.explicit(Direction.OUTPUT, SlotKind.CHEMICAL);
+    if (name.equals("input") && (machine.equals("evaporating") || machine.equals("separating")))
+      return Field.explicit(Direction.INPUT, SlotKind.FLUID);
+    if (name.equals("output") && machine.equals("evaporating")) return Field.explicit(Direction.OUTPUT, SlotKind.FLUID);
+    return null;
   }
 
   private static boolean mineralOutputs(final String field) {

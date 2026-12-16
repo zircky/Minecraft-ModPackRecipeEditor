@@ -131,6 +131,7 @@ public final class ResourceBrowserViewModel {
       case ITEM -> unified().relationships().isBlockItem(entry.id()) ? "REGISTERED_BLOCK_ITEM" : "REGISTERED_ITEM";
       case BLOCK -> unified().relationships().hasNoItem(entry.id()) ? "BLOCK_WITHOUT_ITEM" : "REGISTERED_BLOCK";
       case FLUID -> "REGISTERED_FLUID";
+      case CHEMICAL -> "REGISTERED_CHEMICAL";
     };
   }
 

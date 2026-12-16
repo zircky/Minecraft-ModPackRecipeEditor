@@ -645,6 +645,8 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
     final var recipes = base.recipes();
     final var options = new JsonObject();
     if (capabilityIds.contains(RecipeViewSlots.RETRY_CAPABILITY)) options.addProperty("snapshotId", base.snapshotId());
+    if (capabilityIds.contains(dev.recipeeditor.companionprotocol.CompactRecipeView.CAPABILITY))
+      options.addProperty(dev.recipeeditor.companionprotocol.CompactRecipeView.OPTION, true);
     final var activity = new dev.recipeeditor.companionprotocol.ViewerProgress();
     final long[] lastProgress = {started};
     final long[] firstChunk = {0};
@@ -751,6 +753,8 @@ public final class CompanionConnectionService implements AutoCloseable, ItemPrev
     final var options = new JsonObject();
     if (request == MessageType.GET_REGISTRIES && gregTechRefreshSupported)
       options.addProperty("includeGregTechMachines", true);
+    if ((request == MessageType.GET_REGISTRIES || request == MessageType.GET_TAGS)
+        && capabilityIds.contains(RuntimeData.CHEMICAL_REGISTRY)) options.addProperty(RuntimeData.INCLUDE_CHEMICALS, true);
     return dataset(request, response, type, progress, deadline, byteBudget, options);
   }
 

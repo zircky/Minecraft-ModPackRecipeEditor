@@ -24,6 +24,26 @@ import static org.junit.jupiter.api.Assertions.*;
 final class InferredRecipeSlotsTest {
   private final InferredRecipeSlots inference = new InferredRecipeSlots();
 
+  @Test
+  void projectsMekanismChemicalTagsAndStacksWithoutTreatingThemAsFluids() {
+    final var root = JsonParser.parseString("""
+        {"type":"mekanism:rotary","chemical_input":{"amount":1,"tag":"mekanism:bio"},
+         "chemical_output":{"amount":2,"id":"mekanism:brine"},"fluid_input":{"amount":4,"tag":"c:brine"}}
+        """).getAsJsonObject();
+    final var slots = new InferredRecipeSlots(Map.of()).find(root);
+    assertEquals(List.of(SlotKind.CHEMICAL, SlotKind.CHEMICAL, SlotKind.FLUID),
+        slots.stream().map(InferredRecipeSlots.Slot::kind).toList());
+    assertEquals(List.of(Direction.INPUT, Direction.OUTPUT, Direction.INPUT), slots.stream().map(InferredRecipeSlots.Slot::role).toList());
+    assertTrue(slots.getFirst().isTag());
+    assertFalse(slots.getFirst().editable());
+    final var changed = JsonParser.parseString(slots.getFirst().withUserRole(Direction.INPUT)
+        .replace(root.toString(), ResourceLocation.parse("mekanism:diamond"), 7, true));
+    final var expected = root.deepCopy();
+    expected.getAsJsonObject("chemical_input").addProperty("tag", "mekanism:diamond");
+    expected.getAsJsonObject("chemical_input").addProperty("amount", 7);
+    assertEquals(expected, changed);
+  }
+
   private InferredRecipeSlots withFixtureContract(final String raw) {
     final var type = JsonParser.parseString(raw).getAsJsonObject().get("type").getAsString();
     final var input = new RecipeRoleContracts.Rule(Direction.INPUT, null, null, false, Map.of());

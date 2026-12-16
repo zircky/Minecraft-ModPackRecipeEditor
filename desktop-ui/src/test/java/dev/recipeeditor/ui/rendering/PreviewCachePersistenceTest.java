@@ -38,6 +38,24 @@ final class PreviewCachePersistenceTest {
   Path directory;
 
   @Test
+  void distinguishesEmptyCustomRenderingFromAnUnclassifiedEmptyRender() {
+    assertEquals(PersistentItemPreviews.Status.UNSUPPORTED, PersistentItemPreviews.failureStatus("CUSTOM_ITEM_RENDERER_EMPTY"));
+    assertEquals(PersistentItemPreviews.Status.FAILED, PersistentItemPreviews.failureStatus("EMPTY_ITEM_RENDER"));
+  }
+
+  @Test
+  void classifiesArchivedEmptyEnderIoModelsWithoutReclassifyingOtherFailures() throws Exception {
+    final var cache = new PersistentItemPreviews(directory);
+    final var key = "enderio:clear_glass|default|hash|64";
+    cache.write("scope", key, "session", 64, new byte[0], "EMPTY_ITEM_RENDER");
+    final var entry = cache.read("scope", key, 64, "session");
+    assertEquals(PersistentItemPreviews.Status.UNSUPPORTED, entry.status());
+    assertEquals(PersistentItemPreviews.ENDER_IO_EMPTY_MODEL, entry.diagnostic());
+    assertEquals(PersistentItemPreviews.Status.FAILED,
+        cache.recordFailure("scope", "enderio:spawner|default|hash|64", "session", 64, "EMPTY_ITEM_RENDER").status());
+  }
+
+  @Test
   void persistsFluidTextureSamplesAndReopensThemWithoutReadingTheSprite() throws Exception {
     final var cache = Files.createDirectory(directory.resolve("previews"));
     final var texture = directory.resolve("sprite.png");

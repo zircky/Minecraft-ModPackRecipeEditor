@@ -27,6 +27,7 @@ public final class RuntimeResourceResolver {
 
   public ResourceVisual visual(final ResourceKind kind, final ResourceLocation id, final Map<String, String> metadata, final RegistryEntry original) {
     if (kind == ResourceKind.FLUID) return new FluidTextureResolver(assets).resolve(metadata);
+    if (kind == ResourceKind.CHEMICAL) return ResourceVisual.unavailable(UNSUPPORTED_RENDERER, "Chemical registry reference");
     if (metadata.containsKey("previewSprites")) {
       try {
         final var layers = new ArrayList<ResourceVisual.Layer>();

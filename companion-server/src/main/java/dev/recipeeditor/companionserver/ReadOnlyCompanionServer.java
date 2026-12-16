@@ -195,12 +195,16 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
           continue;
         }
         final boolean includeMachines = request.messageType() == MessageType.GET_REGISTRIES
-            && request.payload().keySet().equals(Set.of("includeGregTechMachines"))
             && new com.google.gson.JsonPrimitive(true).equals(request.payload().get("includeGregTechMachines"));
+        final boolean includeChemicals = (request.messageType() == MessageType.GET_REGISTRIES || request.messageType() == MessageType.GET_TAGS)
+            && new com.google.gson.JsonPrimitive(true).equals(request.payload().get(RuntimeData.INCLUDE_CHEMICALS));
         final boolean verifyViewerBase = request.messageType() == MessageType.GET_RECIPE_VIEW_SLOTS
-            && request.payload().keySet().equals(Set.of("snapshotId"))
             && request.payload().get("snapshotId") instanceof com.google.gson.JsonPrimitive id && id.isString();
-        if (request.payload().size() != 0 && !includeMachines && !verifyViewerBase) {
+        final boolean compactViewer = request.messageType() == MessageType.GET_RECIPE_VIEW_SLOTS
+            && new com.google.gson.JsonPrimitive(true).equals(request.payload().get(CompactRecipeView.OPTION));
+        final int knownOptions = (verifyViewerBase ? 1 : 0) + (compactViewer ? 1 : 0)
+            + (includeMachines ? 1 : 0) + (includeChemicals ? 1 : 0);
+        if (request.payload().size() != knownOptions) {
           error(codec, output, request, "INVALID_REQUEST", "Unsupported request options");
           continue;
         }
@@ -253,12 +257,12 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
             final MessageType response;
             switch (request.messageType()) {
               case GET_REGISTRIES -> {
-                rows = includeMachines ? data.registries() : data.registries().stream()
-                    .filter(row -> row.kind() != RuntimeData.Kind.GTCEU_MACHINE).toList();
+                rows = data.registries().stream().filter(row -> includeMachines || row.kind() != RuntimeData.Kind.GTCEU_MACHINE)
+                    .filter(row -> includeChemicals || row.kind() != RuntimeData.Kind.CHEMICAL).toList();
                 response = MessageType.REGISTRY_DATA;
               }
               case GET_TAGS -> {
-                rows = data.tags();
+                rows = includeChemicals ? data.tags() : data.tags().stream().filter(row -> row.kind() != RuntimeData.Kind.CHEMICAL).toList();
                 response = MessageType.TAG_DATA;
               }
               case GET_RECIPES -> {
@@ -305,7 +309,8 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
               if (message.messageType() == MessageType.SYNC_COMPLETED)
                 inFlight.compareAndSet(request.requestId(), null);
               codec.write(output, message);
-            }, request.requestId(), response, data.snapshotId(), rows, meta, () -> cancelled.get() || !provider.ready() || provider.generation() != generation);
+            }, request.requestId(), response, data.snapshotId(), rows, meta,
+                () -> cancelled.get() || !provider.ready() || provider.generation() != generation, compactViewer);
           } catch (Exception failure) {
             try {
               error(codec, output, request, "SYNC_FAILED", safeMessage(failure));
@@ -383,7 +388,10 @@ public final class ReadOnlyCompanionServer implements AutoCloseable {
       if (previews.localizedNames()) ids.add("item-localization-v1");
     }
     if (provider.supportsGregTechRefresh()) ids.add("gtceu-refresh-v1");
-    if (ids.contains(RecipeViewSlots.STAGED_CAPABILITY)) ids.add(RecipeViewSlots.RETRY_CAPABILITY);
+    if (ids.contains(RecipeViewSlots.STAGED_CAPABILITY)) {
+      ids.add(RecipeViewSlots.RETRY_CAPABILITY);
+      ids.add(CompactRecipeView.CAPABILITY);
+    }
     payload.add("capabilities", ProtocolCodec.GSON.toJsonTree(ids));
     payload.add("environment", ProtocolCodec.GSON.toJsonTree(provider.connectionMetadata()));
     payload.addProperty("protocolVersion", credentials.protocolVersion());

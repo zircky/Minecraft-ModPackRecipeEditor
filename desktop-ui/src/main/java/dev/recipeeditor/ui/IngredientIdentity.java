@@ -86,7 +86,7 @@ final class IngredientIdentity {
   }
 
   String issue() {
-    if (!tagMode) return registered(item) ? "" : "Select a registered " + (kind == ResourceKind.FLUID ? "fluid" : "item") + ".";
+    if (!tagMode) return registered(item) ? "" : "Select a registered " + kind.name().toLowerCase(java.util.Locale.ROOT) + ".";
     if (tag == null) return "Select a tag from the list.";
     if (!discovery.recipes().tagIndex().hasTag(kind, tag)) return "Tag is absent from the current project's index.";
     if (!validTag(tag)) return "Tag has no registered members in this project.";
