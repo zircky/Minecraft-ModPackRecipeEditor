@@ -28,4 +28,21 @@
 
 **[Подтверждено]** 2 000 вызовов штатного `RecipeBrowserView.select` на этом наборе не создали ни одной панели черновика. Фактический клик по слоту после выбора создал панель и открыл один picker. Другие JavaFX-проверки подтвердили сохранение офлайн-черновика без кэшированной проверки, отказ через тестовый ответ кодека без изменения JSON и ввод числового поля без Apply.
 
-**[Неподтверждено в игре]** Minecraft, Prism, живое подключение Companion и экспорт с перезагрузкой мира не запускались. Отклонение кодеком проверено через тестовый ответ того же интерфейса валидации. Офлайн-проверка не измеряла время прокрутки полного каталога B.
+В этом офлайн-прогоне отклонение кодеком проверено через тестовый ответ интерфейса валидации. Время прокрутки полного каталога B не измерялось.
+
+## Живая проверка на B через Prism
+
+**[Подтверждено]** Прогон на Desktop `500e7ce1`, Minecraft 1.21.1 NeoForge, JEI и Companion 0.3.6. Оснастка JavaFX активировала штатные контролы в подключённом Desktop. Из свежего снимка в браузере открыты четыре рецепта. Четыре прямых клика открыли picker с исходным значением без промежуточного выбора операции и без подтверждения роли. [Журнал Desktop](../../.manual-tests/phase51-jei/live-phase52-live-retry/desktop-ui.log#L116).
+
+| Рецепт | Слот | Picker и исходное значение |
+| --- | --- | --- |
+| `create:crushing/amethyst_block` | Вход | Item, `minecraft:amethyst_block` |
+| `create:crushing/amethyst_block` | Выход | Item, `minecraft:amethyst_shard` |
+| `mekanism:evaporating/lithium` | Вход | Fluid tag, `c:brine` |
+| `mekanism:chemical_infusing/hydrogen_chloride` | Левый вход | Chemical, `mekanism:hydrogen` |
+
+**[Подтверждено]** В `mekanism:pigment_extracting/terracotta/white` контрольный `neoforge:intersection` принят. После правки `/input` через **Edit slot JSON** реальный `VALIDATE_RECIPE` отклонил неизвестный `mre_phase52:missing_ingredient` с ошибкой реестра `neoforge:ingredient_serializer`. Desktop показал причину. JSON черновика совпал с исходным, **Save recipe** осталась недоступна, проект содержал 0 изменений. Первый прогон дошёл до отправки того же черновика, но получил тайм-аут. Повторный запуск прошёл с временно отключённой паузой при потере фокуса. [Ответ кодека и проверка черновика](../../.manual-tests/phase51-jei/live-phase52-live-retry/desktop-ui.log#L119), [тайм-аут первого прогона](../../.manual-tests/phase51-jei/live-phase52-live/desktop-ui.log#L122).
+
+**[Подтверждено]** Для Chemical Infusing через picker заменён `/left_input/chemical` с `mekanism:hydrogen` на `mekanism:oxygen`. Валидация приняла правку слота и полный черновик при сохранении. Проект сохранён с одной правкой, мастер перечитал его с диска и экспортировал один рецепт и `pack.mcmeta`. После загрузки datapack и перезапуска копии мира прочитанный `codecPayload` целиком совпал с экспортом. [Сохранение и экспорт](../../.manual-tests/phase51-jei/live-phase52-live-retry/desktop-ui.log#L123), [обратное чтение](../../.manual-tests/phase51-jei/live-phase52-live-retry/readback-collection.log#L172).
+
+**[Подтверждено]** В B по SHA-256 восстановлены 98 файлов `mods`, один файл `config/mre_companion` и `options.txt`. Исходный Companion 0.3.2 возвращён. JEI включён, EMI отключён. Закрыты только процессы прогона, сборка A не менялась. [Восстановление](../../.manual-tests/phase51-jei/live-phase52-live-retry/orchestration.log#L21).
