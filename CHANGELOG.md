@@ -39,6 +39,7 @@
 - Forge Companion 0.2.0 rejects some GregTech 7 machine drafts in the generic validator. The updated 0.2.1 validator and in-game export were verified on Assembler. Other machine serializers need a separate in-game export check.
 - Reopening or optimizing a legacy cache can leave a retained backup of about 770 MB. Runtime displays the backup retention policy.
 - The Mekanism in-game export tests cover 26 serializers in both Datapack JSON and KubeJS JSON. Three utility serializers have no resource fields in the tested pack. Viewer sources can omit recipes or resource kinds, and chemical roles may require project confirmation and a successful serializer check.
+- Verified the Mekanism Chemical Infusing workflow on NeoForge 1.21.1 from the Desktop chemical picker through live validation, project save and Datapack export to Companion readback.
 
 ## 1.20.0-alpha — Unreleased
 
