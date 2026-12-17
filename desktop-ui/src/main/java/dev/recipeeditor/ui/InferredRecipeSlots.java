@@ -136,11 +136,16 @@ final class InferredRecipeSlots {
           ? "Role depends on recipe mode" : "Role unknown";
       final String source = roleSource == RoleSource.EMI_OR_CODEC ? "recipe viewer" : "serializer contract";
       final String restriction = referenceKey.isEmpty()
-          ? isComposite(display) ? " · structured JSON slot" : " · read-only selector" : "";
+          ? isComposite(display) ? " · structured JSON slot" : " · read-only" : "";
       return "Role verified by " + source + restriction;
     }
 
+    boolean amountOnly() {
+      return referenceKey.equals("$implicit-fluid");
+    }
+
     ResourceLocation reference() {
+      if (amountOnly()) return ResourceLocation.parse(display.getAsJsonObject().get("fluid").getAsString());
       final String key = referenceKey.equals("id") || referenceKey.equals(SCALAR_REFERENCE)
           ? kind.name().toLowerCase(Locale.ROOT) : isTag() ? "tag" : referenceKey;
       return ResourceLocation.parse(display.getAsJsonObject().get(key).getAsString());
@@ -177,7 +182,14 @@ final class InferredRecipeSlots {
       if (!pickable() || tag && !allowsTag() || !tag && isTag() || amount < 1)
         throw new IllegalArgumentException("Unsupported reference change");
       final var root = JsonParser.parseString(raw);
-      if (referenceKey.equals(SCALAR_REFERENCE) || referenceKey.equals(SCALAR_TAG)) {
+      if (amountOnly()) {
+        if (!reference().equals(id)) throw new IllegalArgumentException("Only the fluid amount can change");
+        JsonElement parent = root;
+        for (final var step : address.subList(0, address.size() - 1)) parent = step.get(parent);
+        final var last = address.getLast();
+        if (last.key() == null) parent.getAsJsonArray().set(last.index(), new JsonPrimitive(amount));
+        else parent.getAsJsonObject().addProperty(last.key(), amount);
+      } else if (referenceKey.equals(SCALAR_REFERENCE) || referenceKey.equals(SCALAR_TAG)) {
         final var parent = locate(root, valueAddress.subList(0, valueAddress.size() - 1));
         parent.addProperty(valueAddress.getLast().key(), id.toString());
       } else {
@@ -363,7 +375,7 @@ final class InferredRecipeSlots {
         entry.getValue().getFirst().role(), entry.getValue().stream().map(slot -> new RecipeMachineLayout.Slot(
             slot.kind(), slot.group() + " " + (slot.index() + 1), slot.display().toString(), slot.index(),
             slot.roleHint(),
-            slot.confidence() == Confidence.LOW && slot.roleSource() != RoleSource.USER_CONFIRMED ? "?" : "")).toList())).toList();
+            "")).toList())).toList();
     return Optional.of(new RecipeMachineLayout(RecipeMachineLayout.Style.LINEAR, groups, Map.of(), Optional.empty()));
   }
 

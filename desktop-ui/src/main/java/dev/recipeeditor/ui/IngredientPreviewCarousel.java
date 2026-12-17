@@ -54,6 +54,10 @@ final class IngredientPreviewCarousel extends StackPane {
     nextPreview();
   }
 
+  void missingPreviewText(final String name) {
+    if (displayed != null) displayed.missingPreviewText(name);
+  }
+
   void advance() {
     if (getScene() == null || pending != null) return;
     unavailable.clear();

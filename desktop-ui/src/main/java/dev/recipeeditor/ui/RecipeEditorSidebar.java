@@ -29,14 +29,14 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
   private java.util.function.BiFunction<String, String, java.util.concurrent.CompletableFuture<String>> dynamicValidation;
   private java.util.function.BooleanSupplier dynamicValidationAvailable = () -> false;
   private ProjectSlotRoles projectSlotRoles;
-  private Collection<dev.recipeeditor.companionprotocol.RuntimeData.Recipe> roleExamples = List.of();
+  private String runtimeType = "";
 
   void projectSlotRoles(final ProjectSlotRoles roles) {
     projectSlotRoles = roles;
   }
 
-  void roleExamples(final Collection<dev.recipeeditor.companionprotocol.RuntimeData.Recipe> recipes) {
-    roleExamples = recipes;
+  void runtimeType(final String type) {
+    runtimeType = type;
   }
   private RecipeViewerRoles viewerRoles = RecipeViewerRoles.EMPTY;
 
@@ -135,7 +135,12 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     apply.setOnAction(e -> validateDraft());
     final var rawPane = new BorderPane(raw);
     rawPane.setTop(new HBox(10, format, apply, new Label("Unknown types: syntax/ID checks only; no semantic adapter.")));
-    final var editorContent = new VBox(8, visual, fold("Advanced properties", advanced),
+    final var advancedPane = fold("Advanced properties", advanced);
+    if (dynamicSource.isDraft(session.source())) {
+      advancedPane.visibleProperty().bind(javafx.beans.binding.Bindings.isNotEmpty(advanced.getChildren()));
+      advancedPane.managedProperty().bind(advancedPane.visibleProperty());
+    }
+    final var editorContent = new VBox(8, visual, advancedPane,
         fold("Draft JSON", rawPane), fold("Draft diff", diff));
     final var visualScroll = new ScrollPane(editorContent);
     visualScroll.setFitToWidth(true);
@@ -409,7 +414,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       visual.getChildren().add(componentStack && value.type().equals(dev.recipeeditor.integrations.MachineRecipeAdapter.CREATE_MIXING)
           ? dynamic.createMixing(value.validation().recipe(), discovery, textures, slotSize, language, this::patch)
           : dynamic.create(value.validation().recipe(), discovery, textures, slotSize, language, viewerRoles, creating,
-              this::applyDynamicField, this::validateInferredSlot, projectSlotRoles, () -> render(value), roleExamples));
+              this::applyDynamicField, this::validateInferredSlot, projectSlotRoles, runtimeType, advanced));
       return;
     }
     if (!value.visualSupported()) {

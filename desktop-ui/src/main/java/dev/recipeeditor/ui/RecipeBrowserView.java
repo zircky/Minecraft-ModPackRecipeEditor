@@ -504,8 +504,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     next.projectSlotRoles(projectSlotRoles);
     if (runtime != null) {
       next.viewerRoles(runtime.viewerRoles());
-      next.roleExamples(runtime.evidence().values().stream().map(dev.recipeeditor.companionclient.RecipeMergeService.Entry::runtime)
-          .filter(Objects::nonNull).toList());
+      next.runtimeType(runtimeType(session.id()));
     }
     next.machines(machines);
     next.worldRegistry(worldRegistry);
@@ -1523,7 +1522,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         return new BadgeData("NOTHING_TO_EDIT", "The serializer exposes no editable fields for this recipe.");
       if (canOpen && dynamic) {
         final var roles = runtime == null ? RecipeViewerRoles.EMPTY : runtime.viewerRoles();
-        final var slots = new InferredRecipeSlots().find(root, roles, recipe.id().toString());
+        final var slots = ImplicitFluidSlots.project(root, runtimeType(recipe.id()), editorDiscovery.registry(),
+            new InferredRecipeSlots().find(root, roles, recipe.id().toString()));
         if (slots.isEmpty())
           return new BadgeData("FIELDS_ONLY", "This recipe opens in a structured editor. No visual slot shape was identified.");
         if (slots.stream().anyMatch(slot -> slot.pickable() || slot.structuredEditable()))
@@ -1725,6 +1725,11 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   private String parseStatus(final RecipeDefinition recipe, final String mode, final dev.recipeeditor.companionclient.RecipeMergeService.Entry observed) {
     return observed != null && (recipe.source().type() == SourceType.RUNTIME || mode.equals("Runtime"))
         ? observed.runtime().status().name() : recipe.status().name();
+  }
+
+  private String runtimeType(final ResourceLocation id) {
+    final var entry = runtime == null ? null : runtime.evidence().get(id);
+    return entry == null || entry.runtime() == null ? "" : entry.runtime().type();
   }
 
   private dev.recipeeditor.companionclient.RecipeMergeService.Entry observation(final RecipeDefinition recipe) {
@@ -1977,10 +1982,12 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       if (selector != null) viewer.getChildren().add(selector);
     }
     final var dynamicView = new DynamicRecipeEditor();
-    final var inferredLayout = canEdit(recipe) && dynamicRecipe(recipe)
-        ? dynamicView.visualSlots(recipe, new InferredRecipeSlots().find(
-            com.google.gson.JsonParser.parseString(recipe.rawJson()).getAsJsonObject(),
-            runtime == null ? RecipeViewerRoles.EMPTY : runtime.viewerRoles(), recipe.id().toString()),
+    final var dynamicRoot = canEdit(recipe) && dynamicRecipe(recipe)
+        ? com.google.gson.JsonParser.parseString(recipe.rawJson()).getAsJsonObject() : null;
+    final var inferredLayout = dynamicRoot != null
+        ? dynamicView.visualSlots(recipe, ImplicitFluidSlots.project(dynamicRoot, runtimeType(recipe.id()),
+            editorDiscovery.registry(), new InferredRecipeSlots().find(dynamicRoot,
+                runtime == null ? RecipeViewerRoles.EMPTY : runtime.viewerRoles(), recipe.id().toString())),
             editorDiscovery, textures, 64, language.getValue(),
             (owner, slot) -> edit(recipe, draft -> draft.openDynamicSlot(recipe, slot)))
         : java.util.Optional.<Node>empty();

@@ -138,7 +138,7 @@ final class ModdedRuntimeReconciliationTest {
         final var editor = (javafx.scene.layout.VBox) new DynamicRecipeEditor().create(recipe,
             FxLayoutTestSupport.discovery(), textures, 64, "en_us", RecipeViewerRoles.EMPTY, false,
             change -> fail("Rendering cannot mutate the recipe"),
-            (slot, change) -> fail("Rendering cannot mutate a slot"), null, () -> {}, List.of());
+            (slot, change) -> fail("Rendering cannot mutate a slot"), null, "", new javafx.scene.layout.VBox());
         final var layout = editor.getChildren().stream().filter(javafx.scene.layout.VBox.class::isInstance)
             .map(javafx.scene.layout.VBox.class::cast).flatMap(box -> box.getChildren().stream())
             .filter(RecipeLayoutRenderer.class::isInstance)

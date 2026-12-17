@@ -1,5 +1,6 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.recipeengine.RecipeSlotContent;
 import dev.recipeeditor.recipeengine.RecipeSlotState;
 
@@ -133,6 +134,21 @@ public final class RecipeSlotView extends ToggleButton {
 
   public RecipeSlotState slotState() {
     return isDisabled() ? RecipeSlotState.DISABLED : isSelected() ? RecipeSlotState.SELECTED : baseState;
+  }
+
+  void missingPreviewText(final ResourceLocation reference) {
+    final var path = reference.path();
+    final var name = path.substring(path.lastIndexOf('/') + 1).replace('_', ' ');
+    if (getGraphic() instanceof StackPane graphic) {
+      for (final var node : graphic.getChildren()) {
+        if (node instanceof IngredientPreviewCarousel carousel) carousel.missingPreviewText(name);
+        else if (node instanceof Label label && "?".equals(label.getText())) {
+          label.setText(name);
+          label.setMaxWidth(getPrefWidth() - 12);
+          label.setStyle("-fx-font-size: 10px;");
+        }
+      }
+    }
   }
 
   void emptyAvailable() {

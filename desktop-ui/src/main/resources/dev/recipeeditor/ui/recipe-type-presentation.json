@@ -1,0 +1,16 @@
+{
+  "immersiveengineering:bottling_machine": {
+    "icon": "immersiveengineering:bottling_machine",
+    "capacity": {"/inputs": 3, "/results": 3, "/fluid": 1}
+  },
+  "immersiveengineering:coke_oven": {
+    "icon": "immersiveengineering:coke_oven",
+    "implicitFluids": {"/creosote": {"id": "immersiveengineering:creosote", "role": "output"}}
+  },
+  "enderio:vat_fermenting": {
+    "icon": "enderio:vat",
+    "layout": ["/left_reagent", "/input", "/right_reagent", "->", "/output"]
+  },
+  "create:sequenced_assembly": {"icon": "create:deployer"},
+  "create:mechanical_crafting": {"icon": "create:mechanical_crafter"}
+}

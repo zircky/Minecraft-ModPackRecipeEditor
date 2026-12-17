@@ -131,6 +131,14 @@ final class ResourcePreview extends StackPane {
     });
   }
 
+  void missingPreviewText(final String name) {
+    if (getChildren().getFirst() instanceof Label placeholder) {
+      placeholder.setText(name);
+      placeholder.setMaxWidth(getPrefWidth() - 4);
+      placeholder.setStyle("-fx-font-size: 10px;");
+    }
+  }
+
   private void load(final ResourceVisual visual, final Path root, final TextureResourceService textures,
                     final int size, final BooleanSupplier current, final Consumer<TextureResourceService.Preview> completed) {
     textures.previewAsync(visual, root).thenAccept(preview -> {

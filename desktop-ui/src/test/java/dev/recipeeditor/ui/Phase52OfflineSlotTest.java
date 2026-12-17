@@ -59,12 +59,51 @@ final class Phase52OfflineSlotTest {
         new PickerCheck("mekanism:evaporating/lithium", "input", "Pick fluid reference", "c:brine"),
         new PickerCheck("twilightforest:uncrafting/tipped_arrow", "key", "Pick ingredient", "minecraft:arrow"));
     final var ids = new java.util.HashSet<>(checks.stream().map(PickerCheck::recipe).toList());
-    ids.add("twilightforest:uncrafting/tipped_arrow");
+    final var screens = System.getenv("MRE_PHASE52_SCREENS");
+    final var examples = List.of("create:crushing/amethyst_block", "immersiveengineering:cokeoven/coke",
+        "immersiveengineering:bottling/grindingdisk", "immersiveengineering:crafting/hammercrushing_iron",
+        "enderio:fermenting/fluid_hootch_still", "immersiveengineering:mineral/alluvial_sift",
+        "gtceu:assembler/acacia_boat");
+    if (screens != null) ids.addAll(examples);
     final var snapshot = new RuntimeData.Snapshot(archive.schemaVersion(), archive.snapshotId(), true, archive.environment(),
         inventory.registries(), inventory.tags(), archive.recipes().stream().filter(recipe -> ids.contains(recipe.id())).toList(),
         archive.mods(), archive.diagnostics(), archive.materials());
     assertEquals(ids.size(), snapshot.recipes().size());
-    final var resources = new RegistryMergeService().merge(new RegistryIndex(List.of()), snapshot, Path.of(snapshotPath));
+    final var assets = System.getenv("MRE_PHASE52_ASSETS");
+    final var root = assets == null ? pack : Path.of(assets);
+    final var resources = new RegistryMergeService().merge(assets == null ? new RegistryIndex(List.of()) : offlineAssets(root),
+        snapshot, Path.of(snapshotPath));
+    if (screens != null) {
+      final var detected = new java.util.TreeMap<String, Integer>();
+      for (final var row : archive.recipes()) {
+        if (!(row.property("codecPayload") instanceof com.google.gson.JsonObject payload)) continue;
+        for (final var slot : ImplicitFluidSlots.project(payload, row.type(), resources.preferred(), List.of())) {
+          detected.merge(row.serializer() + slot.pointer() + " " + slot.roleSource(), 1, Integer::sum);
+        }
+      }
+      System.out.println("IMPLICIT " + archive.recipes().size() + " " + detected);
+      final var fingerprint = System.getenv("MRE_PHASE52_PREVIEW_SCOPE");
+      if (fingerprint != null) {
+        final var cache = new dev.recipeeditor.companionclient.SqliteSnapshotStore(
+            dev.recipeeditor.core.ApplicationDirectories.current().cache());
+        final var file = cache.database(new dev.recipeeditor.companionclient.ModpackFingerprint(fingerprint));
+        // Capture the saved preview context for the chosen generation, without reading another full recipe catalog.
+        final RuntimeData.Snapshot previewSnapshot;
+        try (var db = java.sql.DriverManager.getConnection("jdbc:sqlite:" + file.toUri() + "?mode=ro");
+             var query = db.prepareStatement("SELECT snapshot_id, environment, diagnostics FROM snapshots WHERE generation=?")) {
+          query.setLong(1, Long.parseLong(System.getenv("MRE_PHASE52_PREVIEW_GENERATION")));
+          try (var rows = query.executeQuery()) {
+            assertTrue(rows.next());
+            final var gson = new com.google.gson.Gson();
+            previewSnapshot = new RuntimeData.Snapshot(1, rows.getString(1), true,
+                gson.fromJson(rows.getString(2), RuntimeData.Environment.class), List.of(), List.of(), List.of(), List.of(),
+                List.of(gson.fromJson(rows.getString(3), String[].class)));
+          }
+        }
+        dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared()
+            .bindSnapshot(resources.preferred(), previewSnapshot, fingerprint);
+      }
+    }
     final var original = new RecipeIndex(List.of(), new TagIndex(List.of()));
     final var context = new IntegrationContext("1.21.1", ModLoaderType.NEOFORGE,
         snapshot.mods().stream().collect(java.util.stream.Collectors.toMap(RuntimeData.Mod::id, RuntimeData.Mod::version, (a,b) -> a)),
@@ -76,7 +115,7 @@ final class Phase52OfflineSlotTest {
     final var editor = new RecipeEditorService(original, validator);
     editor.applyRuntimeCatalog(resources.preferred(), catalog.visible(), catalog.authorable(), catalog.incompatible(),
         catalog.evidence().keySet(), "phase52-b");
-    final var discovery = new DiscoveryResult(pack, resources.preferred(), catalog.visible(), List.of(), 0);
+    final var discovery = new DiscoveryResult(root, resources.preferred(), catalog.visible(), List.of(), 0);
     final var view = new RecipeBrowserView[1];
     final var stage = new Stage[1];
     final var select = RecipeBrowserView.class.getDeclaredMethod("select", RecipeDefinition.class);
@@ -92,10 +131,78 @@ final class Phase52OfflineSlotTest {
           view[0].creationPack(modpack());
           view[0].setId("phase52-browser");
           stage[0].setScene(new Scene(view[0], 1300, 850));
+          new UiTheme().apply(stage[0].getScene());
           view[0].runtime(catalog, discovery, List.of());
           view[0].showRuntime();
           stage[0].show();
         });
+        if (screens != null) {
+          final var viewer = RecipeBrowserView.class.getDeclaredField("viewer");
+          viewer.setAccessible(true);
+          for (final var id : examples) {
+            final var recipe = editor.effective().findById(ResourceLocation.parse(id)).getFirst();
+            FxLayoutTestSupport.run(() -> invoke(select, view[0], recipe));
+            await(() -> ((Parent) field(viewer, view[0])).lookupAll(".inventory-preview").stream()
+                .noneMatch(node -> "PREVIEW_REQUESTED".equals(node.getProperties().get("inventory.preview.status"))));
+            FxLayoutTestSupport.run(() -> {
+              final var window = (Parent) field(viewer, view[0]);
+              window.applyCss();
+              window.layout();
+              final String name = id.replace(':', '-').replace('/', '-');
+              capture(window, Path.of(screens), name);
+              if (id.contains("cokeoven")) {
+                final var slot = new AtomicReference<RecipeSlotView>();
+                ((RecipeLayoutRenderer) window.lookup(".recipe-layout")).machineSlots((tile, address) -> {
+                  if ("creosote".equals(address.group())) slot.set(tile);
+                });
+                assertNotNull(slot.get());
+                assertNotNull(slot.get().getOnAction());
+                final var failure = new AtomicReference<Throwable>();
+                Platform.runLater(() -> {
+                  try {
+                    final var pane = Window.getWindows().stream().filter(Window::isShowing)
+                        .map(w -> w.getScene().getRoot()).filter(DialogPane.class::isInstance)
+                        .map(DialogPane.class::cast).findFirst().orElseThrow();
+                    final var amount = (TextField) pane.lookup("#ingredient-amount");
+                    assertEquals("500", amount.getText());
+                    assertNull(pane.lookup("#ingredient-id"));
+                    capture(pane, Path.of(screens), name + "-amount");
+                    amount.setText("750");
+                    ((Button) pane.lookupButton(ButtonType.OK)).fire();
+                  } catch (Throwable problem) {
+                    failure.set(problem);
+                    Window.getWindows().stream().filter(w -> w.getScene().getRoot() instanceof DialogPane)
+                        .toList().forEach(Window::hide);
+                  }
+                });
+                slot.get().fire();
+                if (failure.get() != null) throw new AssertionError(failure.get());
+                try {
+                  final var raw = RecipeEditorSidebar.class.getDeclaredField("raw");
+                  raw.setAccessible(true);
+                  final var after = ((TextArea) field(raw, field(sidebar, view[0]))).getText();
+                  final var expected = JsonParser.parseString(recipe.rawJson()).getAsJsonObject();
+                  expected.addProperty("creosote", 750);
+                  assertEquals(expected, JsonParser.parseString(after));
+                } catch (ReflectiveOperationException error) { throw new AssertionError(error); }
+              }
+            });
+            if (id.contains("cokeoven")) {
+              final var close = RecipeBrowserView.class.getDeclaredMethod("closeStaticDraft");
+              close.setAccessible(true);
+              await(() -> ((Parent) field(sidebar, view[0])).lookup(".recipe-layout") != null);
+              await(() -> ((Parent) field(sidebar, view[0])).lookupAll(".inventory-preview").stream()
+                  .noneMatch(node -> "PREVIEW_REQUESTED".equals(node.getProperties().get("inventory.preview.status"))));
+              FxLayoutTestSupport.run(() -> {
+                final var draft = (RecipeEditorSidebar) field(sidebar, view[0]);
+                draft.applyCss();
+                draft.layout();
+                capture(draft, Path.of(screens), id.replace(':', '-').replace('/', '-') + "-draft");
+                invoke(close, view[0]);
+              });
+            }
+          }
+        }
         final var choices = checks.stream().map(check -> editor.effective().findById(ResourceLocation.parse(check.recipe())).getFirst()).toList();
         for (int i = 0; i < 20; i++) FxLayoutTestSupport.run(() -> {
           for (int j = 0; j < 100; j++) {
@@ -217,6 +324,41 @@ final class Phase52OfflineSlotTest {
   }
 
   @Test
+  void dynamicFormHidesSlotDuplicatesAndLocksConflicts() throws Exception {
+    final String raw = """
+        {"type":"fixture:machine","input":{"item":"minecraft:coal"},"extra":{"ticks":15}}
+        """;
+    final var id = ResourceLocation.parse("fixture:sample");
+    final var recipe = new RecipeValidator(new Minecraft1211Integration().parsers(), new RegistryIndex(List.of()))
+        .validate(id, raw, new DynamicRecipeSource().draft(modpack(), id)).recipe();
+    final var conflict = new InferredRecipeSlots().find(JsonParser.parseString(raw).getAsJsonObject())
+        .getFirst().withRoleConflict("EMI and JEI disagree");
+    FxLayoutTestSupport.run(() -> {
+      try (final var textures = new TextureResourceService()) {
+        final var renderer = new DynamicRecipeEditor();
+        final var advanced = new javafx.scene.layout.VBox();
+        final var form = renderer.create(recipe, FxLayoutTestSupport.discovery(), textures, 64, "en_us",
+            RecipeViewerRoles.EMPTY, false, change -> fail(), (slot, change) -> fail(), null, "", advanced);
+        assertEquals(1, advanced.getChildren().size());
+        assertEquals("extra", ((TitledPane) advanced.getChildren().getFirst()).getText());
+        assertTrue(form.lookupAll(".titled-pane").isEmpty());
+        final var view = (javafx.scene.layout.VBox) renderer.visualSlots(recipe, List.of(conflict),
+            FxLayoutTestSupport.discovery(), textures, 64, "en_us", (owner, slot) -> fail()).orElseThrow();
+        final var layout = (RecipeLayoutRenderer) view.getChildren().getFirst();
+        final var inspected = new AtomicBoolean();
+        layout.machineSlots((tile, address) -> {
+          inspected.set(true);
+          assertTrue(tile.isDisabled());
+          assertNull(tile.getOnAction());
+          tile.fire();
+        });
+        assertTrue(inspected.get());
+        assertTrue(((Label) view.getChildren().getLast()).getText().contains("EMI and JEI disagree"));
+      }
+    });
+  }
+
+  @Test
   void numericFieldAppliesOnEnterWithoutApplyButton() throws Exception {
     final var raw = new AtomicReference<>("{\"type\":\"fixture:machine\",\"processing_time\":150}");
     final var recipe = new RecipeValidator(new Minecraft1211Integration().parsers(), new RegistryIndex(List.of()))
@@ -225,7 +367,7 @@ final class Phase52OfflineSlotTest {
       try (final var textures = new TextureResourceService()) {
         final var form = new DynamicRecipeEditor().create(recipe, FxLayoutTestSupport.discovery(), textures, 64,
             "en_us", RecipeViewerRoles.EMPTY, false, change -> raw.updateAndGet(change), (slot, change) -> fail(),
-            null, () -> {}, List.of());
+            null, "", new javafx.scene.layout.VBox());
         new Scene((Parent) form);
         form.applyCss();
         assertTrue(form.lookupAll(".button").stream().map(Button.class::cast).noneMatch(button -> button.getText().equals("Apply")));
@@ -238,6 +380,34 @@ final class Phase52OfflineSlotTest {
         assertEquals("200", field.getText());
       }
     });
+  }
+
+  private RegistryIndex offlineAssets(Path root) throws java.io.IOException {
+    final var jars = new java.util.ArrayList<ModScanResult>();
+    try (var files = java.nio.file.Files.list(root.resolve("mods"))) {
+      files.filter(path -> path.getFileName().toString().matches("(?i)(immersiveengineering|enderio|create)-[0-9].*\\.jar"))
+          .forEach(path -> jars.add(new ModScanResult(path, List.of(), ScanStatus.OK, List.of())));
+    }
+    final var fixture = new ModpackDefinition(root, root, "test", modpack().minecraftVersion(), modpack().loader(), jars);
+    final var scanner = new dev.recipeeditor.registry.ResourceScanner(new dev.recipeeditor.registry.DiscoveryLimits(),
+        new Minecraft1211Integration().layout());
+    return new RegistryIndex(List.of(), scanner.scan(fixture, ignored -> {}));
+  }
+
+  private static void capture(Parent node, Path folder, String name) {
+    final var parameters = new javafx.scene.SnapshotParameters();
+    parameters.setFill(javafx.scene.paint.Color.web("#1e1f22"));
+    final var image = node.snapshot(parameters, null);
+    final int width = (int) image.getWidth(), height = (int) image.getHeight();
+    final var png = new java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+    final int[] pixels = new int[width * height];
+    image.getPixelReader().getPixels(0, 0, width, height, javafx.scene.image.PixelFormat.getIntArgbInstance(), pixels, 0, width);
+    png.setRGB(0, 0, width, height, pixels, 0, width);
+    try {
+      java.nio.file.Files.createDirectories(folder);
+      assertTrue(javax.imageio.ImageIO.write(png, "png", folder.resolve(name + ".png").toFile()));
+      System.out.println("PNG " + name + " " + width + "x" + height);
+    } catch (java.io.IOException error) { throw new AssertionError(error); }
   }
 
   private ModpackDefinition modpack() {
