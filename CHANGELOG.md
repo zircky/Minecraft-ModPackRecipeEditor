@@ -1,45 +1,45 @@
 # Changelog
 
-## Unreleased
+## 1.21.0-alpha — 2026-12-17
 
 ### Added
 
-- Open structured drafts from observed NeoForge recipe payloads and create recipes from compatible observed examples.
-- Validate drafts through the installed Forge or NeoForge serializer before saving and offer validated JSON to compatible export formats.
-- Collect NeoForge codec key hints for registered serializers when available.
-- Save and reopen dynamic recipe drafts offline. Validate the exact draft in Minecraft to enable export.
-- Show Minecraft client FPS and estimated viewer capture time during runtime collection. Warn when the client reports fewer than 10 FPS.
-- Show recipe viewer coverage for EMI alone, JEI alone and the accumulated observations separately, with recipe and type totals.
-- Show which editor a recipe opens in, why a recipe has limited editing, and whether dynamic slots have matching successful checks.
-- Project Immersive Engineering mineral ores and spoils and the generator fuel tag as visual slots. Slot actions still require successful serializer checks.
-- Keep two runtime snapshot generations per fingerprint by default. Runtime exposes the generation limit, migration backup retention and the Optimize cache action.
-- Discover Mekanism 10.7 chemicals and chemical tags from the runtime registry. Supported chemical fields use a distinct resource picker and the existing role and serializer checks.
+- Runtime Companion Manager supports checking versions and updating separately from Desktop. The matching builds are NeoForge Companion 0.3.6 for Minecraft 1.21.1 and Forge Companion 0.2.1 for Minecraft 1.20.1.
+- Collect recipe slots from EMI and JEI. Merge compatible observations across collections and show EMI-only, JEI-only and combined coverage by recipe and type.
+- Open structured drafts from observed NeoForge recipes and create recipes from compatible examples. The dynamic editor distinguishes HIGH and LOW slot roles, supports confirming a role in the project, and explains available editing modes and read-only slots.
+- Check proposed slot changes and saved drafts with the game's native serializer. Batch slot checks show progress and support cancellation. Successful checks can be reused offline for matching slots. Offline drafts need live validation before export. Quantity checks use Companion stack limits.
+- Expose Mekanism 10.7 chemicals and chemical tags in a dedicated picker. Add visual slots for Immersive Engineering mineral ores, mineral spoils and generator fuel tags. The Mekanism Chemical Infusing slot edit was verified from the Desktop picker through live validation, project save, Datapack export and Companion readback.
 
 ### Changed
 
-- NeoForge Companion 0.3.5 overlaps client localization with the base registry and recipe scan and adjusts the collection budget to client FPS and server tick duration.
-- Label successful checks of Immersive Engineering tag slots as structure-only. Successful decoding can accept a tag that has no entries in the game.
-- NeoForge Companion 0.3.6 negotiates a compact recipe viewer transfer with compatible Desktop versions. It preserves variant order, quantities, truncation flags and component markers.
+- Collect NeoForge codec key hints from registered serializers where available. Label checks of Immersive Engineering tag slots as structure-only because decoding can accept an unresolved tag.
+- Show client FPS and a collection estimate, with a warning below 10 FPS. The latest compatible session from each viewer source can be reused for up to 30 days.
 
 ### Fixed
 
-- Generate the Companion identity resources without retaining a Gradle script reference in the task action.
-- Preserve the original Forge and NeoForge loader conditions when exporting runtime-backed recipes as Datapack JSON or KubeJS JSON. Re-export older affected recipes to restore conditions that were omitted.
-- Warn when the imported instance contains a competing datapack or KubeJS JSON definition, or a KubeJS script explicitly targets the same recipe ID.
-- Explain which KubeJS operations still need manual review, including broad removal filters and computed recipe IDs.
-- Reopen large runtime snapshots with full viewer coverage by budgeting decoded data per table and storing viewer observations separately from recipe JSON. Keep the latest compatible session for each viewer source for up to 30 days.
-- Reuse compatible inventory preview PNGs across recipe, tag and recipe ID changes. The render scope uses registry and render inputs, including resource packs and asset overrides, and can read older PNGs when their scope is verified.
-- Mark empty custom item renders and known Ender IO glass, quartz and painted model failures as unsupported with distinct diagnostics. Ender IO failures can still be retried manually.
-- Forge Companion 0.2.1 validates GregTech 7.5.3 machine serializer aliases. The native KubeJS export was applied and read back for an Assembler recipe.
+- Preserve the original Forge and NeoForge loader conditions in runtime-backed Datapack JSON and KubeJS JSON exports. Re-export older affected recipes to restore omitted conditions. Warn about competing datapack or KubeJS definitions and explicit script targets. Broad filters and computed recipe IDs still need manual review.
+- Fix the Forge validator for GregTech 7.5.3 machine serializer aliases. Validation, native KubeJS export and Companion readback were verified with Assembler.
+- Reuse item previews when render inputs match. The render key uses item and render inputs, including resource packs and asset overrides, and excludes recipe IDs, recipe payloads and tags. Classify known Ender IO glass, quartz and painted model failures separately and allow manual retries.
+- Rotate application logs in Windows paths containing special characters. Generate Companion identity resources without retaining the Gradle script in the task action.
+
+### Performance
+
+- Collect JEI in bounded client frames, retain the base snapshot when optional viewer collection fails, and report omitted viewer data. NeoForge overlaps client localization with base collection and adjusts the capture budget to client FPS and server tick time.
+- Negotiate compact viewer transfer with compatible clients. The archived JEI replay preserved 32,099 observations and reduced the payload from 103.1 MB to 51.2 MB. Read large snapshots row by row and store viewer rows separately from recipe JSON.
+- Reuse compiled ID patterns during catalog preparation and role inference. Offline JFR showed lower sampled allocations for both paths and no full garbage collections in those profiles. SQLite save, catalog preparation and snapshot opening still varied between runs.
+
+### Compatibility and migration
+
+- Migrate SQLite cache schema 1 to 2 with a backup and compressed shared payloads. Keep two generations per fingerprint by default. **Optimize cache** prunes old generations, rewrites eligible rows and compacts the database.
+- Verified migration backups are kept for seven days by default and cleaned up during subsequent cache maintenance. Unfinished migration backups are retained. Older Desktop versions cannot open schema 2 caches.
 
 ### Known limitations
 
-- The large NeoForge test pack reopened with all 42,506 recipes and its full JEI overlay. Live Collect All still took 198–287 seconds across three measured runs on that pack.
-- The archived preview replay reused 14,289 of 14,501 previously ready PNGs. Full reuse after a fingerprint change remains unverified.
-- Forge Companion 0.2.0 rejects some GregTech 7 machine drafts in the generic validator. The updated 0.2.1 validator and in-game export were verified on Assembler. Other machine serializers need a separate in-game export check.
-- Reopening or optimizing a legacy cache can leave a retained backup of about 770 MB. Runtime displays the backup retention policy.
-- The Mekanism in-game export tests cover 26 serializers in both Datapack JSON and KubeJS JSON. Three utility serializers have no resource fields in the tested pack. Viewer sources can omit recipes or resource kinds, and chemical roles may require project confirmation and a successful serializer check.
-- Verified the Mekanism Chemical Infusing workflow on NeoForge 1.21.1 from the Desktop chemical picker through live validation, project save and Datapack export to Companion readback.
+- Collect All still takes several minutes on large packs and depends on client FPS. Three recorded runs on the large NeoForge pack took 198–287 seconds. Consistent catalog and snapshot opening targets were not confirmed.
+- EMI and JEI cover different sets of mods and recipes. Slots without corroborating role evidence remain LOW and require confirmation before editing. The single-mod 51034 holdout covered Mekanism only, and its 20 chemical slots remained LOW. Separate Mekanism export runs covered 26 serializers in both JSON formats. Three utility serializers had no resource fields.
+- The archived preview audit identified 684 Ender IO empty renders in families that now report UNSUPPORTED. The archived preview replay reused 14,289 of 14,501 ready PNGs. Full reuse after a fingerprint change remains unverified.
+- Forge Companion 0.2.1 was verified on one GregTech machine type and one recipe. Other GT machine serializers still need in-game export checks. Legacy cache maintenance can leave a backup of about 770 MB during the retention period.
+- Phase 52 plans direct slot editing without first opening **Edit recipe**.
 
 ## 1.20.0-alpha — Unreleased
 

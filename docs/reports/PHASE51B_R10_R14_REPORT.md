@@ -65,7 +65,7 @@ Mekanism 10.7 использует единый реестр `mekanism:chemical`
 
 ## R14 · Готовность к слиянию
 
-Таблица фаз 45–51B приведена в [сводке готовности](PHASE51B_Q_REPORT.md#q6--таблица-готовности). Слияние не выполнялось. [CHANGELOG](../../CHANGELOG.md). Desktop **1.20.0-alpha**, NeoForge Companion **0.3.6**, Forge Companion **0.2.1**, протокол **1**. [Версии](../../gradle.properties#L4).
+Таблица фаз 45–51B приведена в [сводке готовности](PHASE51B_Q_REPORT.md#q6--таблица-готовности). Слияние не выполнялось. [CHANGELOG](../../CHANGELOG.md). Релизная версия Desktop **1.21.0-alpha**. Прогоны в отчёте выполнены на Desktop **1.20.0-alpha**. NeoForge Companion **0.3.6**, Forge Companion **0.2.1**, протокол **1**. [Версии](../../gradle.properties#L4).
 
 | Локальный артефакт | SHA‑256 |
 | --- | --- |

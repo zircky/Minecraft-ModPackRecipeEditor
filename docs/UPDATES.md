@@ -25,13 +25,13 @@ The **Windows release** workflow runs on manual dispatch. Its default configurat
 ```json
 {
   "schemaVersion": 1,
-  "version": "1.20.0-alpha",
+  "version": "1.21.0-alpha",
   "channel": "PREVIEW",
   "artifacts": [
     {
       "kind": "COMPANION",
-      "name": "mre_companion-neoforge-1.21.1-0.2.4.jar",
-      "version": "0.2.4",
+      "name": "mre_companion-neoforge-1.21.1-0.3.6.jar",
+      "version": "0.3.6",
       "minecraft": "1.21.1",
       "loader": "NEOFORGE",
       "loaderPrefix": "21.1.",
@@ -39,7 +39,7 @@ The **Windows release** workflow runs on manual dispatch. Its default configurat
       "minProtocol": 1,
       "maxProtocol": 1,
       "capabilities": ["snapshot-v1", "registries-v1", "recipes-v1"],
-      "url": "https://github.com/zircky/Minecraft-ModPackRecipeEditor/releases/download/1.20.0-alpha/mre_companion-neoforge-1.21.1-0.2.4.jar",
+      "url": "https://github.com/zircky/Minecraft-ModPackRecipeEditor/releases/download/1.21.0-alpha/mre_companion-neoforge-1.21.1-0.3.6.jar",
       "bytes": 12345,
       "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
     }
