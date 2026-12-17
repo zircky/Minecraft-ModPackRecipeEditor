@@ -34,6 +34,18 @@ import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 
 final class DynamicRecipeEditor {
+  private static final com.fasterxml.jackson.databind.ObjectReader JSON = new com.fasterxml.jackson.databind.ObjectMapper()
+      .reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+
+  private static JsonElement parseFieldJson(final String text) {
+    try {
+      final var value = JSON.readTree(text);
+      if (value.isMissingNode()) throw new IllegalArgumentException("Enter a JSON value");
+      return JsonParser.parseString(text);
+    } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+      throw new IllegalArgumentException(invalid.getOriginalMessage(), invalid);
+    }
+  }
   static boolean hasEditableFields(final JsonObject root) {
     return root.keySet().stream().anyMatch(DynamicRecipeEditor::recipeField);
   }
@@ -56,47 +68,83 @@ final class DynamicRecipeEditor {
   Node create(final RecipeDefinition recipe, final DiscoveryResult discovery, final TextureResourceService textures,
               final double slotSize, final String language, final RecipeViewerRoles viewerRoles, final boolean creating,
               final Consumer<UnaryOperator<String>> edit,
-              final java.util.function.Function<InferredRecipeSlots.Slot,
-                  java.util.concurrent.CompletableFuture<java.util.Set<SlotCapabilityChecks.Action>>> capabilities,
               final java.util.function.BiConsumer<InferredRecipeSlots.Slot, UnaryOperator<String>> editSlot,
-              final ProjectSlotRoles projectRoles, final Runnable refresh, final boolean liveValidation,
+              final ProjectSlotRoles projectRoles, final Runnable refresh,
               final java.util.Collection<dev.recipeeditor.companionprotocol.RuntimeData.Recipe> roleExamples) {
     final var root = JsonParser.parseString(recipe.rawJson()).getAsJsonObject();
     final var content = new VBox(8, new Label(recipe.type().displayId()),
         new Label("Fields observed in this recipe · Save checks the game serializer"));
-    final var inference = new InferredRecipeSlots();
-    final var roleActions = new FlowPane(8, 6);
-    final var shownActions = new java.util.HashSet<dev.recipeeditor.recipeengine.editor.StoredSlotRole.Key>();
-    final var inferred = new java.util.ArrayList<InferredRecipeSlots.Slot>();
-    final String serializer = root.get("type") instanceof com.google.gson.JsonPrimitive type && type.isString()
-        ? type.getAsString() : "";
-    for (final var slot : inference.find(root, viewerRoles, recipe.id().toString(), creating)) {
-      if (projectRoles == null || serializer.isEmpty() || slot.referenceKey().isEmpty()) {
+    final String serializer = recipe.type().displayId();
+    final var inferred = new ArrayList<InferredRecipeSlots.Slot>();
+    final var roleChoices = new java.util.LinkedHashMap<dev.recipeeditor.recipeengine.editor.StoredSlotRole.Key, InferredRecipeSlots.Slot>();
+    int unconfirmed = 0;
+    for (final var slot : new InferredRecipeSlots().find(root, viewerRoles, recipe.id().toString(), creating)) {
+      if (projectRoles == null || serializer.isEmpty() || !slot.pickable()) {
         inferred.add(slot);
         continue;
       }
       final var key = ProjectSlotRoles.key(serializer, slot, root);
       final var saved = projectRoles.get(key);
       inferred.add(saved != null && slot.confidence() == InferredRecipeSlots.Confidence.LOW ? slot.withUserRole(saved.role()) : slot);
-      if (!creating && (saved != null || slot.confidence() == InferredRecipeSlots.Confidence.LOW) && shownActions.add(key)) {
-        final var button = new Button((saved == null ? "Confirm role " : "Revoke confirmed role ") + key.pointer());
-        button.setTooltip(new Tooltip("Applies to matching slots in " + key.serializer() + " throughout this project"));
-        button.setOnAction(event -> {
-          if (saved == null) {
-            final var review = RoleConfirmationReview.inspect(key, roleExamples, viewerRoles);
-            final var selected = confirmRole(button, key, slot, review);
-            if (selected.isEmpty()) return;
-            projectRoles.confirm(key, selected.orElseThrow());
-          } else projectRoles.revert(key);
-          refresh.run();
-        });
-        roleActions.getChildren().add(button);
+      if (!creating && (saved != null || slot.confidence() == InferredRecipeSlots.Confidence.LOW)) {
+        roleChoices.putIfAbsent(key, slot);
+        if (saved == null) unconfirmed++;
       }
     }
+    visualSlots(recipe, inferred, discovery, textures, slotSize, language,
+        (owner, slot) -> openSlot(owner, recipe, slot, discovery, language, editSlot)).ifPresent(content.getChildren()::add);
+    if (!roleChoices.isEmpty())
+      content.getChildren().add(roleBanner(serializer, unconfirmed, roleChoices, projectRoles, refresh, roleExamples, viewerRoles));
     final var readOnlyFields = new java.util.HashSet<String>();
-    // Resource edits go through the guarded slot actions, including when every probe fails.
     for (final var slot : inferred) readOnlyFields.add(slot.address().getFirst().key());
-    inference.layout(inferred).ifPresent(machine -> {
+    root.entrySet().stream().filter(entry -> !entry.getKey().equals("type")).forEach(entry ->
+        content.getChildren().add((!recipeField(entry.getKey()) || serializer.equals("gtceu:crafting_shaped_strict")
+            || readOnlyFields.contains(entry.getKey()))
+            ? readOnlyField(entry.getKey() + " · read-only selector", entry.getValue())
+            : field(entry.getKey(), entry.getValue(), List.of(new Field(entry.getKey(), -1)), discovery, language, edit)));
+    return content;
+  }
+
+  private Node roleBanner(final String serializer, final int unconfirmed,
+                          final java.util.Map<dev.recipeeditor.recipeengine.editor.StoredSlotRole.Key, InferredRecipeSlots.Slot> choices,
+                          final ProjectSlotRoles projectRoles, final Runnable refresh,
+                          final java.util.Collection<dev.recipeeditor.companionprotocol.RuntimeData.Recipe> examples,
+                          final RecipeViewerRoles roles) {
+    final var paths = new ComboBox<dev.recipeeditor.recipeengine.editor.StoredSlotRole.Key>();
+    paths.setAccessibleText("Slot paths");
+    paths.getItems().setAll(choices.keySet());
+    paths.setConverter(new javafx.util.StringConverter<>() {
+      @Override public String toString(final dev.recipeeditor.recipeengine.editor.StoredSlotRole.Key key) {
+        return key == null ? "" : key.pointer();
+      }
+      @Override public dev.recipeeditor.recipeengine.editor.StoredSlotRole.Key fromString(final String path) {
+        return choices.keySet().stream().filter(key -> key.pointer().equals(path)).findFirst().orElse(null);
+      }
+    });
+    final var action = new Button();
+    final var info = new Label(unconfirmed == 0 ? "Confirmed slot roles for " + serializer
+        : "Unconfirmed slot roles for " + serializer + " (" + unconfirmed + " slots)");
+    info.setWrapText(true);
+    paths.valueProperty().addListener((ignored, previous, key) ->
+        action.setText(projectRoles.get(key) == null ? "Confirm for type" : "Revoke confirmation"));
+    paths.getSelectionModel().selectFirst();
+    action.setOnAction(event -> {
+      final var key = paths.getValue();
+      if (projectRoles.get(key) == null) {
+        final var review = RoleConfirmationReview.inspect(key, examples, roles);
+        final var selected = confirmRole(action, key, choices.get(key), review);
+        if (selected.isEmpty()) return;
+        projectRoles.confirm(key, selected.orElseThrow());
+      } else projectRoles.revert(key);
+      refresh.run();
+    });
+    return new FlowPane(8, 4, info, paths, action);
+  }
+
+  Optional<Node> visualSlots(final RecipeDefinition recipe, final List<InferredRecipeSlots.Slot> inferred,
+                             final DiscoveryResult discovery, final TextureResourceService textures, final double slotSize,
+                             final String language, final java.util.function.BiConsumer<Node, InferredRecipeSlots.Slot> open) {
+    return new InferredRecipeSlots().layout(inferred).map(machine -> {
       final var layout = new RecipeLayoutModel(recipe.type().displayId(), RecipeLayoutProvider.Kind.PROCESSING,
           List.of(), RecipeSlotContent.parse(""), false, java.util.Map.of(), Optional.of(machine));
       final var view = new RecipeLayoutRenderer(layout, discovery, textures, slotSize, language,
@@ -104,32 +152,27 @@ final class DynamicRecipeEditor {
       final var addresses = new java.util.HashMap<ProcessingRecipeLayoutView.SlotAddress, InferredRecipeSlots.Slot>();
       for (final var slot : inferred)
         addresses.put(new ProcessingRecipeLayoutView.SlotAddress(slot.group(), slot.index(), slot.index(), false), slot);
-      view.machineSlots((slot, address) -> {
-        final var target = addresses.get(address);
-        if (target != null && target.editable()) capabilities.apply(target).thenAccept(allowed -> {
-          final Runnable enable = () -> {
-            if (allowed.isEmpty()) {
-              if (!liveValidation) slot.describeTooltip("", "\nNo matching saved successful check. Verify in Minecraft.");
-              return;
-            }
-            if (structureOnly(serializer, target))
-              slot.describeTooltip("", "\n" + structureOnlyMessage(language));
-            slot.editable(() -> pickInferredResource(slot, target, discovery, language, allowed,
-                SlotCapabilityChecks.quantityLimit(recipe.rawJson(), target, discovery), editSlot), null);
-          };
-          if (javafx.application.Platform.isFxApplicationThread()) enable.run();
-          else javafx.application.Platform.runLater(enable);
-        });
+      view.machineSlots((tile, address) -> {
+        final var slot = addresses.get(address);
+        if (slot == null) return;
+        if (structureOnly(recipe.type().displayId(), slot))
+          tile.describeTooltip("", "\n" + structureOnlyMessage(language));
+        if (slot.pickable()) tile.editable(() -> open.accept(tile, slot), null);
       });
-      content.getChildren().add(view);
+      final var box = new VBox(6, view);
+      for (final var slot : inferred) {
+        if (slot.structuredEditable()) {
+          final var button = new Button("Edit slot JSON " + slot.pointer());
+          button.setOnAction(event -> open.accept(button, slot));
+          box.getChildren().add(button);
+        } else if (slot.roleConflict()) {
+          final var reason = new Label(slot.pointer() + " · " + slot.roleHint());
+          reason.setWrapText(true);
+          box.getChildren().add(reason);
+        }
+      }
+      return box;
     });
-    if (!roleActions.getChildren().isEmpty()) content.getChildren().add(roleActions);
-    root.entrySet().stream().filter(entry -> !entry.getKey().equals("type")).forEach(entry ->
-        content.getChildren().add((!recipeField(entry.getKey()) || serializer.equals("gtceu:crafting_shaped_strict")
-            || readOnlyFields.contains(entry.getKey()))
-            ? readOnlyField(entry.getKey() + " · read-only selector", entry.getValue())
-            : field(entry.getKey(), entry.getValue(), List.of(new Field(entry.getKey(), -1)), discovery, language, edit)));
-    return content;
   }
 
   static boolean structureOnly(final String serializer, final InferredRecipeSlots.Slot slot) {
@@ -290,47 +333,46 @@ final class DynamicRecipeEditor {
     return draft.toString();
   }
 
-  private void pickInferredResource(final Node owner, final InferredRecipeSlots.Slot target,
-                                    final DiscoveryResult discovery, final String language,
-                                    final java.util.Set<SlotCapabilityChecks.Action> allowed,
-                                    final int maximum,
-                                    final java.util.function.BiConsumer<InferredRecipeSlots.Slot, UnaryOperator<String>> edit) {
+  void openSlot(final Node owner, final RecipeDefinition recipe, final InferredRecipeSlots.Slot slot,
+                final DiscoveryResult discovery, final String language,
+                final java.util.function.BiConsumer<InferredRecipeSlots.Slot, UnaryOperator<String>> edit) {
     if (owner.getScene() == null) return;
-    final var labels = java.util.Map.of("Replace resource", SlotCapabilityChecks.Action.REPLACE,
-        "Change quantity", SlotCapabilityChecks.Action.QUANTITY,
-        target.kind() == dev.recipeeditor.recipeengine.RecipeMachineLayout.SlotKind.CHEMICAL ? "Use chemical tag" : "Use item tag",
-        SlotCapabilityChecks.Action.ITEM_TO_TAG);
-    final var available = labels.keySet().stream().filter(label -> allowed.contains(labels.get(label))).sorted().toList();
-    final var window = owner.getScene().getWindow();
-    final var operation = available.size() == 1 ? Optional.of(available.getFirst()) : chooseOperation(window, available);
-    if (operation.isEmpty()) return;
-    final var action = labels.get(operation.get());
-    final var kind = ResourceKind.valueOf(target.kind().name());
-    final boolean tag = target.isTag();
-    if (action == SlotCapabilityChecks.Action.QUANTITY) {
-      final var dialog = new javafx.scene.control.TextInputDialog(Integer.toString(target.amount()));
-      dialog.initOwner(window);
-      new UiTheme().apply(dialog.getDialogPane());
-      dialog.setTitle("Change quantity");
-      dialog.setHeaderText("Allowed quantity: 1–" + maximum);
-      dialog.showAndWait().map(String::strip).filter(value -> value.matches("[1-9][0-9]{0,6}"))
-          .map(Integer::parseInt).filter(amount -> amount <= maximum)
-          .ifPresent(amount -> edit.accept(target, raw -> target.replace(raw, target.reference(), amount, tag)));
-      return;
+    if (slot.structuredEditable()) {
+      final var dialog = new Dialog<JsonElement>();
+      dialog.initOwner(owner.getScene().getWindow());
+      dialog.setTitle("Edit slot JSON");
+      dialog.setHeaderText(slot.pointer());
+      final var input = new TextArea(slot.valueIn(recipe.rawJson()).toString());
+      final var error = new Label();
+      error.setWrapText(true);
+      dialog.getDialogPane().setContent(new VBox(8, input, error));
+      dialog.getDialogPane().getButtonTypes().setAll(ButtonType.OK, ButtonType.CANCEL);
+      final var result = new JsonElement[1];
+      dialog.getDialogPane().lookupButton(ButtonType.OK).addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
+        try {
+          result[0] = parseFieldJson(input.getText());
+          slot.replaceStructured(recipe.rawJson(), result[0]);
+        } catch (com.google.gson.JsonParseException | IllegalArgumentException invalid) {
+          error.setText(invalid.getMessage());
+          event.consume();
+        }
+      });
+      dialog.setResultConverter(button -> button == ButtonType.OK ? result[0] : null);
+      new UiTheme().apply(dialog).showAndWait().ifPresent(value -> edit.accept(slot, raw -> slot.replaceStructured(raw, value)));
+    } else if (slot.pickable()) {
+      final var picker = new IngredientPicker(owner.getScene().getWindow(), discovery, ResourceKind.valueOf(slot.kind().name()),
+          slot.allowsTag(), !slot.amountKey().isEmpty() && !slot.amountAddress().isEmpty(), slot.display().toString(), language,
+          SlotCapabilityChecks.quantityLimit(recipe.rawJson(), slot, discovery), slot.isTag());
+      picker.showAndWait().ifPresent(choice -> edit.accept(slot, raw -> {
+        final int amount = slot.amountKey().isEmpty() ? slot.amount() : choice.amount();
+        final String proposed = slot.replace(raw, choice.id(), amount, choice.tag());
+        final var changed = new InferredRecipeSlots().find(JsonParser.parseString(proposed).getAsJsonObject()).stream()
+            .filter(candidate -> candidate.pointer().equals(slot.pointer())).findFirst();
+        if (changed.isPresent() && amount > SlotCapabilityChecks.quantityLimit(proposed, changed.orElseThrow(), discovery))
+          throw new IllegalArgumentException("Quantity exceeds the stack limit for " + choice.id());
+        return proposed;
+      }));
     }
-    final boolean chooseTag = tag || action == SlotCapabilityChecks.Action.ITEM_TO_TAG;
-    new IngredientPicker(window, discovery, kind, chooseTag, false, target.display().toString(), language).showAndWait()
-        .filter(choice -> choice.tag() == chooseTag)
-        .ifPresent(choice -> edit.accept(target, raw -> target.replace(raw, choice.id(), target.amount(), choice.tag())));
-  }
-
-  private Optional<String> chooseOperation(final javafx.stage.Window owner, final List<String> choices) {
-    final var dialog = new javafx.scene.control.ChoiceDialog<>(choices.getFirst(), choices);
-    dialog.initOwner(owner);
-    new UiTheme().apply(dialog.getDialogPane());
-    dialog.setTitle("Edit slot");
-    dialog.setHeaderText(null);
-    return dialog.showAndWait();
   }
 
   private Node field(final String label, final JsonElement value, final List<Field> path, final DiscoveryResult discovery,
@@ -344,17 +386,22 @@ final class DynamicRecipeEditor {
     }
     if (value instanceof JsonPrimitive primitive) {
       final var input = new TextField(primitive.getAsString());
-      final var apply = new Button("Apply");
-      apply.setOnAction(event -> {
+      final var committed = new javafx.beans.property.SimpleStringProperty(input.getText());
+      final Runnable commit = () -> {
+        if (input.getText().equals(committed.get())) return;
         try {
-          final var next = primitive.isNumber() ? new JsonPrimitive(new java.math.BigDecimal(input.getText()))
+          final var next = primitive.isNumber() ? new JsonPrimitive(new java.math.BigDecimal(input.getText().strip()))
               : new JsonPrimitive(input.getText());
+          committed.set(input.getText());
           replace(edit, path, next);
         } catch (NumberFormatException invalid) {
+          input.setText(committed.get());
           input.selectAll();
         }
-      });
-      return new HBox(6, new Label(label), input, apply);
+      };
+      input.setOnAction(event -> commit.run());
+      input.focusedProperty().addListener((ignored, previous, focused) -> { if (!focused) commit.run(); });
+      return new HBox(6, new Label(label), input);
     }
     final var section = new TitledPane(label, null);
     section.setExpanded(false);
@@ -414,9 +461,28 @@ final class DynamicRecipeEditor {
     } else {
       final var input = new TextArea(value.toString());
       input.setPrefRowCount(3);
-      final var apply = new Button("Apply JSON value");
-      apply.setOnAction(event -> edit.accept(raw -> updated(raw, path, JsonParser.parseString(input.getText()))));
-      fields.getChildren().addAll(input, apply);
+      final var issue = new Label();
+      issue.setWrapText(true);
+      final var committed = new javafx.beans.property.SimpleStringProperty(input.getText());
+      final Runnable commit = () -> {
+        if (input.getText().equals(committed.get())) return;
+        try {
+          final var next = parseFieldJson(input.getText());
+          committed.set(input.getText());
+          issue.setText("");
+          replace(edit, path, next);
+        } catch (IllegalArgumentException invalid) {
+          issue.setText(invalid.getMessage());
+        }
+      };
+      input.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, event -> {
+        if (event.getCode() == javafx.scene.input.KeyCode.ENTER && !event.isShiftDown()) {
+          commit.run();
+          event.consume();
+        }
+      });
+      input.focusedProperty().addListener((ignored, previous, focused) -> { if (!focused) commit.run(); });
+      fields.getChildren().addAll(input, issue);
     }
     return fields;
   }

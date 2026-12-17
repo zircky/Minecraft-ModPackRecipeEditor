@@ -12,6 +12,7 @@ import javafx.application.Platform;
 import javafx.beans.property.ReadOnlyStringWrapper;
 import javafx.collections.FXCollections;
 import javafx.geometry.Insets;
+import javafx.scene.Node;
 import javafx.scene.control.*;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
@@ -499,7 +500,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
                          final java.util.function.Consumer<RecipeEditorSidebar> action) {
     if (closed || runtimePreparing || !allowLeaveDraft()) return;
     final var next = new RecipeEditorSidebar(editorDiscovery, editor, tasks, session, creating, integration);
-    next.dynamicValidation(dynamicValidation, dynamicValidationAvailable, inferredCapabilities, inferredModsHash);
+    next.dynamicValidation(dynamicValidation, dynamicValidationAvailable);
     next.projectSlotRoles(projectSlotRoles);
     if (runtime != null) {
       next.viewerRoles(runtime.viewerRoles());
@@ -1525,21 +1526,9 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         final var slots = new InferredRecipeSlots().find(root, roles, recipe.id().toString());
         if (slots.isEmpty())
           return new BadgeData("FIELDS_ONLY", "This recipe opens in a structured editor. No visual slot shape was identified.");
-        if (inferredCapabilities.hasSavedChecks()) {
-          for (final var slot : slots) {
-            final var saved = projectSlotRoles == null || slot.confidence() != InferredRecipeSlots.Confidence.LOW
-                || slot.referenceKey().isEmpty() ? null
-                : projectSlotRoles.get(ProjectSlotRoles.key(recipe.type().displayId(), slot, root));
-            final var candidate = saved == null ? slot : slot.withUserRole(saved.role());
-            if (candidate.editable() && !inferredCapabilities.available(inferredModsHash, recipe, candidate, editorDiscovery, null).join().isEmpty())
-              return new BadgeData("DYNAMIC_EDITABLE", DynamicRecipeEditor.structureOnly(recipe.type().displayId(), candidate)
-                  ? DynamicRecipeEditor.structureOnlyMessage(language.getValue())
-                  : "At least one visual slot has a matching successful serializer check.");
-          }
-        }
-        return new BadgeData("DYNAMIC_READ_ONLY", slots.stream().anyMatch(InferredRecipeSlots.Slot::editable)
-            ? "Slot actions require successful serializer checks for this recipe. Open Edit recipe to check in Minecraft."
-            : "Structured fields are available. Visual slots need a confirmed role and successful serializer checks.");
+        if (slots.stream().anyMatch(slot -> slot.pickable() || slot.structuredEditable()))
+          return new BadgeData("DYNAMIC_EDITABLE", "Select a visual slot to edit. Offline edits need serializer validation before export.");
+        return new BadgeData("DYNAMIC_READ_ONLY", "Structured fields are available. See each slot for its restriction.");
       }
     }
     return new BadgeData("NO_EDITOR", editorUnavailableReason(recipe));
@@ -1987,9 +1976,20 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
           target -> edit(recipe, draft -> draft.convertType(target)));
       if (selector != null) viewer.getChildren().add(selector);
     }
+    final var dynamicView = new DynamicRecipeEditor();
+    final var inferredLayout = canEdit(recipe) && dynamicRecipe(recipe)
+        ? dynamicView.visualSlots(recipe, new InferredRecipeSlots().find(
+            com.google.gson.JsonParser.parseString(recipe.rawJson()).getAsJsonObject(),
+            runtime == null ? RecipeViewerRoles.EMPTY : runtime.viewerRoles(), recipe.id().toString()),
+            editorDiscovery, textures, 64, language.getValue(),
+            (owner, slot) -> edit(recipe, draft -> draft.openDynamicSlot(recipe, slot)))
+        : java.util.Optional.<Node>empty();
     if (recipe.status() == RecipeParseStatus.INVALID)
       viewer.getChildren().add(label("Semantic view unavailable. See Raw JSON and Diagnostics."));
-    else {
+    else if (inferredLayout.isPresent()) {
+      viewer.getChildren().add(inferredLayout.orElseThrow());
+      pagination(table.getSelectionModel().getSelectedItem()).ifPresent(viewer.getChildren()::add);
+    } else {
       final var layout = new RecipeLayoutResolver().resolve(viewed, runtime == null ? RecipeViewerRoles.EMPTY : runtime.viewerRoles());
       if (layout.isPresent()) {
         final var drawing = new VBox();
@@ -2026,7 +2026,10 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         viewer.getChildren().addAll(drawing, new HBox(8, new Label("Slot size"), scale));
       } else {
         pagination(table.getSelectionModel().getSelectedItem()).ifPresent(viewer.getChildren()::add);
-        viewer.getChildren().add(label(gregTech ? "Recipe ingredients are unavailable. See Diagnostics." : "No verified visual layout. Inspect Raw JSON for inputs and outputs."));
+        final String missingLayout = gregTech ? "Recipe ingredients are unavailable. See Diagnostics."
+            : dynamicRecipe(recipe) ? "No resource slots were recognized. See the recipe properties or Raw JSON."
+            : "No verified visual layout. Inspect Raw JSON for inputs and outputs.";
+        viewer.getChildren().add(label(missingLayout));
         if (!gregTech)
           recipe.properties().forEach(property -> viewer.getChildren().add(label(property.name() + ": " + property.rawValue())));
       }
@@ -2035,7 +2038,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final String unavailable = editorUnavailableReason(recipe);
     availability(saveRecipe, false, unavailable.isEmpty() ? "Select a slot to edit this recipe" : unavailable);
     if (!unavailable.isEmpty()) viewer.getChildren().add(label(unavailable));
-    final var settings = new Button(dynamicRecipe(recipe) ? "Edit recipe" : "Edit recipe settings");
+    final var settings = new Button(dynamicRecipe(recipe) ? "Edit properties" : "Edit recipe settings");
     settings.setOnAction(event -> edit(recipe));
     final boolean hasSettings = canEdit(recipe) && (dynamicRecipe(recipe)
         || dev.recipeeditor.integrations.AdditionalRecipeSchema.find(recipe.type().displayId())

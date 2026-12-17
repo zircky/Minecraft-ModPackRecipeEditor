@@ -55,7 +55,7 @@ final class RecipeViewerRolesTest {
     final var roles = RecipeViewerRoles.from(snapshot(List.of(contradict)), inferred);
     final var conflict = contract.find(payload(RAW), roles, "fixture:recipe_0").getFirst();
     assertFalse(conflict.editable());
-    assertTrue(conflict.diagnostic().contains("several recipe viewer roles"));
+    assertTrue(conflict.diagnostic().contains("EMI and JEI disagree"));
 
     final var agree = recipe(0, RAW, slot(Role.INPUT, 2), Source.emi, Role.INPUT);
     final var agreed = slot(snapshot(List.of(agree)), RAW);
@@ -89,8 +89,11 @@ final class RecipeViewerRolesTest {
     assertEquals(2, rows.size());
     final var conflicting = slot(merged, RAW);
     assertFalse(conflicting.editable());
+    assertFalse(conflicting.pickable());
+    assertFalse(conflicting.withUserRole(Direction.INPUT).pickable());
     assertTrue(conflicting.diagnostic().contains("emi=[INPUT]"));
     assertTrue(conflicting.diagnostic().contains("jei=[OUTPUT]"));
+    assertTrue(slot(emi, RAW).pickable());
     assertEquals(2, RecipeViewerHistory.merge(merged, jei).recipes().getFirst().properties()
         .getAsJsonArray(RecipeViewSlots.CAPABILITY).size());
 
@@ -162,6 +165,7 @@ final class RecipeViewerRolesTest {
     final var projected = contracts.find(payload(raw), RecipeViewerRoles.from(snapshot(List.of(recipe)), contracts), recipe.id()).getFirst();
     assertEquals(Direction.OUTPUT, projected.role());
     assertFalse(projected.editable());
+    assertFalse(projected.pickable());
     assertEquals(InferredRecipeSlots.Confidence.LOW, projected.confidence());
     final var shape = contracts.find(payload(raw)).getFirst();
     final var key = ProjectSlotRoles.key(recipe.serializer(),shape,payload(raw));

@@ -85,6 +85,19 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
                    final boolean allowAmount, final String initialJson, final String language, final GregTechSlotChance chance,
                    final boolean gt8, final GregTechAmountRange initialRange, final GregTechComponentMatch initialComponents,
                    final Timing timing) {
+    this(owner, result, kind, allowTag, allowAmount, initialJson, language, chance, gt8, initialRange, initialComponents,
+        timing, 1_000_000, false, false);
+  }
+
+  IngredientPicker(final Window owner, final DiscoveryResult result, final ResourceKind kind, final boolean allowTag,
+                   final boolean allowAmount, final String initialJson, final String language, final int amountLimit, final boolean tagOnly) {
+    this(owner, result, kind, allowTag, allowAmount, initialJson, language, null, false, null, null, null, amountLimit, tagOnly, true);
+  }
+
+  private IngredientPicker(final Window owner, final DiscoveryResult result, final ResourceKind kind, final boolean allowTag,
+                           final boolean allowAmount, final String initialJson, final String language, final GregTechSlotChance chance,
+                           final boolean gt8, final GregTechAmountRange initialRange, final GregTechComponentMatch initialComponents,
+                           final Timing timing, final int amountLimit, final boolean tagOnly, final boolean singleReference) {
     initOwner(owner);
     new UiTheme().apply(getDialogPane());
     setTitle(chance != null && !chance.input() ? (kind == ResourceKind.FLUID ? "Pick fluid result" : "Pick result")
@@ -115,6 +128,7 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
     tags.setPromptText("Select a tag");
     final var globalTags = new CheckBox("Browse all tags");
     globalTags.setId("ingredient-global-tags");
+    globalTags.setDisable(tagOnly);
     final var membership = new Label();
     membership.setId("ingredient-tag-membership");
     final var validation = new Label();
@@ -128,14 +142,14 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
     };
     final var mode = new ComboBox<String>();
     mode.setId("ingredient-mode");
-    mode.getItems().add(exactMode);
+    if (!tagOnly) mode.getItems().add(exactMode);
     if (allowTag) mode.getItems().add("Tag");
     mode.getSelectionModel().selectFirst();
     final var tag = new CheckBox();
     tag.selectedProperty().bind(mode.valueProperty().isEqualTo("Tag"));
     final var variants = new FlowPane(6, 6);
     variants.setPrefWrapLength(500);
-    final var amount = new Spinner<Integer>(1, 1000000, 1);
+    final var amount = new Spinner<Integer>(1, amountLimit, 1);
     amount.setId("ingredient-amount");
     amount.setEditable(true);
     amount.setDisable(!allowAmount);
@@ -215,8 +229,10 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
       detailsPane.setExpanded(false);
       fields.getChildren().add(detailsPane);
     }
-    if (allowTag)
-      fields.getChildren().addAll(globalTags, membership, tags, variants, choices, new HBox(8, applyChoice, addChoice, removeChoice));
+    if (allowTag) {
+      fields.getChildren().addAll(globalTags, membership, tags, variants);
+      if (!singleReference) fields.getChildren().addAll(choices, new HBox(8, applyChoice, addChoice, removeChoice));
+    }
     final var fieldScroll = new ScrollPane(fields);
     fieldScroll.setFitToWidth(true);
     fieldScroll.setPrefViewportHeight(chanceControls == null ? 180 : 248);
@@ -355,8 +371,8 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
           }
         }
       }
-      validation.setText(issue.isEmpty() && allowAmount && !validAmount(amount.getEditor().getText())
-          ? "Amount must be 1..1000000" : issue);
+      validation.setText(issue.isEmpty() && allowAmount && !validAmount(amount.getEditor().getText(), amountLimit)
+          ? "Amount must be 1.." + amountLimit : issue);
     };
     final boolean runtimeTags = result.recipes().tagIndex().hasRuntimeEvidence();
     final var globalChoices = new java.util.ArrayList<ResourceLocation>();
@@ -365,7 +381,7 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
       try {
         exactId.set(Objects.toString(state.item(), ""));
         id.setText(Objects.toString(state.location(), ""));
-        final var modes = state.canSelectTag() ? List.of(exactMode, "Tag") : List.of(exactMode);
+        final var modes = tagOnly ? List.of("Tag") : state.canSelectTag() ? List.of(exactMode, "Tag") : List.of(exactMode);
         if (!mode.getItems().equals(modes)) mode.getItems().setAll(modes);
         mode.setValue(state.tagMode() ? "Tag" : exactMode);
         globalTags.setSelected(state.global());
@@ -411,7 +427,7 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
       sync.run();
     });
     picked.addListener((o, a, b) -> {
-      if (b == null) return;
+      if (b == null || tagOnly) return;
       changed[0] = true;
       state.selectItem(b);
       sync.run();
@@ -423,8 +439,14 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
       try {
         final var content = pickerContent(b);
         state.load(content);
-        if (allowAmount && content.amount() > 0 && content.amount() <= 1000000)
-          amount.getValueFactory().setValue((int) content.amount());
+        if (tagOnly) {
+          state.global(true);
+          state.selectTag(content.id());
+        }
+        if (allowAmount && content.amount() > 0) {
+          if (content.amount() <= amountLimit) amount.getValueFactory().setValue((int) content.amount());
+          else amount.getEditor().setText(Long.toString(content.amount()));
+        }
         changed[0] = false;
       } finally {
         loading[0] = false;
@@ -506,8 +528,8 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
         if (!validation.getText().isEmpty()) throw new IllegalArgumentException(validation.getText());
         if (chanceControls != null) chanceControls.edited();
         final String selected = current.get();
-        if (allowAmount && !validAmount(amount.getEditor().getText()))
-          throw new IllegalArgumentException("Amount must be 1..1000000");
+        if (allowAmount && !validAmount(amount.getEditor().getText(), amountLimit))
+          throw new IllegalArgumentException("Amount must be 1.." + amountLimit);
         if (allowAmount) amount.getValueFactory().setValue(Integer.parseInt(amount.getEditor().getText()));
         if (range.isSelected()) selectedRange(amount.getValue(), maximum.getText());
         if (!componentJson.getText().isBlank()) {
@@ -647,9 +669,13 @@ public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
   }
 
   private boolean validAmount(final String text) {
+    return validAmount(text, 1_000_000);
+  }
+
+  private boolean validAmount(final String text, final int limit) {
     try {
       final int value = Integer.parseInt(text);
-      return value >= 1 && value <= 1000000;
+      return value >= 1 && value <= limit;
     } catch (NumberFormatException invalid) {
       return false;
     }

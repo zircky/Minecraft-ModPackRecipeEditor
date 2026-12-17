@@ -38,8 +38,6 @@ final class SlotCapabilityChecks {
   synchronized List<StoredSlotCapability> snapshot() { return List.copyOf(saved.values()); }
   synchronized void markSaved(final List<StoredSlotCapability> snapshot) { dirty = !snapshot.equals(snapshot()); }
   synchronized boolean dirty() { return dirty; }
-  synchronized boolean hasSavedChecks() { return !saved.isEmpty(); }
-
   CompletableFuture<Set<Action>> available(final String modsHash, final dev.recipeeditor.recipeengine.RecipeDefinition recipe,
       final InferredRecipeSlots.Slot slot, final DiscoveryResult discovery,
       final BiFunction<String, String, CompletableFuture<String>> validate) {
