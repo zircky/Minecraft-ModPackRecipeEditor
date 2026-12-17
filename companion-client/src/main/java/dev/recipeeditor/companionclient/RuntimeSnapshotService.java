@@ -99,7 +99,7 @@ public final class RuntimeSnapshotService {
       if (names.size() != zip.size() || !names.contains("manifest.json"))
         throw new IOException("Duplicate/missing snapshot entries");
       final long[] total = {0};
-      final var manifest = ProtocolCodec.parse(read(zip, zip.getEntry("manifest.json"), ProtocolCodec.MAX_FRAME_BYTES, total)).getAsJsonObject();
+      final var manifest = ProtocolCodec.parse(read(zip, zip.getEntry("manifest.json"), ProtocolCodec.MAX_RECORD_BYTES, total)).getAsJsonObject();
       final int schema = manifest.get("schemaVersion").getAsInt();
       if (!manifest.get("protocolVersion").getAsString().equals("1") || (schema != 1 && schema != 2) || !manifest.get("complete").getAsBoolean())
         throw new IOException("Incomplete/unsupported snapshot");

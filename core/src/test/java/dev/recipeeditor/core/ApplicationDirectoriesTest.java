@@ -14,6 +14,18 @@ final class ApplicationDirectoriesTest {
   Path root;
 
   @Test
+  void remembersACustomCacheFolderAcrossLaunchesAndCanResetIt() throws Exception {
+    final var defaults = new ApplicationDirectories(root.resolve("roaming"), root.resolve("local"), root.resolve("legacy"));
+    final var custom = Files.createDirectory(root.resolve("Кэш с пробелом"));
+    defaults.saveCacheLocation(custom);
+    assertEquals(custom, defaults.withCachePreference().cache());
+    assertEquals(defaults.local(), defaults.withCachePreference().local());
+    assertThrows(java.io.IOException.class, () -> defaults.saveCacheLocation(root.resolve("absent")));
+    defaults.saveCacheLocation(null);
+    assertEquals(defaults.cache(), defaults.withCachePreference().cache());
+  }
+
+  @Test
   void usesWindowsRoamingAndLocalDirectoriesRatherThanWorkingDirectory() {
     final var roaming = root.resolve("Roaming с пробелом");
     final var local = root.resolve("Local");

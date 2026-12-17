@@ -14,6 +14,8 @@ import java.util.Set;
 /** Reuses observations from an earlier collection of the same installed project. */
 public final class RecipeViewerHistory {
   private static final Set<String> VIEWERS = Set.of("emi", "jei", "rei");
+  private static final String CAPTURED_AT = "historyCapturedAt";
+  private static final java.time.Duration MAX_AGE = java.time.Duration.ofDays(30);
 
   private RecipeViewerHistory() {}
 
@@ -28,45 +30,60 @@ public final class RecipeViewerHistory {
     final var refreshedSources = new HashSet<String>();
     for (final var recipe : current.recipes()) {
       if (!recipe.hasProperty(RecipeViewSlots.CAPABILITY)) continue;
-      for (final var row : rows(recipe.properties())) {
+      for (final var row : rows(recipe)) {
         final var source = source(row);
         if (VIEWERS.contains(source)) refreshedSources.add(source);
       }
     }
 
+    final var now = java.time.Instant.now();
+    final var priorCapture = instant(previous.environment().collectedAt(), now);
+    final var cutoff = now.minus(MAX_AGE);
     final var merged = new ArrayList<RuntimeData.Recipe>(current.recipes().size());
     for (final var recipe : current.recipes()) {
-      merged.add(retain(priorById.get(recipe.id()), recipe, refreshedSources));
+      merged.add(retain(priorById.get(recipe.id()), recipe, refreshedSources, priorCapture, cutoff));
     }
     return current.withViewerCollection(merged, List.of(), current.viewerCollectionFailure().orElse(""));
   }
 
   private static RuntimeData.Recipe retain(final RuntimeData.Recipe previous, final RuntimeData.Recipe current,
-                                           final Set<String> refreshedSources) {
-    if (previous == null || !previous.type().equals(current.type()) || !previous.serializer().equals(current.serializer()))
+                                           final Set<String> refreshedSources, final java.time.Instant priorCapture,
+                                           final java.time.Instant cutoff) {
+    if (previous == null || previous == current || !previous.type().equals(current.type()) || !previous.serializer().equals(current.serializer()))
       return current;
-    final var old = previous.properties();
-    final var next = current.properties();
-    if (!(old.get("codecPayload") instanceof JsonObject payload) || !payload.equals(next.get("codecPayload"))
-        || old.has("runtimeVariants") || next.has("runtimeVariants")) return current;
+    if (!(previous.property("codecPayload") instanceof JsonObject payload) || !payload.equals(current.property("codecPayload"))
+        || previous.hasProperty("runtimeVariants") || current.hasProperty("runtimeVariants")) return current;
 
-    final var observations = rows(next);
-    boolean added = false;
-    for (final var row : rows(old)) {
+    final var retained = new JsonArray();
+    for (final var row : rows(previous)) {
       final var source = source(row);
-      if (VIEWERS.contains(source) && !refreshedSources.contains(source)) {
-        observations.add(row);
-        added = true;
-      }
+      if (!VIEWERS.contains(source) || refreshedSources.contains(source) || !(row instanceof JsonObject observation)) continue;
+      final var savedTime = observation.get(CAPTURED_AT);
+      final var captured = savedTime instanceof com.google.gson.JsonPrimitive text && text.isString()
+          ? instant(text.getAsString(), priorCapture) : priorCapture;
+      if (captured.isBefore(cutoff)) continue;
+      observation.addProperty(CAPTURED_AT, captured.toString());
+      retained.add(observation);
     }
-    if (!added) return current;
+    if (retained.isEmpty()) return current;
+    final var observations = rows(current);
+    observations.addAll(retained);
+    final var next = current.propertiesWithoutViewer();
     next.add(RecipeViewSlots.CAPABILITY, observations);
     return new RuntimeData.Recipe(current.id(), current.type(), current.serializer(), current.runtimeClass(), current.adapter(),
         current.status(), next, current.sourceInformation(), current.diagnostics());
   }
 
-  private static JsonArray rows(final JsonObject properties) {
-    return properties.get(RecipeViewSlots.CAPABILITY) instanceof JsonArray values ? values : new JsonArray();
+  private static java.time.Instant instant(final String text, final java.time.Instant fallback) {
+    try {
+      return java.time.Instant.parse(text);
+    } catch (java.time.format.DateTimeParseException invalid) {
+      return fallback;
+    }
+  }
+
+  private static JsonArray rows(final RuntimeData.Recipe recipe) {
+    return recipe.property(RecipeViewSlots.CAPABILITY) instanceof JsonArray values ? values : new JsonArray();
   }
 
   private static String source(final com.google.gson.JsonElement row) {

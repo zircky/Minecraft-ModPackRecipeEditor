@@ -1,5 +1,7 @@
 # Release Readiness — initial audit, Phase 10 Step 1–2
 
+This page records the original Phase 10 audit. See the [current Phase 45–51B readiness table](PHASE51B_Q_REPORT.md#q6--таблица-готовности) for evidence through R7.
+
 18 November 2026. Status: **NOT READY for stable 1.0.0**. Packaging is a prerequisite, not proof that all product/reliability gates have passed. The development package uses **1.0.0-alpha.1**; target stable version is 1.0.0.
 
 Reviewed: 12-module Gradle configuration, separate Forge build, Launcher/JavaFX entry point, current user paths/logback, project persistence/backups, export transaction/manifest, Companion/protocol, previous phase reports and Phase 9 JUnit results. Initial functional baseline: 228 unit/component + 31 integration passed, two Windows symlink tests skipped, no failures. This is the previous verified baseline, not a new live Minecraft run.

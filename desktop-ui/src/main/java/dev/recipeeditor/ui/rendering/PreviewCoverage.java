@@ -21,7 +21,7 @@ final class PreviewCoverage {
   private final Map<ResourceLocation, String> ownershipGroups = new HashMap<>();
   private final Map<String, InventoryPreviewProvider.Coverage> groups = new HashMap<>();
   private final Map<PersistentItemPreviews.Status, Integer> counts = new EnumMap<>(PersistentItemPreviews.Status.class);
-  private int localized, fluidTargets, fluidReady;
+  private int localized, fluidTargets, fluidReady, contentCached;
 
   PreviewCoverage(final RegistryIndex registry, final int defaults, final int variants) {
     this.defaults = defaults;
@@ -58,7 +58,11 @@ final class PreviewCoverage {
   InventoryPreviewProvider.CollectionProgress report(final int processed) {
     return new InventoryPreviewProvider.CollectionProgress(defaults + variants, defaults, variants, count(READY), count(NOT_COLLECTED),
         count(FAILED), count(CORRUPTED), count(STALE), count(UNSUPPORTED), count(TEMPORARILY_UNAVAILABLE), localized,
-        processed, Map.copyOf(groups), fluidTargets, fluidReady, count(NOT_RENDERABLE), count(INCOMPATIBLE));
+        processed, Map.copyOf(groups), fluidTargets, fluidReady, count(NOT_RENDERABLE), count(INCOMPATIBLE), contentCached);
+  }
+
+  void contentCached() {
+    contentCached++;
   }
 
   void fluidTargets(final int count) {

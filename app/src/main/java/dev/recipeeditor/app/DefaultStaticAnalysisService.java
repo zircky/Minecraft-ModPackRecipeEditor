@@ -97,8 +97,14 @@ public final class DefaultStaticAnalysisService implements StaticAnalysisService
     resources.addAll(new FluidResourceIndexer().index(scan, localization, tags, "en_us", diagnostics, references));
     report(progress, "Building search indexes...", 0.95);
     final var index = new RecipeIndex(recipes, tags);
-    index.conflicts().forEach((id, values) -> diagnostics.add(new ImportDiagnostic(ScanStatus.WARNING, id.toString(),
-        "Conflicting recipe definitions: " + values.size() + "; all sources retained, active winner unknown")));
+    index.conflicts().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey()).forEach(conflict -> {
+      final var definitions = conflict.getValue();
+      final var sources = definitions.stream().map(recipe -> recipe.source().archivePath().getFileName()
+          + "!/" + recipe.source().internalPath()).sorted().toList();
+      diagnostics.add(new ImportDiagnostic(ScanStatus.WARNING, conflict.getKey().toString(),
+          "Duplicate recipe ID with " + definitions.size() + " definitions: " + String.join(" | ", sources)
+              + ". Check Sources for runtime winner evidence before editing."));
+    });
     final long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
     final var registry = new RegistryIndex(resources, scan, List.of(), referencesBySource);
     final var missing = referencesBySource.stream().filter(ref -> referenceCatalog.missingMod(ref, registry, installedMods)).toList();
@@ -112,7 +118,8 @@ public final class DefaultStaticAnalysisService implements StaticAnalysisService
       logger.warn("References to uninstalled namespaces excluded from the resource catalog: {}", missingNamespaces);
     final var result = new DiscoveryResult(pack.selectedDirectory(), registry, index, diagnostics, elapsed, installedMods);
     report(progress, "Completed.", 1);
-    logger.info("Indexed {}: {} resources, {} recipes, {} conflicts in {} ms", pack.selectedDirectory(), resources.size(), recipes.size(), index.conflicts().size(), elapsed);
+    logger.info("Indexed {}: {} resources, {} recipe definitions, {} duplicate recipe IDs in {} ms",
+        pack.selectedDirectory(), resources.size(), recipes.size(), index.conflicts().size(), elapsed);
     final var statuses = new EnumMap<RecipeParseStatus, Long>(RecipeParseStatus.class);
     recipes.forEach(recipe -> statuses.merge(recipe.status(), 1L, Long::sum));
     logger.info("Recipe catalog prepared: parsed={}, partial={}, unsupported={}, invalid={}",

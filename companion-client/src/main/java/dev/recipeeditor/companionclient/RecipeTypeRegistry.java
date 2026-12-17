@@ -47,7 +47,7 @@ public final class RecipeTypeRegistry {
       final var evidence = types.computeIfAbsent(recipe.type(), ignored -> new Evidence());
       evidence.count++;
       evidence.serializers.add(recipe.serializer());
-      evidence.properties.addAll(recipe.properties().keySet());
+      evidence.properties.addAll(recipe.propertyNames());
       if (vanillaTarget && !evidence.duplicate && drafts.supports(recipe)) evidence.duplicate = true;
     }
     return types.entrySet().stream().map(entry -> {

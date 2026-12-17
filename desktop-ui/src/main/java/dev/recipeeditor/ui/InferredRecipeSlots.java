@@ -20,6 +20,7 @@ import java.util.Optional;
 /** Projects resource shapes and tracks the evidence behind each slot role. */
 final class InferredRecipeSlots {
   private static final String SCALAR_REFERENCE = "$scalar";
+  private static final String SCALAR_TAG = "$scalar-tag";
   private final Map<String, Map<String, RecipeRoleContracts.Rule>> contracts;
 
   InferredRecipeSlots() {
@@ -99,8 +100,12 @@ final class InferredRecipeSlots {
 
     ResourceLocation reference() {
       final String key = referenceKey.equals("id") || referenceKey.equals(SCALAR_REFERENCE)
-          ? kind.name().toLowerCase(Locale.ROOT) : referenceKey;
+          ? kind.name().toLowerCase(Locale.ROOT) : isTag() ? "tag" : referenceKey;
       return ResourceLocation.parse(display.getAsJsonObject().get(key).getAsString());
+    }
+
+    boolean isTag() {
+      return referenceKey.equals("tag") || referenceKey.equals(SCALAR_TAG);
     }
 
     int amount() {
@@ -121,16 +126,16 @@ final class InferredRecipeSlots {
     }
 
     boolean allowsTag() {
-      return referenceKey.equals("tag") || referenceKey.equals("item") && role == Direction.INPUT
+      return isTag() || (referenceKey.equals("item") || referenceKey.equals("chemical")) && role == Direction.INPUT
           && !display.getAsJsonObject().has("type") && !display.getAsJsonObject().has("components")
           && !display.getAsJsonObject().has("nbt") && !display.getAsJsonObject().has("nbtSnbt");
     }
 
     String replace(final String raw, final ResourceLocation id, final int amount, final boolean tag) {
-      if (!editable() || tag && !allowsTag() || !tag && referenceKey.equals("tag"))
+      if (!editable() || tag && !allowsTag() || !tag && isTag())
         throw new IllegalArgumentException("Unsupported reference change");
       final var root = JsonParser.parseString(raw);
-      if (referenceKey.equals(SCALAR_REFERENCE)) {
+      if (referenceKey.equals(SCALAR_REFERENCE) || referenceKey.equals(SCALAR_TAG)) {
         final var parent = locate(root, valueAddress.subList(0, valueAddress.size() - 1));
         parent.addProperty(valueAddress.getLast().key(), id.toString());
       } else {
@@ -189,21 +194,31 @@ final class InferredRecipeSlots {
             new Field(Direction.INPUT, SlotKind.ITEM));
         return;
       }
-      final var field = rule == null ? generalField(entry.getKey(), pairedFluidRecipe, fluidBlockConversion) : Field.fromRule(rule);
+      final var chemical = mekanismChemicalField(root, entry.getKey(), entry.getValue());
+      final var field = rule != null ? Field.fromRule(rule) : chemical != null ? chemical
+          : generalField(entry.getKey(), pairedFluidRecipe, fluidBlockConversion);
       if (field == null) return;
+      if (mineralOutputs(entry.getKey()) && !entry.getValue().isJsonArray()) return;
       if (entry.getValue() instanceof JsonPrimitive scalar && scalar.isString() && field.kind() != null) {
         try {
           final var display = new JsonObject();
-          display.addProperty(field.kind().name().toLowerCase(Locale.ROOT), ResourceLocation.parse(scalar.getAsString()).toString());
-          final String reference = isReagent(entry.getKey()) || fieldKey(entry.getKey()).equals("mold") ? SCALAR_REFERENCE : "";
+          final boolean fluidTag = field.kind() == SlotKind.FLUID && fieldKey(entry.getKey()).equals("fluidtag");
+          display.addProperty(fluidTag ? "tag" : field.kind().name().toLowerCase(Locale.ROOT), ResourceLocation.parse(scalar.getAsString()).toString());
+          final String reference = fluidTag ? SCALAR_TAG
+              : isReagent(entry.getKey()) || fieldKey(entry.getKey()).equals("mold") ? SCALAR_REFERENCE : "";
           result.add(new Slot(entry.getKey(), 0, path, path, path, field.role(), field.kind(), field.confidence(), field.roleSource(), reference, "", display));
         } catch (IllegalArgumentException invalid) { /* Unknown scalar remains in Raw JSON. */ }
       } else if (entry.getValue() instanceof JsonArray entries) {
         if (entry.getKey().equals("ingredient")) {
           add(result, entry.getKey(), 0, path, field, entries, true);
         } else {
-          for (int i = 0; i < entries.size() && i < 256; i++)
-            add(result, entry.getKey(), i, child(path, new Step(null, i)), field, entries.get(i), true);
+          final boolean mineralOutputs = mineralOutputs(entry.getKey());
+          for (int i = 0; i < entries.size() && i < 256; i++) {
+            final var value = entries.get(i);
+            if (mineralOutputs && (!(value instanceof JsonObject mineral) || !(mineral.get("output") instanceof JsonObject)
+                || !(mineral.get("chance") instanceof JsonPrimitive chance) || !chance.isNumber())) continue;
+            add(result, entry.getKey(), i, child(path, new Step(null, i)), field, value, true);
+          }
         }
       } else {
         if (entry.getValue() instanceof JsonObject map) {
@@ -351,7 +366,7 @@ final class InferredRecipeSlots {
       slots.add(new Slot(group, index, address, path, path, field.role(), kind, field.confidence(), field.roleSource(), "", "", object.deepCopy()));
       return;
     }
-    final var keys = List.of("item", "fluid", "block", "tag", "id").stream().filter(object::has).toList();
+    final var keys = List.of("item", "fluid", "chemical", "block", "tag", "id").stream().filter(object::has).toList();
     if (keys.isEmpty() && unwrap && object.get("ingredient") instanceof JsonObject ingredient) {
       final var hint = object.has("millibuckets") ? field.withKind(SlotKind.FLUID) : field;
       add(slots, group, index, address, child(path, new Step("ingredient", -1)), hint, ingredient, false);
@@ -381,16 +396,18 @@ final class InferredRecipeSlots {
     final boolean fluidEvidence = type.equals("neoforge:tag") || type.equals("neoforge:single")
         || object.has("millibuckets") || field.kind() == SlotKind.FLUID
         || group.equals("results") && key.equals("id") && object.has("amount");
-    if ((key.equals("id") || key.equals("tag")) && object.has("amount") && !fluidEvidence) return;
+    if ((key.equals("id") || key.equals("tag")) && object.has("amount") && !fluidEvidence && field.kind() != SlotKind.CHEMICAL) return;
     final var kind = switch (key) {
       case "item" -> SlotKind.ITEM;
       case "fluid" -> SlotKind.FLUID;
+      case "chemical" -> SlotKind.CHEMICAL;
       case "block" -> SlotKind.BLOCK;
       default -> field.kind() != null ? field.kind() : type.equals("neoforge:block_tag") ? SlotKind.BLOCK
           : fluidEvidence ? SlotKind.FLUID : SlotKind.ITEM;
     };
     if (field.kind() != null && field.kind() != kind) return;
-    final String amountKey = kind == SlotKind.FLUID ? object.has("millibuckets") ? "millibuckets" : "amount" : "count";
+    final String amountKey = kind == SlotKind.CHEMICAL ? "amount"
+        : kind == SlotKind.FLUID ? object.has("millibuckets") ? "millibuckets" : "amount" : "count";
     if (object.has(amountKey) && !positiveInteger(object.get(amountKey))) return;
     final var display = object.deepCopy();
     if (key.equals("id")) {
@@ -502,13 +519,39 @@ final class InferredRecipeSlots {
           new Field(Direction.OUTPUT, null);
       case "secondaryoutput", "secondaryoutputs", "strippingsecondaries", "secondaries", "slag" ->
           Field.explicit(Direction.OUTPUT, null);
+      case "ores", "spoils" -> Field.explicit(Direction.OUTPUT, SlotKind.ITEM);
       case "mold", "soil" -> Field.explicit(Direction.AUXILIARY, SlotKind.ITEM);
       case "tickinputs" -> new Field(Direction.INPUT, null);
       case "tickoutputs" -> new Field(Direction.OUTPUT, null);
       case "catalyst", "catalysts", "tool", "tools" -> new Field(Direction.AUXILIARY, null);
       case "fluid", "inputfluid", "inputfluids", "fluidinput", "fluidinputs" -> new Field(Direction.INPUT, SlotKind.FLUID);
+      case "fluidtag" -> Field.explicit(Direction.INPUT, SlotKind.FLUID);
       case "outputfluid", "outputfluids", "fluidoutput", "fluidoutputs" -> new Field(Direction.OUTPUT, SlotKind.FLUID);
       default -> null;
     };
+  }
+
+  private static Field mekanismChemicalField(final JsonObject recipe, final String name, final JsonElement value) {
+    if (!(recipe.get("type") instanceof JsonPrimitive id) || !id.isString()
+        || !id.getAsString().startsWith("mekanism:") || !(value instanceof JsonObject stack) || !stack.has("amount")) return null;
+    final String machine = id.getAsString().substring("mekanism:".length());
+    if (name.endsWith("chemical_input") || name.endsWith("input") && stack.has("chemical"))
+      return Field.explicit(Direction.INPUT, SlotKind.CHEMICAL);
+    if (name.endsWith("chemical_output")) return Field.explicit(Direction.OUTPUT, SlotKind.CHEMICAL);
+    if (name.equals("input") && (machine.equals("activating") || machine.equals("centrifuging") || machine.equals("crystallizing")))
+      return Field.explicit(Direction.INPUT, SlotKind.CHEMICAL);
+    if (name.equals("output") && switch (machine) {
+      case "activating", "centrifuging", "chemical_conversion", "chemical_infusing", "dissolution", "oxidizing",
+           "pigment_extracting", "pigment_mixing", "washing" -> true;
+      default -> false;
+    }) return Field.explicit(Direction.OUTPUT, SlotKind.CHEMICAL);
+    if (name.equals("input") && (machine.equals("evaporating") || machine.equals("separating")))
+      return Field.explicit(Direction.INPUT, SlotKind.FLUID);
+    if (name.equals("output") && machine.equals("evaporating")) return Field.explicit(Direction.OUTPUT, SlotKind.FLUID);
+    return null;
+  }
+
+  private static boolean mineralOutputs(final String field) {
+    return fieldKey(field).equals("ores") || fieldKey(field).equals("spoils");
   }
 }

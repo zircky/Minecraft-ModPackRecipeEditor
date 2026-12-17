@@ -18,9 +18,12 @@ import java.util.*;
 import java.util.function.Consumer;
 
 final class RegistryCollector {
-  void schedule(final MinecraftServer server, final List<Runnable> jobs,
+  static final net.minecraft.resources.ResourceLocation CHEMICALS =
+      net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("mekanism", "chemical");
+
+  void schedule(final MinecraftServer server, final List<Runnable> jobs, final List<Runnable> tagJobs,
                 final Consumer<dev.recipeeditor.companionprotocol.RuntimeData.Registry> output,
-                final Consumer<Tag> tags, final Map<String, Map<String, String>> names) {
+                final Consumer<Tag> tags) {
     final var blocksWithItems = new HashSet<Block>();
     final var registry = server.registryAccess();
     final var items = registry.registryOrThrow(Registries.ITEM);
@@ -44,14 +47,14 @@ final class RegistryCollector {
       data.put("localizationKey", item.getDescriptionId());
       data.put("blockItem", Boolean.toString(item instanceof BlockItem));
       if (item instanceof BlockItem blockItem) data.put("blockId", blocks.getKey(blockItem.getBlock()).toString());
-      row(output, names, Kind.ITEM, items, item, item.getDescription().getString(), data, Map.of());
+      row(output, Kind.ITEM, items, item, item.getDescription().getString(), data, Map.of());
     }));
     blocks.forEach(block -> jobs.add(() -> {
       final var properties = new TreeMap<String, List<String>>();
       for (final var property : block.getStateDefinition().getProperties()) {
         properties.put(property.getName(), values(property));
       }
-      row(output, names, Kind.BLOCK, blocks, block, block.getName().getString(),
+      row(output, Kind.BLOCK, blocks, block, block.getName().getString(),
           Map.of("localizationKey", block.getDescriptionId(),
               "hasBlockItem", Boolean.toString(blocksWithItems.contains(block))), properties);
     }));
@@ -67,14 +70,14 @@ final class RegistryCollector {
       if (description.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents text) {
         data.put("localizationKey", text.getKey());
       }
-      row(output, names, Kind.FLUID, fluids, fluid, description.getString(), data, Map.of());
+      row(output, Kind.FLUID, fluids, fluid, description.getString(), data, Map.of());
     }));
     final var recipeTypes = BuiltInRegistries.RECIPE_TYPE;
     final var gregTech = new GregTechRecipeTypeMetadata();
     recipeTypes.forEach(type -> jobs.add(() -> {
       final String id = recipeTypes.getKey(type).toString();
       final var extras = gregTech.recognizes(type) ? gregTech.describe(type) : Map.<String, String>of();
-      row(output, Map.of(), Kind.RECIPE_TYPE, recipeTypes, type, gregTech.displayName(id, extras), extras, Map.of());
+      row(output, Kind.RECIPE_TYPE, recipeTypes, type, gregTech.displayName(id, extras), extras, Map.of());
     }));
     final var serializers = BuiltInRegistries.RECIPE_SERIALIZER;
     serializers.forEach(serializer -> jobs.add(() -> {
@@ -87,19 +90,21 @@ final class RegistryCollector {
       } catch (RuntimeException | LinkageError unavailable) {
         details.put("codecKeyDiagnostic", unavailable.getClass().getSimpleName());
       }
-      row(output, Map.of(), Kind.RECIPE_SERIALIZER, serializers, serializer, serializers.getKey(serializer).toString(), details, Map.of());
+      row(output, Kind.RECIPE_SERIALIZER, serializers, serializer, serializers.getKey(serializer).toString(), details, Map.of());
     }));
-    tags(items, Kind.ITEM, jobs, tags);
-    tags(blocks, Kind.BLOCK, jobs, tags);
-    tags(fluids, Kind.FLUID, jobs, tags);
+    tags(items, Kind.ITEM, tagJobs, tags);
+    tags(blocks, Kind.BLOCK, tagJobs, tags);
+    tags(fluids, Kind.FLUID, tagJobs, tags);
+    final var chemicals = BuiltInRegistries.REGISTRY.get(CHEMICALS);
+    if (chemicals != null) chemicals(chemicals, jobs, tagJobs, output, tags);
     final String world = server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).toAbsolutePath().normalize().toString();
     final var biomes = registry.registryOrThrow(Registries.BIOME);
     biomes.forEach(biome -> jobs.add(() -> {
       final var id = Objects.requireNonNull(biomes.getKey(biome));
       final var key = "biome." + id.getNamespace() + "." + id.getPath().replace('/', '.');
-      row(output, names, Kind.BIOME, biomes, biome, id.toString(), Map.of("world", world, "localizationKey", key), Map.of());
+      row(output, Kind.BIOME, biomes, biome, id.toString(), Map.of("world", world, "localizationKey", key), Map.of());
     }));
-    tags(biomes, Kind.BIOME, jobs, tags);
+    tags(biomes, Kind.BIOME, tagJobs, tags);
     server.getAllLevels().forEach(level -> jobs.add(() -> {
       final var id = level.dimension().location().toString();
       output.accept(new dev.recipeeditor.companionprotocol.RuntimeData.Registry(Kind.DIMENSION, id, id,
@@ -107,17 +112,25 @@ final class RegistryCollector {
     }));
   }
 
+  private <T> void chemicals(final Registry<T> registry, final List<Runnable> jobs, final List<Runnable> tagJobs,
+                             final Consumer<RuntimeData.Registry> output, final Consumer<Tag> tags) {
+    registry.forEach(value -> jobs.add(() -> {
+      final var id = registry.getKey(value);
+      if (id == null || id.equals(net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("mekanism", "empty"))) return;
+      row(output, Kind.CHEMICAL, registry, value, id.toString(), Map.of("registry", CHEMICALS.toString()), Map.of());
+    }));
+    tags(registry, Kind.CHEMICAL, tagJobs, tags);
+  }
+
   private <T> void row(final Consumer<dev.recipeeditor.companionprotocol.RuntimeData.Registry> output,
-                       final Map<String, Map<String, String>> names, final Kind kind, final Registry<T> registry,
+                       final Kind kind, final Registry<T> registry,
                        final T value, final String name, final Map<String, String> extras,
                        final Map<String, List<String>> states) {
     final var id = Objects.requireNonNull(registry.getKey(value));
     final var data = new TreeMap<>(extras);
     data.put("namespace", id.getNamespace());
-    data.putAll(names.getOrDefault(kind + ":" + id, Map.of()));
-    final var display = data.getOrDefault("name." + data.getOrDefault("runtimeNameLanguage", ""), name);
     output.accept(new dev.recipeeditor.companionprotocol.RuntimeData.Registry(kind, id.toString(),
-        display, value.getClass().getName(), data, states));
+        name, value.getClass().getName(), data, states));
   }
 
   private <T> void tags(final Registry<T> registry, final Kind kind, final List<Runnable> jobs,

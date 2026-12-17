@@ -206,7 +206,7 @@ final class ProcessingRecipeLayoutView extends VBox {
                               final TextureResourceService textures, final double size, final String language) {
     RecipeSlotContent content = output && value.kind() == SlotKind.ITEM
         ? RecipeSlotContent.parseResult(value.rawJson()) : RecipeSlotContent.parse(value.rawJson());
-    final var kind = value.kind() == SlotKind.FLUID ? ResourceKind.FLUID : value.kind() == SlotKind.BLOCK ? ResourceKind.BLOCK : ResourceKind.ITEM;
+    final var kind = ResourceKind.valueOf(value.kind().name());
     if (value.kind() == SlotKind.CHEMICAL && content.kind() == RecipeSlotContent.Kind.TAG)
       content = new RecipeSlotContent(RecipeSlotContent.Kind.CHEMICAL, content.id(), content.amount(), List.of(), RecipeSlotState.UNKNOWN);
     final var slot = new RecipeSlotView(content, discovery, textures, size, language, kind, value.perTick());

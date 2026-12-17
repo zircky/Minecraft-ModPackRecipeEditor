@@ -38,6 +38,24 @@ final class PreviewCachePersistenceTest {
   Path directory;
 
   @Test
+  void distinguishesEmptyCustomRenderingFromAnUnclassifiedEmptyRender() {
+    assertEquals(PersistentItemPreviews.Status.UNSUPPORTED, PersistentItemPreviews.failureStatus("CUSTOM_ITEM_RENDERER_EMPTY"));
+    assertEquals(PersistentItemPreviews.Status.FAILED, PersistentItemPreviews.failureStatus("EMPTY_ITEM_RENDER"));
+  }
+
+  @Test
+  void classifiesArchivedEmptyEnderIoModelsWithoutReclassifyingOtherFailures() throws Exception {
+    final var cache = new PersistentItemPreviews(directory);
+    final var key = "enderio:clear_glass|default|hash|64";
+    cache.write("scope", key, "session", 64, new byte[0], "EMPTY_ITEM_RENDER");
+    final var entry = cache.read("scope", key, 64, "session");
+    assertEquals(PersistentItemPreviews.Status.UNSUPPORTED, entry.status());
+    assertEquals(PersistentItemPreviews.ENDER_IO_EMPTY_MODEL, entry.diagnostic());
+    assertEquals(PersistentItemPreviews.Status.FAILED,
+        cache.recordFailure("scope", "enderio:spawner|default|hash|64", "session", 64, "EMPTY_ITEM_RENDER").status());
+  }
+
+  @Test
   void persistsFluidTextureSamplesAndReopensThemWithoutReadingTheSprite() throws Exception {
     final var cache = Files.createDirectory(directory.resolve("previews"));
     final var texture = directory.resolve("sprite.png");
@@ -64,6 +82,28 @@ final class PreviewCachePersistenceTest {
     try (var provider = new InventoryPreviewProvider(cache)) {
       provider.bindSnapshot(index, snapshot, "fluid-fixture");
       assertArrayEquals(expected, provider.previewOffline(fluid, index, directory, 64, "").get(5, TimeUnit.SECONDS).png());
+    }
+  }
+
+  @Test
+  void reusesVerifiedContentAndMarksPreviewsFromChangedAssetsStale() throws Exception {
+    final var item = entry();
+    final var index = new RegistryIndex(List.of(item));
+    final var emptyHash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest());
+    final byte[] image = png(64);
+    final String previous = "a".repeat(64);
+    final var key = item.id() + "|default|" + emptyHash + "|64";
+    new PersistentItemPreviews(directory).write("inventory-content|" + previous + "|native-renderer-5", key, "test", 64, image, "");
+    final var environment = new RuntimeData.Environment("test", directory.toString(), "1.21.1", "NEOFORGE", "21", "0.3.5", 1, "2026-12-16");
+    try (var provider = new InventoryPreviewProvider(directory)) {
+      final var verified = new RuntimeData.Snapshot(1, "verified", true, environment, List.of(), List.of(), List.of(), List.of(),
+          List.of("Inventory render inputs v2: " + "b".repeat(64), "Verified previous inventory render inputs: " + previous));
+      provider.bindSnapshot(index, verified, "with-optimizers");
+      assertArrayEquals(image, provider.previewOffline(item, index, directory, 64, "").get(5, TimeUnit.SECONDS).png());
+      final var changed = new RuntimeData.Snapshot(1, "changed", true, environment, List.of(), List.of(), List.of(), List.of(),
+          List.of("Inventory render inputs v2: " + "c".repeat(64), "Changed previous inventory render inputs: " + previous));
+      provider.bindSnapshot(index, changed, "with-replaced-texture");
+      assertEquals(1, provider.collect(InventoryPreviewProvider.CollectionMode.VALIDATE, () -> false, () -> false, ignored -> {}).stale());
     }
   }
 
@@ -432,6 +472,32 @@ final class PreviewCachePersistenceTest {
       assertTrue(provider.nonRenderableItem(index, empty.id()));
       assertTrue(provider.nonRenderableItem(index, air.id()));
       assertFalse(provider.nonRenderableItem(index, owned.id()));
+    }
+  }
+
+  @Test
+  void promotesAnExactPreviewAndReopensItUnderAnotherModpackFingerprint() throws Exception {
+    final var item = entry();
+    final var index = new RegistryIndex(List.of(item));
+    final var snapshot = neoSnapshot();
+    final String note = dev.recipeeditor.companionclient.SnapshotRenderIdentity.NOTE;
+    final var original = snapshot.withViewerCollection(snapshot.recipes(), List.of(note + "a".repeat(64)), "");
+    final var changed = snapshot.withViewerCollection(snapshot.recipes(), List.of(note + "b".repeat(64)), "");
+    final var cache = new PersistentItemPreviews(directory);
+    cache.write("1.21.1|before|native-renderer-2", defaultKey(item, 64), "fixture", 64, png(64), "");
+    try (var provider = new InventoryPreviewProvider(directory)) {
+      provider.bindSnapshot(index, original, "before");
+      assertEquals(1, provider.collect(InventoryPreviewProvider.CollectionMode.VALIDATE, () -> false, () -> false, ignored -> {}).cached());
+    }
+    try (var provider = new InventoryPreviewProvider(directory)) {
+      provider.bindSnapshot(index, original, "after");
+      final var report = provider.collect(InventoryPreviewProvider.CollectionMode.VALIDATE, () -> false, () -> false, ignored -> {});
+      assertEquals(1, report.cached());
+      assertEquals(1, report.contentCached());
+      provider.bindSnapshot(index, changed, "after");
+      assertEquals(1, provider.collect(InventoryPreviewProvider.CollectionMode.VALIDATE, () -> false, () -> false, ignored -> {}).missing());
+      provider.bindSnapshot(index, changed, "before");
+      assertEquals(1, provider.collect(InventoryPreviewProvider.CollectionMode.VALIDATE, () -> false, () -> false, ignored -> {}).stale());
     }
   }
 

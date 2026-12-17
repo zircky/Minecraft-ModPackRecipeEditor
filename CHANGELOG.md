@@ -8,12 +8,38 @@
 - Validate drafts through the installed Forge or NeoForge serializer before saving and offer validated JSON to compatible export formats.
 - Collect NeoForge codec key hints for registered serializers when available.
 - Save and reopen dynamic recipe drafts offline. Validate the exact draft in Minecraft to enable export.
+- Show Minecraft client FPS and estimated viewer capture time during runtime collection. Warn when the client reports fewer than 10 FPS.
+- Show recipe viewer coverage for EMI alone, JEI alone and the accumulated observations separately, with recipe and type totals.
+- Show which editor a recipe opens in, why a recipe has limited editing, and whether dynamic slots have matching successful checks.
+- Project Immersive Engineering mineral ores and spoils and the generator fuel tag as visual slots. Slot actions still require successful serializer checks.
+- Keep two runtime snapshot generations per fingerprint by default. Runtime exposes the generation limit, migration backup retention and the Optimize cache action.
+- Discover Mekanism 10.7 chemicals and chemical tags from the runtime registry. Supported chemical fields use a distinct resource picker and the existing role and serializer checks.
+
+### Changed
+
+- NeoForge Companion 0.3.5 overlaps client localization with the base registry and recipe scan and adjusts the collection budget to client FPS and server tick duration.
+- Label successful checks of Immersive Engineering tag slots as structure-only. Successful decoding can accept a tag that has no entries in the game.
+- NeoForge Companion 0.3.6 negotiates a compact recipe viewer transfer with compatible Desktop versions. It preserves variant order, quantities, truncation flags and component markers.
 
 ### Fixed
 
 - Generate the Companion identity resources without retaining a Gradle script reference in the task action.
 - Preserve the original Forge and NeoForge loader conditions when exporting runtime-backed recipes as Datapack JSON or KubeJS JSON. Re-export older affected recipes to restore conditions that were omitted.
 - Warn when the imported instance contains a competing datapack or KubeJS JSON definition, or a KubeJS script explicitly targets the same recipe ID.
+- Explain which KubeJS operations still need manual review, including broad removal filters and computed recipe IDs.
+- Reopen large runtime snapshots with full viewer coverage by budgeting decoded data per table and storing viewer observations separately from recipe JSON. Keep the latest compatible session for each viewer source for up to 30 days.
+- Reuse compatible inventory preview PNGs across recipe, tag and recipe ID changes. The render scope uses registry and render inputs, including resource packs and asset overrides, and can read older PNGs when their scope is verified.
+- Mark empty custom item renders and known Ender IO glass, quartz and painted model failures as unsupported with distinct diagnostics. Ender IO failures can still be retried manually.
+- Forge Companion 0.2.1 validates GregTech 7.5.3 machine serializer aliases. The native KubeJS export was applied and read back for an Assembler recipe.
+
+### Known limitations
+
+- The large NeoForge test pack reopened with all 42,506 recipes and its full JEI overlay. Live Collect All still took 198–287 seconds across three measured runs on that pack.
+- The archived preview replay reused 14,289 of 14,501 previously ready PNGs. Full reuse after a fingerprint change remains unverified.
+- Forge Companion 0.2.0 rejects some GregTech 7 machine drafts in the generic validator. The updated 0.2.1 validator and in-game export were verified on Assembler. Other machine serializers need a separate in-game export check.
+- Reopening or optimizing a legacy cache can leave a retained backup of about 770 MB. Runtime displays the backup retention policy.
+- The Mekanism in-game export tests cover 26 serializers in both Datapack JSON and KubeJS JSON. Three utility serializers have no resource fields in the tested pack. Viewer sources can omit recipes or resource kinds, and chemical roles may require project confirmation and a successful serializer check.
+- Verified the Mekanism Chemical Infusing workflow on NeoForge 1.21.1 from the Desktop chemical picker through live validation, project save and Datapack export to Companion readback.
 
 ## 1.20.0-alpha — Unreleased
 

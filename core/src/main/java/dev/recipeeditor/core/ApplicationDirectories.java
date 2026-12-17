@@ -10,15 +10,37 @@ import java.util.Objects;
 /**
  * Windows user data locations, independent of the install directory and working directory.
  */
-public record ApplicationDirectories(Path roaming, Path local, Path legacy) {
+public record ApplicationDirectories(Path roaming, Path local, Path legacy, Path cache) {
   public ApplicationDirectories {
     roaming = absolute(roaming);
     local = absolute(local);
     legacy = absolute(legacy);
+    cache = absolute(cache);
+  }
+
+  public ApplicationDirectories(final Path roaming, final Path local, final Path legacy) {
+    this(roaming, local, legacy, local.resolve("cache"));
   }
 
   public static ApplicationDirectories current() {
-    return resolve(System.getenv(), Path.of(System.getProperty("user.home")));
+    return resolve(System.getenv(), Path.of(System.getProperty("user.home"))).withCachePreference();
+  }
+
+  ApplicationDirectories withCachePreference() {
+    try {
+      if (Files.isRegularFile(cachePreference())) {
+        final byte[] value;
+        try (var in = Files.newInputStream(cachePreference())) {
+          value = in.readNBytes(32769);
+        }
+        if (value.length > 32768) throw new IOException("Cache folder preference exceeds size limit");
+        final var custom = Path.of(new String(value, java.nio.charset.StandardCharsets.UTF_8));
+        return new ApplicationDirectories(roaming, local, legacy, custom);
+      }
+    } catch (IOException | IllegalArgumentException unavailable) {
+      System.err.println("Could not read the cache folder preference: " + unavailable.getMessage());
+    }
+    return this;
   }
 
   public static ApplicationDirectories resolve(final Map<String, String> environment, final Path home) {
@@ -47,8 +69,28 @@ public record ApplicationDirectories(Path roaming, Path local, Path legacy) {
     return roaming.resolve("ui-state.json");
   }
 
-  public Path cache() {
-    return local.resolve("cache");
+  private Path cachePreference() {
+    return roaming.resolve("cache-location.txt");
+  }
+
+  /** Used on the next launch; existing cache files stay in their original directory. */
+  public void saveCacheLocation(final Path directory) throws IOException {
+    if (directory == null) {
+      Files.deleteIfExists(cachePreference());
+      return;
+    }
+    final Path destination = absolute(directory);
+    if (!Files.isDirectory(destination) || !Files.isWritable(destination))
+      throw new IOException("Choose an existing writable cache folder");
+    Files.createDirectories(roaming);
+    final Path temporary = Files.createTempFile(roaming, "cache-location-", ".tmp");
+    try {
+      Files.writeString(temporary, destination.toString());
+      Files.move(temporary, cachePreference(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+          java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+    } finally {
+      Files.deleteIfExists(temporary);
+    }
   }
 
   public Path logs() {
@@ -64,7 +106,12 @@ public record ApplicationDirectories(Path roaming, Path local, Path legacy) {
   }
 
   public void create() throws IOException {
-    for (final var path : List.of(roaming, profiles(), cache(), logs(), snapshots(), temporary())) {
+    createRuntimeDirectories();
+    Files.createDirectories(logs());
+  }
+
+  public void createRuntimeDirectories() throws IOException {
+    for (final var path : List.of(roaming, profiles(), cache(), snapshots(), temporary())) {
       Files.createDirectories(path);
     }
   }

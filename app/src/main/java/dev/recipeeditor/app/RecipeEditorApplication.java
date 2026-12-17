@@ -51,6 +51,18 @@ public final class RecipeEditorApplication extends Application {
     logger.info("Build protocol={}, companion={}, projectFormat={}, releaseStatus={}", metadata.protocolVersion(),
         metadata.companionVersion(), metadata.projectFormatVersion(), metadata.releaseStatus());
     logger.info("Application mode {}, Java {}", mode, Runtime.version());
+    if (LoggerFactory.getILoggerFactory() instanceof ch.qos.logback.classic.LoggerContext context) {
+      final var file = context.getLogger(Logger.ROOT_LOGGER_NAME).getAppender("FILE");
+      if (file == null || !file.isStarted()) {
+        final var warning = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.WARNING);
+        warning.initOwner(stage);
+        warning.setTitle("Application logging");
+        warning.setHeaderText("Could not start file logging");
+        warning.setContentText("The editor is running. Check that this log folder is writable:\n"
+            + dev.recipeeditor.core.ApplicationDirectories.current().logs());
+        warning.show();
+      }
+    }
     developer.ifPresent(DeveloperDiagnostics::showConsole);
   }
 

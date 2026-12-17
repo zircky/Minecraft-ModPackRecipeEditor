@@ -58,7 +58,7 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
                      CompletableFuture<ItemPreviewResponse> result) {
   }
 
-  private record Capture(NativeImage pixels, ItemPreviewResponse.LocalizedName name, String diagnostic) {
+  private record Capture(NativeImage pixels, ItemPreviewResponse.LocalizedName name, String diagnostic, boolean customRenderer) {
   }
 
   private final ArrayBlockingQueue<Job> queue = new ArrayBlockingQueue<>(16);
@@ -208,7 +208,7 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
         return;
       }
       if (!visible(pixels)) {
-        fail(job, capturedContext, "EMPTY_ITEM_RENDER", null);
+        fail(job, capturedContext, capture.customRenderer() ? "CUSTOM_ITEM_RENDERER_EMPTY" : "EMPTY_ITEM_RENDER", null);
         return;
       }
       unpremultiply(pixels);
@@ -337,11 +337,11 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
         renderSurfaceRock(mc, stack, surfaceRock);
         stage = "PIXEL_READBACK_FAILED";
         pixels = readPixels(target, request.size());
-        return new Capture(pixels, name, "GTCEU_SURFACE_ROCK_BLOCK_MODEL -> PIXELS_READ -> PNG_ENCODED");
+        return new Capture(pixels, name, "GTCEU_SURFACE_ROCK_BLOCK_MODEL -> PIXELS_READ -> PNG_ENCODED", false);
       }
       return new Capture(pixels, name, opaqueItem ? "GTCEU_OPAQUE_RGB_TINT -> PIXELS_READ -> PNG_ENCODED"
           : inventoryBatch ? "BATCHED_GUI_ITEM_MODEL -> PIXELS_READ -> PNG_ENCODED"
-          : "GUI_ITEM_RENDERED -> PIXELS_READ -> PNG_ENCODED");
+          : "GUI_ITEM_RENDERED -> PIXELS_READ -> PNG_ENCODED", !inventoryBatch && model.isCustomRenderer());
     } catch (Exception | LinkageError failure) {
       if (pixels != null) pixels.close();
 

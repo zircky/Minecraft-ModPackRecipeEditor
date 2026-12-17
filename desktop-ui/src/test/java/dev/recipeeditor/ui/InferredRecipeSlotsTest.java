@@ -24,12 +24,74 @@ import static org.junit.jupiter.api.Assertions.*;
 final class InferredRecipeSlotsTest {
   private final InferredRecipeSlots inference = new InferredRecipeSlots();
 
+  @Test
+  void projectsMekanismChemicalTagsAndStacksWithoutTreatingThemAsFluids() {
+    final var root = JsonParser.parseString("""
+        {"type":"mekanism:rotary","chemical_input":{"amount":1,"tag":"mekanism:bio"},
+         "chemical_output":{"amount":2,"id":"mekanism:brine"},"fluid_input":{"amount":4,"tag":"c:brine"}}
+        """).getAsJsonObject();
+    final var slots = new InferredRecipeSlots(Map.of()).find(root);
+    assertEquals(List.of(SlotKind.CHEMICAL, SlotKind.CHEMICAL, SlotKind.FLUID),
+        slots.stream().map(InferredRecipeSlots.Slot::kind).toList());
+    assertEquals(List.of(Direction.INPUT, Direction.OUTPUT, Direction.INPUT), slots.stream().map(InferredRecipeSlots.Slot::role).toList());
+    assertTrue(slots.getFirst().isTag());
+    assertFalse(slots.getFirst().editable());
+    final var changed = JsonParser.parseString(slots.getFirst().withUserRole(Direction.INPUT)
+        .replace(root.toString(), ResourceLocation.parse("mekanism:diamond"), 7, true));
+    final var expected = root.deepCopy();
+    expected.getAsJsonObject("chemical_input").addProperty("tag", "mekanism:diamond");
+    expected.getAsJsonObject("chemical_input").addProperty("amount", 7);
+    assertEquals(expected, changed);
+  }
+
   private InferredRecipeSlots withFixtureContract(final String raw) {
     final var type = JsonParser.parseString(raw).getAsJsonObject().get("type").getAsString();
     final var input = new RecipeRoleContracts.Rule(Direction.INPUT, null, null, false, Map.of());
     final var output = new RecipeRoleContracts.Rule(Direction.OUTPUT, null, null, false, Map.of());
     return new InferredRecipeSlots(Map.of(type, Map.of(
         "input", input, "inputs", input, "ingredients", input, "result", output, "results", output, "tickOutputs", output)));
+  }
+
+  @Test
+  void mineralSlotsReplaceOnlyTheNestedReferenceAndKeepChance() {
+    final var root = JsonParser.parseString("""
+        {"type":"immersiveengineering:mineral_mix","ores":[{"chance":0.3,"output":{"tag":"c:ores/tin"}}],
+         "spoils":[{"chance":0.7,"output":{"id":"minecraft:gravel"}}],"weight":15}
+        """).getAsJsonObject();
+    final var slots = inference.find(root);
+    assertEquals(List.of("/ores/0", "/spoils/0"), slots.stream().map(InferredRecipeSlots.Slot::pointer).toList());
+    assertTrue(slots.stream().allMatch(slot -> slot.role() == Direction.OUTPUT && slot.kind() == SlotKind.ITEM));
+    assertTrue(DynamicRecipeEditor.structureOnly("immersiveengineering:mineral_mix", slots.getFirst()));
+    assertFalse(DynamicRecipeEditor.structureOnly("immersiveengineering:mineral_mix", slots.getLast()));
+    assertTrue(new InferredRecipeSlots(Map.of()).find(root).stream().noneMatch(InferredRecipeSlots.Slot::editable));
+    final var replacement = JsonParser.parseString(slots.get(1)
+        .replace(root.toString(), ResourceLocation.parse("minecraft:sand"), 1, false)).getAsJsonObject();
+    final var expected = root.deepCopy();
+    expected.getAsJsonArray("spoils").get(0).getAsJsonObject().getAsJsonObject("output").addProperty("id", "minecraft:sand");
+    assertEquals(expected, replacement);
+    assertTrue(inference.find(JsonParser.parseString("""
+        {"type":"other:recipe","ores":[{"tag":"c:ores/tin"}],"spoils":{"id":"minecraft:gravel"}}
+        """).getAsJsonObject()).isEmpty());
+  }
+
+  @Test
+  void generatorFuelKeepsTheScalarTagAndHasNoQuantityAction() {
+    final var root = JsonParser.parseString("""
+        {"type":"immersiveengineering:generator_fuel","fluidTag":"c:biodiesel","burnTime":250}
+        """).getAsJsonObject();
+    final var slot = inference.find(root).getFirst();
+    assertEquals("/fluidTag", slot.pointer());
+    assertEquals(Direction.INPUT, slot.role());
+    assertEquals(SlotKind.FLUID, slot.kind());
+    assertTrue(slot.isTag());
+    assertTrue(DynamicRecipeEditor.structureOnly("immersiveengineering:generator_fuel", slot));
+    assertTrue(DynamicRecipeEditor.structureOnlyMessage("ru_ru").startsWith("Проверено только по структуре"));
+    assertEquals("c:biodiesel", slot.reference().toString());
+    assertTrue(slot.amountKey().isEmpty());
+    final var expected = root.deepCopy();
+    expected.addProperty("fluidTag", "c:creosote");
+    assertEquals(expected, JsonParser.parseString(slot.replace(root.toString(), ResourceLocation.parse("c:creosote"), 1, true)));
+    assertThrows(IllegalArgumentException.class, () -> slot.replace(root.toString(), ResourceLocation.parse("minecraft:water"), 1, false));
   }
 
   @Test

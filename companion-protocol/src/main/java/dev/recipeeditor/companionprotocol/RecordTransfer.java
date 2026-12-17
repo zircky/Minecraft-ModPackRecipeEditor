@@ -38,14 +38,24 @@ public final class RecordTransfer {
     ProtocolMessage read() throws IOException;
   }
 
-  public record Received<T>(List<T> records, JsonObject completion) {
+  public record Received<T>(List<T> records, JsonObject completion, long decodeNanos) {
     public Received {
       records = List.copyOf(records);
+    }
+
+    public Received(final List<T> records, final JsonObject completion) {
+      this(records, completion, 0);
     }
   }
 
   public void send(final Sender sender, final String requestId, final MessageType type, final String snapshotId,
                    final Iterable<?> rows, final JsonObject metadata, final BooleanSupplier cancelled) throws IOException {
+    send(sender, requestId, type, snapshotId, rows, metadata, cancelled, false);
+  }
+
+  public void send(final Sender sender, final String requestId, final MessageType type, final String snapshotId,
+                   final Iterable<?> rows, final JsonObject metadata, final BooleanSupplier cancelled,
+                   final boolean compactViewer) throws IOException {
     final var digest = digest();
     final var buffer = new ByteArrayOutputStream(49152);
     final long[] total = {0};
@@ -53,7 +63,8 @@ public final class RecordTransfer {
     int count = 0;
     for (final var row : rows) {
       if (cancelled.getAsBoolean()) throw new InterruptedIOException("Synchronization cancelled");
-      final byte[] bytes = ProtocolCodec.GSON.toJson(row).getBytes(StandardCharsets.UTF_8);
+      final Object encoded = compactViewer && row instanceof RecipeViewSlots view ? CompactRecipeView.encode(view) : row;
+      final byte[] bytes = ProtocolCodec.GSON.toJson(encoded).getBytes(StandardCharsets.UTF_8);
       if (bytes.length > ProtocolCodec.MAX_RECORD_BYTES) throw new ProtocolException("Runtime record size limit");
       final byte[] size = ByteBuffer.allocate(4).putInt(bytes.length).array();
       append(sender, requestId, type, snapshotId, size, buffer, digest, total, sequence, cancelled);
@@ -96,10 +107,19 @@ public final class RecordTransfer {
   }
 
   public <T> Received<T> receive(final Receiver receiver, final String request, final MessageType type, final Class<T> recordType, final Consumer<JsonObject> progress) throws IOException {
-    final var decoder = new Decoder<T>(recordType);
+    final var rows = new ArrayList<T>();
+    final var result = receive(receiver, request, type, recordType, progress, rows::add);
+    return new Received<>(rows, result.completion(), result.decodeNanos());
+  }
+
+  /** Consumers must keep changes private until the final checksum and record count are verified. */
+  public <T> Received<T> receive(final Receiver receiver, final String request, final MessageType type,
+      final Class<T> recordType, final Consumer<JsonObject> progress, final Consumer<T> records) throws IOException {
+    final var decoder = new Decoder<>(recordType, records);
     final var digest = digest();
     int sequence = 0;
     long total = 0;
+    long decodeNanos = 0;
     String snapshot = null;
     while (true) {
       final var message = receiver.read();
@@ -113,15 +133,16 @@ public final class RecordTransfer {
       if (message.messageType() == MessageType.SYNC_COMPLETED) {
         final String id = ProtocolCodec.required(p, "snapshotId");
         if (snapshot != null && !id.equals(snapshot)) throw new ProtocolException("Mixed snapshot IDs");
-        if (p.get("chunks").getAsInt() != sequence || p.get("count").getAsInt() != decoder.rows.size() || p.get("bytes").getAsLong() != total || !HexFormat.of().formatHex(digest.digest()).equals(ProtocolCodec.required(p, "sha256")) || decoder.pending())
+        if (p.get("chunks").getAsInt() != sequence || p.get("count").getAsInt() != decoder.count || p.get("bytes").getAsLong() != total || !HexFormat.of().formatHex(digest.digest()).equals(ProtocolCodec.required(p, "sha256")) || decoder.pending())
           throw new ProtocolException("Incomplete/corrupt dataset");
-        return new Received<>(decoder.rows, p);
+        return new Received<>(List.of(), p, decodeNanos);
       }
       if (message.messageType() != type) throw new ProtocolException("Unexpected dataset message");
       final String id = ProtocolCodec.required(p, "snapshotId");
       if (snapshot == null) snapshot = id;
       if (!snapshot.equals(id) || p.get("sequence").getAsInt() != sequence++)
         throw new ProtocolException("Out-of-order/mixed dataset");
+      final long startDecode = System.nanoTime();
       final byte[] bytes;
       try {
         bytes = Base64.getDecoder().decode(ProtocolCodec.required(p, "data"));
@@ -132,6 +153,7 @@ public final class RecordTransfer {
         throw new ProtocolException("Chunk/dataset size limit");
       digest.update(bytes);
       decoder.accept(bytes);
+      decodeNanos += System.nanoTime() - startDecode;
     }
   }
 
@@ -145,13 +167,15 @@ public final class RecordTransfer {
 
   private static final class Decoder<T> {
     private final Class<T> type;
-    private final List<T> rows = new ArrayList<>();
+    private final Consumer<T> records;
+    private int count;
     private final ByteBuffer size = ByteBuffer.allocate(4);
     private byte[] body;
     private int offset;
 
-    private Decoder(final Class<T> type) {
+    private Decoder(final Class<T> type, final Consumer<T> records) {
       this.type = type;
+      this.records = records;
     }
 
     private boolean pending() {
@@ -179,9 +203,12 @@ public final class RecordTransfer {
         at += n;
         if (offset == body.length) {
           try {
-            final T row = Objects.requireNonNull(ProtocolCodec.GSON.fromJson(ProtocolCodec.parse(body), type));
-            if (rows.size() >= 200000) throw new ProtocolException("Record count limit");
-            rows.add(row);
+            final var json = ProtocolCodec.parse(body);
+            final T row = type == RecipeViewSlots.class && json.isJsonArray()
+                ? type.cast(CompactRecipeView.decode(json.getAsJsonArray()))
+                : Objects.requireNonNull(ProtocolCodec.GSON.fromJson(json, type));
+            if (++count > 200000) throw new ProtocolException("Record count limit");
+            records.accept(row);
           } catch (RuntimeException bad) {
             throw new ProtocolException("Invalid runtime record", bad);
           }

@@ -55,6 +55,23 @@ final class UpdateCenter implements AutoCloseable {
     settings = new VBox(12, new Label("Updates"), new Label("Installed version: " + installed), available,
         new HBox(8, new Label("Update channel"), channels), auto, check, checked, notice);
     settings.setPadding(new Insets(16));
+    final var directories = ApplicationDirectories.current();
+    final var cacheFolder = new Label(directories.cache().toString());
+    cacheFolder.setWrapText(true);
+    final var cacheNotice = new Label();
+    cacheNotice.setWrapText(true);
+    final var chooseCache = new Button("Choose cache folder…");
+    final var resetCache = new Button("Use default cache folder");
+    chooseCache.setOnAction(event -> {
+      final var chooser = new javafx.stage.DirectoryChooser();
+      chooser.setTitle("Choose Minecraft Recipe Editor cache folder");
+      if (Files.isDirectory(directories.cache())) chooser.setInitialDirectory(directories.cache().toFile());
+      final var selected = chooser.showDialog(settings.getScene().getWindow());
+      if (selected != null) changeCacheFolder(directories, selected.toPath(), cacheNotice);
+    });
+    resetCache.setOnAction(event -> changeCacheFolder(directories, null, cacheNotice));
+    settings.getChildren().addAll(new Separator(), new Label("Current cache folder"), cacheFolder,
+        new HBox(8, chooseCache, resetCache), cacheNotice);
     hideOffer();
     check.setOnAction(event -> check());
     timer = new Timeline(new KeyFrame(javafx.util.Duration.hours(6), event -> {
@@ -79,6 +96,16 @@ final class UpdateCenter implements AutoCloseable {
 
   Button offer() { return offer; }
   VBox settings() { return settings; }
+
+  private void changeCacheFolder(final ApplicationDirectories directories, final Path selected, final Label notice) {
+    try {
+      directories.saveCacheLocation(selected);
+      notice.setText(selected == null ? "The default cache folder will be used after restart."
+          : "Restart to use " + selected + ". Existing cache files stay in the current folder.");
+    } catch (java.io.IOException failure) {
+      notice.setText("Could not save the cache folder. " + failure.getMessage());
+    }
+  }
 
   void check() {
     if (closed || lookup != null) return;

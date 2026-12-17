@@ -1,0 +1,453 @@
+{
+  "seed": 51034,
+  "jarSha256": "004dbc9f3106f4d192aeaa1ee1190dd16ec9ca8059ed3d093b80034f4c574f43",
+  "exclusions": [
+    "mekanism:crushing/blaze_rod",
+    "mekanism:crushing/bone",
+    "mekanism:enriching/clay_ball",
+    "mekanism:enriching/glowstone_dust",
+    "mekanism:metallurgic_infusing/clay_to_slime_ball",
+    "mekanism:metallurgic_infusing/clay_to_slime_block",
+    "mekanism:sawing/bamboo_block",
+    "mekanism:sawing/bookshelf"
+  ],
+  "recipes": [
+    {
+      "id": "mekanism:processing/lategame/polonium",
+      "serializer": "mekanism:activating",
+      "jarEntry": "data/mekanism/recipe/processing/lategame/polonium.json",
+      "slots": [
+        {
+          "path": "/input",
+          "role": "INPUT",
+          "kind": "CHEMICAL",
+          "value": {
+            "amount": 10,
+            "chemical": "mekanism:nuclear_waste"
+          }
+        },
+        {
+          "path": "/output",
+          "role": "OUTPUT",
+          "kind": "CHEMICAL",
+          "value": {
+            "amount": 1,
+            "id": "mekanism:polonium"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mekanism:processing/uranium/fissile_fuel",
+      "serializer": "mekanism:centrifuging",
+      "jarEntry": "data/mekanism/recipe/processing/uranium/fissile_fuel.json",
+      "slots": [
+        {
+          "path": "/input",
+          "role": "INPUT",
+          "kind": "CHEMICAL",
+          "value": {
+            "amount": 1,
+            "chemical": "mekanism:uranium_hexafluoride"
+          }
+        },
+        {
+          "path": "/output",
+          "role": "OUTPUT",
+          "kind": "CHEMICAL",
+          "value": {
+            "amount": 1,
+            "id": "mekanism:fissile_fuel"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mekanism:chemical_conversion/carbon/from_charcoal_block",
+      "serializer": "mekanism:chemical_conversion",
+      "jarEntry": "data/mekanism/recipe/chemical_conversion/carbon/from_charcoal_block.json",
+      "slots": [
+        {
+          "path": "/input",
+          "role": "INPUT",
+          "kind": "ITEM",
+          "value": {
+            "count": 1,
+            "tag": "c:storage_blocks/charcoal"
+          }
+        },
+        {
+          "path": "/output",
+          "role": "OUTPUT",
+          "kind": "CHEMICAL",
+          "value": {
+            "amount": 180,
+            "id": "mekanism:carbon"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mekanism:chemical_infusing/hydrogen_chloride",
+      "serializer": "mekanism:chemical_infusing",
+      "jarEntry": "data/mekanism/recipe/chemical_infusing/hydrogen_chloride.json",
+      "slots": [
+        {
+          "path": "/left_input",
+          "role": "INPUT",
+          "kind": "CHEMICAL",
+          "value": {
+            "amount": 1,
+            "chemical": "mekanism:hydrogen"
+          }
+        },
+        {
+          "path": "/output",
+          "role": "OUTPUT",
+          "kind": "CHEMICAL",
+          "value": {
+            "amount": 1,
+            "id": "mekanism:hydrogen_chloride"
+          }
+        },
+        {
+          "path": "/right_input",
+          "role": "INPUT",
+          "kind": "CHEMICAL",
+          "value": {
+            "amount": 1,
+            "chemical": "mekanism:chlorine"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mekanism:processing/tin/crystal/from_slurry",
+      "serializer": "mekanism:crystallizing",
+      "jarEntry": "data/mekanism/recipe/processing/tin/crystal/from_slurry.json",
+      "slots": [
+        {
+          "path": "/input",
+          "role": "INPUT",
+          "kind": "CHEMICAL",
+          "value": {
+            "amount": 200,
+            "chemical": "mekanism:clean_tin"
+          }
+        },
+        {
+          "path": "/output",
+          "role": "OUTPUT",
+          "kind": "ITEM",
+          "value": {
+            "count": 1,
+            "id": "mekanism:crystal_tin"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mekanism:energy_conversion/redstone_block",
+      "serializer": "mekanism:energy_conversion",
+      "jarEntry": "data/mekanism/recipe/energy_conversion/redstone_block.json",
+      "slots": [
+        {
+          "path": "/input",
+          "role": "INPUT",
+          "kind": "ITEM",
+          "value": {
+            "count": 1,
+            "tag": "c:storage_blocks/redstone"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mekanism:evaporating/lithium",
+      "serializer": "mekanism:evaporating",
+      "jarEntry": "data/mekanism/recipe/evaporating/lithium.json",
+      "slots": [
+        {
+          "path": "/input",
+          "role": "INPUT",
+          "kind": "FLUID",
+          "value": {
+            "amount": 10,
+            "tag": "c:brine"
+          }
+        },
+        {
+          "path": "/output",
+          "role": "OUTPUT",
+          "kind": "FLUID",
+          "value": {
+            "amount": 1,
+            "id": "mekanism:lithium"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mekanism:metallurgic_infusing/mossy/cobblestone_slab",
+      "serializer": "mekanism:metallurgic_infusing",
+      "jarEntry": "data/mekanism/recipe/metallurgic_infusing/mossy/cobblestone_slab.json",
+      "slots": [
+        {
+          "path": "/chemical_input",
+          "role": "INPUT",
+          "kind": "CHEMICAL",
+          "value": {
+            "amount": 10,
+            "tag": "mekanism:bio"
+          }
+        },
+        {
+          "path": "/item_input",
+          "role": "INPUT",
+          "kind": "ITEM",
+          "value": {
+            "count": 1,
+            "item": "minecraft:cobblestone_slab"
+          }
+        },
+        {
+          "path": "/output",
+          "role": "OUTPUT",
+          "kind": "ITEM",
+          "value": {
+            "count": 1,
+            "id": "minecraft:mossy_cobblestone_slab"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mekanism:oxidizing/refined_obsidian/from_enriched",
+      "serializer": "mekanism:oxidizing",
+      "jarEntry": "data/mekanism/recipe/oxidizing/refined_obsidian/from_enriched.json",
+      "slots": [
+        {
+          "path": "/input",
+          "role": "INPUT",
+          "kind": "ITEM",
+          "value": {
+            "count": 1,
+            "tag": "mekanism:enriched/obsidian"
+          }
+        },
+        {
+          "path": "/output",
+          "role": "OUTPUT",
+          "kind": "CHEMICAL",
+          "value": {
+            "amount": 80,
+            "id": "mekanism:refined_obsidian"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mekanism:pigment_extracting/candle/gray",
+      "serializer": "mekanism:pigment_extracting",
+      "jarEntry": "data/mekanism/recipe/pigment_extracting/candle/gray.json",
+      "slots": [
+        {
+          "path": "/input",
+          "role": "INPUT",
+          "kind": "ITEM",
+          "value": {
+            "type": "neoforge:intersection",
+            "children": [
+              {
+                "tag": "mekanism:colorable/candle"
+              },
+              {
+                "tag": "c:dyed/gray"
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "path": "/output",
+          "role": "OUTPUT",
+          "kind": "CHEMICAL",
+          "value": {
+            "amount": 224,
+            "id": "mekanism:gray"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mekanism:pigment_mixing/purple_pink_to_magenta",
+      "serializer": "mekanism:pigment_mixing",
+      "jarEntry": "data/mekanism/recipe/pigment_mixing/purple_pink_to_magenta.json",
+      "slots": [
+        {
+          "path": "/left_input",
+          "role": "INPUT",
+          "kind": "CHEMICAL",
+          "value": {
+            "amount": 1,
+            "chemical": "mekanism:purple"
+          }
+        },
+        {
+          "path": "/output",
+          "role": "OUTPUT",
+          "kind": "CHEMICAL",
+          "value": {
+            "amount": 2,
+            "id": "mekanism:magenta"
+          }
+        },
+        {
+          "path": "/right_input",
+          "role": "INPUT",
+          "kind": "CHEMICAL",
+          "value": {
+            "amount": 1,
+            "chemical": "mekanism:pink"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mekanism:processing/copper/clump/from_ore",
+      "serializer": "mekanism:purifying",
+      "jarEntry": "data/mekanism/recipe/processing/copper/clump/from_ore.json",
+      "slots": [
+        {
+          "path": "/chemical_input",
+          "role": "INPUT",
+          "kind": "CHEMICAL",
+          "value": {
+            "amount": 1,
+            "chemical": "mekanism:oxygen"
+          }
+        },
+        {
+          "path": "/item_input",
+          "role": "INPUT",
+          "kind": "ITEM",
+          "value": {
+            "count": 1,
+            "tag": "c:ores/copper"
+          }
+        },
+        {
+          "path": "/output",
+          "role": "OUTPUT",
+          "kind": "ITEM",
+          "value": {
+            "count": 3,
+            "id": "mekanism:clump_copper"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mekanism:rotary/water_vapor",
+      "serializer": "mekanism:rotary",
+      "jarEntry": "data/mekanism/recipe/rotary/water_vapor.json",
+      "slots": [
+        {
+          "path": "/chemical_input",
+          "role": "INPUT",
+          "kind": "CHEMICAL",
+          "value": {
+            "amount": 1,
+            "chemical": "mekanism:water_vapor"
+          }
+        },
+        {
+          "path": "/chemical_output",
+          "role": "OUTPUT",
+          "kind": "CHEMICAL",
+          "value": {
+            "amount": 1,
+            "id": "mekanism:water_vapor"
+          }
+        },
+        {
+          "path": "/fluid_input",
+          "role": "INPUT",
+          "kind": "FLUID",
+          "value": {
+            "amount": 1,
+            "tag": "minecraft:water"
+          }
+        },
+        {
+          "path": "/fluid_output",
+          "role": "OUTPUT",
+          "kind": "FLUID",
+          "value": {
+            "amount": 1,
+            "id": "minecraft:water"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mekanism:sawing/door/spruce",
+      "serializer": "mekanism:sawing",
+      "jarEntry": "data/mekanism/recipe/sawing/door/spruce.json",
+      "slots": [
+        {
+          "path": "/input",
+          "role": "INPUT",
+          "kind": "ITEM",
+          "value": {
+            "count": 1,
+            "item": "minecraft:spruce_door"
+          }
+        },
+        {
+          "path": "/main_output",
+          "role": "OUTPUT",
+          "kind": "ITEM",
+          "value": {
+            "count": 2,
+            "id": "minecraft:spruce_planks"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mekanism:separator/brine",
+      "serializer": "mekanism:separating",
+      "jarEntry": "data/mekanism/recipe/separator/brine.json",
+      "slots": [
+        {
+          "path": "/input",
+          "role": "INPUT",
+          "kind": "FLUID",
+          "value": {
+            "amount": 10,
+            "tag": "c:brine"
+          }
+        },
+        {
+          "path": "/left_chemical_output",
+          "role": "OUTPUT",
+          "kind": "CHEMICAL",
+          "value": {
+            "amount": 1,
+            "id": "mekanism:sodium"
+          }
+        },
+        {
+          "path": "/right_chemical_output",
+          "role": "OUTPUT",
+          "kind": "CHEMICAL",
+          "value": {
+            "amount": 1,
+            "id": "mekanism:chlorine"
+          }
+        }
+      ]
+    }
+  ]
+}

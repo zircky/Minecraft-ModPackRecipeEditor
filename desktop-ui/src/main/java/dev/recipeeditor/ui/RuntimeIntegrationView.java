@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 public final class RuntimeIntegrationView extends BorderPane implements AutoCloseable {
   private final org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(RuntimeIntegrationView.class);
@@ -35,6 +36,10 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   private volatile boolean collectionPaused, collectionCancelled;
   private boolean collecting;
   private boolean previewCatalogBound, validateNewCatalog;
+  private final Label collectionStage = new Label();
+  private long collectionStarted;
+  private boolean waitingForCatalog;
+  private long viewerStarted;
   private long previewCatalogRevision;
   private String lastRepairContext = "";
   private static final String AUTO_REPAIR_PREFERENCE = "repairMissingPreviewsAfterConnecting";
@@ -63,7 +68,18 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   private final TableView<RuntimeData.Registry> registries = new TableView<>();
   private final Label previewAvailability = new Label();
   private final Label snapshotStatus = new Label("Snapshot: NOT_AVAILABLE");
-  private final SqliteSnapshotStore store = new SqliteSnapshotStore(ApplicationDirectories.current().cache());
+  private static final String KEEP_CACHE_BACKUPS = "keepRuntimeCacheUpgradeBackups";
+  private static final String CACHE_GENERATIONS = "runtimeCacheGenerations";
+  private final Label cacheMaintenance = new Label();
+  private final Button optimizeCache = new Button("Optimize cache");
+  private final CheckBox keepCacheBackups = new CheckBox("Keep verified backups indefinitely");
+  private final Spinner<Integer> cacheGenerations = new Spinner<>(1, 10, SqliteSnapshotStore.DEFAULT_GENERATIONS);
+  private final SqliteSnapshotStore store = new SqliteSnapshotStore(ApplicationDirectories.current().cache(),
+      () -> previewPreferences.getBoolean(KEEP_CACHE_BACKUPS, false),
+      () -> previewPreferences.getInt(CACHE_GENERATIONS, SqliteSnapshotStore.DEFAULT_GENERATIONS),
+      message -> Platform.runLater(() -> {
+        if (!this.closed) cacheMaintenance.setText(message);
+      }));
   private final SnapshotLifecycle lifecycle = new SnapshotLifecycle(store);
   private final RecipeTypeCatalogView recipeTypes = new RecipeTypeCatalogView();
   private final TableView<RecipeViewerCoverage.Row> viewerCoverage = new TableView<>();
@@ -193,6 +209,17 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     progress.setMaxWidth(Double.MAX_VALUE);
     diagnostics.setEditable(false);
     offline.setOnAction(event -> openCached());
+    optimizeCache.setOnAction(event -> optimizeCache());
+    keepCacheBackups.setSelected(previewPreferences.getBoolean(KEEP_CACHE_BACKUPS, false));
+    keepCacheBackups.selectedProperty().addListener((ignored, previous, selected) ->
+        previewPreferences.putBoolean(KEEP_CACHE_BACKUPS, selected));
+    keepCacheBackups.setTooltip(new Tooltip("Verified backups expire after 7 days during cache maintenance. Failed upgrades retain their backups."));
+    cacheGenerations.getValueFactory().setValue(Math.clamp(previewPreferences.getInt(CACHE_GENERATIONS,
+        SqliteSnapshotStore.DEFAULT_GENERATIONS), 1, 10));
+    cacheGenerations.valueProperty().addListener((ignored, previous, value) -> previewPreferences.putInt(CACHE_GENERATIONS, value));
+    cacheMaintenance.setWrapText(true);
+    cacheMaintenance.setManaged(false);
+    cacheMaintenance.textProperty().addListener((ignored, previous, text) -> cacheMaintenance.setManaged(!text.isBlank()));
     refreshGregTech.setOnAction(event -> refreshGregTech());
     companionRefresh.setCycleCount(javafx.animation.Animation.INDEFINITE);
     companionRefresh.getKeyFrames().add(new javafx.animation.KeyFrame(javafx.util.Duration.seconds(3),
@@ -201,11 +228,12 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     sceneProperty().addListener((obs, before, scene) -> monitorInstallation());
     installCompanion.setOnAction(event -> installBundledCompanion());
     remoteCompanion.setOnAction(event -> downloadCompanion());
-    final var actions = new FlowPane(installCompanion, connect, disconnect, sync, retryViewer, refreshGregTech, cancel, load, offline, view);
+    final var cacheRetention = new HBox(6, new Label("Cache generations"), cacheGenerations);
+    final var actions = new FlowPane(installCompanion, connect, disconnect, sync, retryViewer, refreshGregTech, cancel, load, offline, view, optimizeCache, cacheRetention, keepCacheBackups);
     actions.getStyleClass().add("filter-row");
     final var top = new VBox(new Label("Runtime connection · read only / localhost"), bundledCompanion,
         new HBox(8, remoteVersion, fetchReleases, remoteCompanion), new HBox(10, session, browse),
-        status, snapshotStatus, previewAvailability, environment, actions, progress, counts, lastSync);
+        status, snapshotStatus, previewAvailability, environment, actions, cacheMaintenance, collectionStage, progress, counts, lastSync);
     top.getStyleClass().add("view-header");
     setTop(top);
     snapshotStatus.setWrapText(true);
@@ -246,10 +274,10 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   private Tab viewerCoverageTab() {
     viewerCoverage.getColumns().add(viewerColumn("Recipe type", RecipeViewerCoverage.Row::type));
     viewerCoverage.getColumns().add(viewerColumn("Observed sources", RecipeViewerCoverage.Row::sources));
-    viewerCoverage.getColumns().add(viewerColumn("EMI recipes", RecipeViewerCoverage.Row::emi));
-    viewerCoverage.getColumns().add(viewerColumn("JEI recipes", RecipeViewerCoverage.Row::jei));
-    viewerCoverage.getColumns().add(viewerColumn("Both", RecipeViewerCoverage.Row::both));
-    viewerCoverage.getColumns().add(viewerColumn("Without viewer", RecipeViewerCoverage.Row::missing));
+    viewerCoverage.getColumns().add(viewerColumn("With EMI alone", RecipeViewerCoverage.Row::emi));
+    viewerCoverage.getColumns().add(viewerColumn("With JEI alone", RecipeViewerCoverage.Row::jei));
+    viewerCoverage.getColumns().add(viewerColumn("Accumulated", RecipeViewerCoverage.Row::either));
+    viewerCoverage.getColumns().add(viewerColumn("Neither", RecipeViewerCoverage.Row::missing));
     viewerCoverage.getColumns().add(viewerColumn("Next collection", row -> row.guidance(installedViewers())));
     viewerCoverage.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
     final var content = new VBox(8, viewerAvailability, viewerCoverageSummary, viewerCoverage);
@@ -484,7 +512,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     coverageStatus.setText("Registries and recipes: available · Offline item previews: " + (fraction == 1 ? "COMPLETE" : "PARTIAL")
         + " (" + String.format(Locale.ROOT, "%.1f%%", 100 * fraction) + ")\n"
         + report.defaults() + " registered items · " + report.variants() + " observed stack variants · " + renderable + " renderable targets · " + report.cached()
-        + " ready · " + report.missing() + " missing · " + report.stale() + " stale · " + report.corrupted() + " corrupted · "
+        + " ready (" + report.contentCached() + " from content cache) · " + report.missing() + " missing · " + report.stale() + " stale · " + report.corrupted() + " corrupted · "
         + report.failed() + " failed · " + report.unsupported() + " unsupported · " + report.temporary() + " temporarily unavailable · "
         + report.incompatible() + " incompatible \u00b7 " + report.notRenderable() + " not renderable · " + pending + " pending · " + report.localized() + " cached stack names\nFluid sprites: "
         + report.fluidReady() + "/" + report.fluidTargets() + " ready");
@@ -571,6 +599,10 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   }
 
   void selectModpack(final ModpackDefinition selected, final boolean openCachedSnapshot) {
+    collectionStarted = 0;
+    viewerStarted = 0;
+    waitingForCatalog = false;
+    collectionStage.setText("");
     if (pack == selected) {
       if (openCachedSnapshot && snapshot == null && !busy) openCached(true);
       return;
@@ -943,6 +975,9 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   }
 
   private void synchronize() {
+    collectionStarted = System.nanoTime();
+    viewerStarted = 0;
+    collectionStage.setText("1/4 Collecting base runtime data");
     busy(true);
     progress.setProgress(-1);
     diagnostics.clear();
@@ -965,28 +1000,37 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
           if (pack != selected) return CompletableFuture.failedFuture(new CancellationException("Project changed"));
           return connection.synchronizeBase(stage -> showProgress(selected, stage))
               .thenApplyAsync(data -> {
+                collectionLog("Base collection finished", collectionStarted);
+                showCollectionStage(selected, "2/4 Saving base runtime snapshot");
+                final long saving = System.nanoTime();
+                final var prior = selected != null && previous == null
+                    ? lifecycle.previousViewerEvidence(selected).orElse(null) : previous;
                 final var retained = selected != null && data.viewerCollectionPending()
-                    ? dev.recipeeditor.companionclient.RecipeViewerHistory.merge(
-                        previous == null ? lifecycle.previousViewerEvidence(selected).orElse(null) : previous, data) : data;
-                return saveCollected(selected, before, retainPreviewScope(before, previousFile, previous, retained), handshake);
+                    ? RecipeViewerHistory.merge(prior, data) : data;
+                final var saved = saveCollected(selected, before, retainPreviewScope(selected, before, previousFile, prior, retained), handshake);
+                collectionLog("Base persistence finished", saving);
+                return saved;
               }, storage)
               .thenApply(saved -> new CollectedBase(before, saved.getKey(), saved.getValue()));
         })
         .whenComplete((result, error) -> Platform.runLater(() -> {
           if (closed || pack != selected) return;
           if (error != null) {
+            collectionStage.setText("Base collection failed");
             busy(false);
             progress.setProgress(0);
             error(error);
             inspectSnapshot();
             return;
           }
-          accept(result.snapshot(), result.path(), false);
-          if (result.snapshot().viewerCollectionPending() && connection.canRetryViewer(result.snapshot())) {
+          final boolean immediateViewer = result.snapshot().viewerCollectionPending() && connection.canRetryViewer(result.snapshot());
+          accept(result.snapshot(), result.path(), false, !immediateViewer);
+          collectionLog("Base snapshot saved", collectionStarted);
+          if (immediateViewer) {
             collectViewer(selected, result, handshake);
           } else {
             busy(false);
-            progress.setProgress(1);
+            if (result.snapshot().viewerCollectionPending()) collectionStage.setText("Base snapshot saved · waiting for recipe viewer");
           }
         }));
   }
@@ -994,12 +1038,12 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   private record CollectedBase(ModpackFingerprint fingerprint, RuntimeData.Snapshot snapshot, Path path) {}
 
   private void collectPendingViewer() {
-    if (!busy && !collecting && snapshot != null && snapshot.viewerCollectionPending() && !retryViewer.isDisabled())
+    if (!busy && !collecting && !waitingForCatalog && snapshot != null && snapshot.viewerCollectionPending() && !retryViewer.isDisabled())
       retryViewer();
   }
 
   private void retryViewer() {
-    if (snapshot == null || !connection.canRetryViewer(snapshot)) return;
+    if (snapshot == null || waitingForCatalog || !connection.canRetryViewer(snapshot)) return;
     final var selected = pack;
     final var path = snapshotFile;
     final var key = selected == null ? null : new ModpackFingerprint(path.getParent().getFileName().toString());
@@ -1008,6 +1052,10 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   }
 
   private void collectViewer(final ModpackDefinition selected, final CollectedBase base, final CompanionHandshake handshake) {
+    if (collectionStarted == 0 || !base.snapshot().viewerCollectionPending()) collectionStarted = System.nanoTime();
+    viewerStarted = System.nanoTime();
+    final long heapBeforeViewer = usedHeap();
+    collectionStage.setText("3/4 Collecting recipe viewer slots");
     progress.setProgress(-1);
     connection.synchronizeViewer(base.snapshot(), stage -> showProgress(selected, stage))
         .exceptionally(failure -> {
@@ -1016,22 +1064,56 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
           return base.snapshot().withViewerCollection(base.snapshot().recipes(), List.of(), "Recipe viewer collection cancelled");
         }).thenApplyAsync(data -> {
           if (pack != selected) throw new CancellationException("Project changed");
+          collectionLog("Viewer transfer and attachment finished", viewerStarted);
+          logHeap("viewer attached", heapBeforeViewer);
+          showCollectionStage(selected, "4/4 Saving viewer slots");
+          final long saving = System.nanoTime();
           final var merged = selected == null ? data
-              : dev.recipeeditor.companionclient.RecipeViewerHistory.merge(base.snapshot(), data);
-          return saveCollected(selected, base.fingerprint(), merged, handshake);
+              : RecipeViewerHistory.merge(base.snapshot(), data);
+          final var saved = saveCollected(selected, base.fingerprint(), merged, base.snapshot(), handshake);
+          collectionLog("Viewer persistence finished", saving);
+          return saved;
         }, storage).whenComplete((saved, failure) -> Platform.runLater(() -> {
           if (closed || pack != selected) return;
-          if (failure == null) accept(saved.getKey(), saved.getValue(), false);
-          else error(failure);
+          if (failure == null) {
+            collectionLog("Viewer snapshot saved", viewerStarted);
+            accept(saved.getKey(), saved.getValue(), false);
+          } else {
+            collectionStage.setText("Viewer save failed · base snapshot available");
+            error(failure);
+            if (!waitingForCatalog) publishToEditor(base.snapshot(), base.path());
+          }
           busy(false);
-          progress.setProgress(1);
+          if (failure != null) progress.setProgress(0);
         }));
   }
 
-  private RuntimeData.Snapshot retainPreviewScope(final ModpackFingerprint fingerprint, final Path previousFile,
+  private RuntimeData.Snapshot retainPreviewScope(final ModpackDefinition selected,
+                                                  final ModpackFingerprint fingerprint, final Path previousFile,
                                                   final RuntimeData.Snapshot previous, final RuntimeData.Snapshot next) {
     final var notes = new ArrayList<String>(next.diagnostics());
-    notes.removeIf(note -> note.startsWith(RuntimeData.PREVIEW_SCOPE) || note.startsWith(SnapshotLifecycle.PREVIOUS_PREVIEW_FINGERPRINT));
+    notes.removeIf(note -> note.startsWith(RuntimeData.PREVIEW_SCOPE) || note.startsWith(SnapshotLifecycle.PREVIOUS_PREVIEW_FINGERPRINT)
+        || SnapshotRenderIdentity.isIdentityNote(note));
+    if (selected != null && !next.gregTechOnly()) {
+      try {
+        final var identity = SnapshotRenderIdentity.calculate(selected, next);
+        notes.add(SnapshotRenderIdentity.NOTE + identity);
+        if (previous != null && previous.environment().companionVersion().equals(next.environment().companionVersion())) {
+          final var alias = SnapshotRenderIdentity.verifiedLegacyAlias(selected, previous, identity);
+          alias.ifPresent(value -> notes.add(SnapshotRenderIdentity.LEGACY_ALIAS + value));
+          if (alias.isEmpty()) {
+            SnapshotRenderIdentity.from(previous).ifPresent(old -> {
+              if (!old.equals(identity)) notes.add(SnapshotRenderIdentity.STALE_SCOPE + old);
+              else previous.diagnostics().stream()
+                  .filter(note -> note.startsWith(SnapshotRenderIdentity.STALE_SCOPE))
+                  .findFirst().ifPresent(notes::add);
+            });
+          }
+        }
+      } catch (IOException unavailable) {
+        notes.add("Content-based preview reuse is unavailable: " + unavailable.getMessage());
+      }
+    }
     if (fingerprint != null && previous != null && Objects.equals(previousFile, store.database(fingerprint))) {
       notes.add(RuntimeData.PREVIEW_SCOPE + previous.previewScopeId());
       previous.diagnostics().stream().filter(note -> note.startsWith(SnapshotLifecycle.PREVIOUS_PREVIEW_FINGERPRINT))
@@ -1057,7 +1139,7 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         }, storage).thenCompose(key -> {
           if (pack != selected) return CompletableFuture.failedFuture(new CancellationException("Project changed"));
           return connection.refreshGregTech(store.database(key).equals(path) ? previous : null, stage -> showProgress(selected, stage))
-              .thenApplyAsync(data -> saveCollected(selected, key, retainPreviewScope(key, path, previous, data), handshake), storage);
+              .thenApplyAsync(data -> saveCollected(selected, key, retainPreviewScope(selected, key, path, previous, data), handshake), storage);
         })
         .whenComplete((result, failure) -> Platform.runLater(() -> {
           if (closed || pack != selected) return;
@@ -1070,9 +1152,45 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   }
 
   private void showProgress(final ModpackDefinition selected, final String stage) {
+    final var update = dev.recipeeditor.companionprotocol.ViewerProgress.Update.parse(stage);
+    final var display = new StringBuilder(update.stage());
+    if (update.fps() >= 0) {
+      display.append(" · ").append(update.fps()).append(" FPS");
+      final long seconds = update.secondsRemaining();
+      if (seconds >= 0) {
+        display.append(" · estimated capture time remaining ");
+        if (seconds >= 60) display.append(seconds / 60).append(" min ");
+        display.append(seconds % 60).append(" s");
+      }
+      if (update.fps() < 10) {
+        display.append("\nLow client FPS can delay collection. Keep the game visible, use client performance mods, or wait for collection to finish.");
+      }
+    }
     Platform.runLater(() -> {
-      if (!closed && pack == selected) status.setText(stage);
+      if (!closed && pack == selected) status.setText(display.toString());
     });
+  }
+
+  private void showCollectionStage(final ModpackDefinition selected, final String stage) {
+    Platform.runLater(() -> {
+      if (!closed && pack == selected) collectionStage.setText(stage);
+    });
+  }
+
+  private void collectionLog(final String stage, final long started) {
+    if (started != 0) org.slf4j.LoggerFactory.getLogger(RuntimeIntegrationView.class).info("Collect All: {} in {} ms",
+        stage, java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+  }
+
+  static long usedHeap() {
+    return java.lang.management.ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed();
+  }
+
+  static void logHeap(final String stage, final long before) {
+    final var heap = java.lang.management.ManagementFactory.getMemoryMXBean().getHeapMemoryUsage();
+    org.slf4j.LoggerFactory.getLogger(RuntimeIntegrationView.class)
+        .info("Runtime Desktop heap: stage={} beforeBytes={} usedBytes={} deltaBytes={} committedBytes={} maxBytes={} headroomBytes={}",
+            stage, before, heap.getUsed(), heap.getUsed() - before, heap.getCommitted(), heap.getMax(), heap.getMax() - heap.getUsed());
   }
 
   Optional<RuntimeData.Snapshot> gregTechSnapshot() {
@@ -1112,8 +1230,16 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
 
   private Map.Entry<RuntimeData.Snapshot, Path> saveCollected(final ModpackDefinition selected,
       final ModpackFingerprint before, final RuntimeData.Snapshot data, final CompanionHandshake handshake) {
+    return saveCollected(selected, before, data, null, handshake);
+  }
+
+  private Map.Entry<RuntimeData.Snapshot, Path> saveCollected(final ModpackDefinition selected,
+      final ModpackFingerprint before, final RuntimeData.Snapshot data, final RuntimeData.Snapshot base,
+      final CompanionHandshake handshake) {
     try {
-      if (selected != null) return Map.entry(data, lifecycle.publish(selected, before, data, handshake.protocol(), handshake.build()));
+      if (selected != null) return Map.entry(data, base == null
+          ? lifecycle.publish(selected, before, data, handshake.protocol(), handshake.build())
+          : lifecycle.publishViewer(selected, before, base, data, handshake.protocol(), handshake.build()));
       final var path = ApplicationDirectories.current().snapshots().resolve(data.snapshotId() + ".mresnapshot");
       snapshots.save(path, data);
       return Map.entry(data, path);
@@ -1123,38 +1249,43 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
   }
 
   private void accept(final RuntimeData.Snapshot data, final Path file, final boolean cached) {
+    accept(data, file, cached, true);
+  }
+
+  private void accept(final RuntimeData.Snapshot data, final Path file, final boolean cached, final boolean mountEditor) {
     recipeTypes.createWith(null);
     recipeTypes.show(List.of());
-    CompletableFuture.supplyAsync(() -> {
-      try {
-        if (file.getFileName().toString().equals("snapshot.db")) {
-          final var key = new ModpackFingerprint(file.getParent().getFileName().toString());
-          return store.recipeTypes(key, data);
+    if (mountEditor) {
+      CompletableFuture.supplyAsync(() -> {
+        try {
+          if (file.getFileName().toString().equals("snapshot.db")) {
+            final var key = new ModpackFingerprint(file.getParent().getFileName().toString());
+            return store.recipeTypes(key, data);
+          }
+          return new RecipeTypeRegistry().discover(data);
+        } catch (IOException failure) {
+          throw new CompletionException(failure);
         }
-        return new RecipeTypeRegistry().discover(data);
-      } catch (IOException failure) {
-        throw new CompletionException(failure);
-      }
-    }, storage).whenComplete((types, failure) -> Platform.runLater(() -> {
-      if (closed || snapshot != data) return;
-      if (failure == null) recipeTypes.show(types);
-      else addDiagnostic("Recipe type catalog: " + failure.getCause().getMessage());
-    }));
+      }, storage).whenComplete((types, failure) -> Platform.runLater(() -> {
+        if (closed || snapshot != data) return;
+        if (failure == null) recipeTypes.show(types);
+        else addDiagnostic("Recipe type catalog: " + failure.getCause().getMessage());
+      }));
+    }
     final boolean legacyGt = data.mods().stream().anyMatch(mod -> mod.id().equals("gtceu"))
         && data.registries().stream().noneMatch(row -> "GTCEU".equals(row.metadata().get("gt.registry")));
     snapshot = data;
     snapshotFile = file;
     updateViewerAvailability();
     viewerCoverage.getItems().clear();
-    viewerCoverageSummary.setText("Counting recipes with linked viewer slots…");
-    CompletableFuture.supplyAsync(() -> RecipeViewerCoverage.count(data), storage).thenAccept(rows -> Platform.runLater(() -> {
-      if (closed || snapshot != data) return;
-      viewerCoverage.getItems().setAll(rows);
-      viewerCoverageSummary.setText(rows.stream().filter(row -> row.emi() == 0 && row.jei() == 0).count()
-          + " of " + rows.size() + " types have no viewer coverage · "
-          + rows.stream().mapToInt(RecipeViewerCoverage.Row::missing).sum() + " of " + data.recipes().size()
-          + " recipes have no linked slots");
-    }));
+    viewerCoverageSummary.setText(mountEditor ? "Counting recipes with linked viewer slots…" : "Collecting recipe viewer slots…");
+    if (mountEditor) {
+      CompletableFuture.supplyAsync(() -> RecipeViewerCoverage.count(data), storage).thenAccept(rows -> Platform.runLater(() -> {
+        if (closed || snapshot != data) return;
+        viewerCoverage.getItems().setAll(rows);
+        viewerCoverageSummary.setText(RecipeViewerCoverage.summarize(rows, data.recipes().size()));
+      }));
+    }
     snapshotStatus.setText(data.viewerCollectionFailure().map(reason -> "Snapshot: PARTIALLY_COLLECTED - " + reason)
         .orElse("Snapshot: COLLECTED - " + file));
     status.setText(connection.status() + " — snapshot captured at " + data.environment().collectedAt()
@@ -1163,14 +1294,37 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     counts.setText("Items: " + count(RuntimeData.Kind.ITEM) + "   Blocks: " + count(RuntimeData.Kind.BLOCK) + "   Fluids: " + count(RuntimeData.Kind.FLUID) + "   Recipe types: " + count(RuntimeData.Kind.RECIPE_TYPE) + "   Serializers: " + count(RuntimeData.Kind.RECIPE_SERIALIZER) + "   Tags: " + data.tags().size() + "   Recipes: " + data.recipes().size());
     lastSync.setText((cached ? "Cached snapshot collected: " : "Last sync: ") + data.environment().collectedAt());
     registries.getItems().setAll(data.registries());
-    diagnostics.setText(String.join("\n", data.diagnostics()) + "\nSnapshot: " + file + "\nRuntime confidence applies only to this environment/time. Original source JSON is not inferred.");
+    diagnostics.setText(data.diagnostics().stream()
+        .map(note -> note.replaceFirst(" \\(\\d+ without a verified editor projection\\)$", ""))
+        .collect(java.util.stream.Collectors.joining("\n")) + "\nSnapshot: " + file
+        + "\nRuntime confidence applies only to this environment/time. Original source JSON is not inferred.");
     final var excluded = data.recipes().stream().filter(recipe ->
         !dev.recipeeditor.recipeengine.RecipeTypeDefinition.isRecipe(recipe.type())
             || !dev.recipeeditor.recipeengine.RecipeTypeDefinition.isRecipe(recipe.serializer()))
         .map(recipe -> recipe.id() + " · " + recipe.serializer() + " · excluded by the recipe type filter").toList();
     if (!excluded.isEmpty()) addDiagnostics(excluded);
     buttons();
+    if (mountEditor) publishToEditor(data, file);
+  }
+
+  private void publishToEditor(final RuntimeData.Snapshot data, final Path file) {
+    waitingForCatalog = true;
+    if (collectionStarted != 0 && !data.viewerCollectionPending()) collectionStage.setText("4/4 Opening recipe slots");
     apply.accept(data, file);
+  }
+
+  void collectionCatalogResult(final RuntimeData.Snapshot data, final boolean mounted) {
+    if (snapshot != data) return;
+    waitingForCatalog = false;
+    if (collectionStarted != 0 && !data.viewerCollectionPending()) {
+      final var elapsed = java.time.Duration.ofNanos(System.nanoTime() - collectionStarted);
+      collectionStage.setText((mounted ? "Snapshot saved · recipe slots ready" : "Snapshot saved · recipe catalog unavailable")
+          + " · " + elapsed.toMinutes() + " min " + elapsed.toSecondsPart() + " s");
+      collectionLog(mounted ? "Snapshot saved and recipe slots ready" : "Snapshot saved; recipe catalog unavailable", collectionStarted);
+      collectionStarted = 0;
+    }
+    if (!busy) progress.setProgress(mounted ? 1 : 0);
+    if (data.viewerCollectionPending()) Platform.runLater(this::collectPendingViewer);
   }
 
   void enableRecipeCreation(final RuntimeData.Snapshot data, final java.util.function.Consumer<String> create) {
@@ -1203,6 +1357,67 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
       addDiagnostic("Open the matching project and wait for its snapshot to finish merging to browse recipes.");
   }
 
+  private boolean hasOpenedCache() {
+    return snapshotFile != null && snapshotFile.getFileName().toString().equals("snapshot.db")
+        && snapshotFile.getParent() != null && snapshotFile.getParent().getFileName().toString().matches("[0-9a-f]{64}");
+  }
+
+  private void optimizeCache() {
+    if (busy || collecting || !hasOpenedCache()) return;
+    final var key = new ModpackFingerprint(snapshotFile.getParent().getFileName().toString());
+    if (!store.database(key).equals(snapshotFile.toAbsolutePath().normalize())) return;
+    busy(true);
+    progress.setProgress(-1);
+    cacheMaintenance.setText("Estimating reclaimable cache space…");
+    cacheOperation(() -> store.space(key), before -> {
+      final var review = new UiTheme().apply(new Alert(Alert.AlertType.CONFIRMATION,
+          "Current database: " + mib(before.databaseBytes()) + ". Estimated free pages: " + mib(before.reclaimableBytes())
+              + ". Optimization retains " + cacheGenerations.getValue() + " generations, compresses legacy rows and reclaims free pages."
+              + " Allow up to three database copies and 16 MiB of free space.",
+          ButtonType.OK, ButtonType.CANCEL));
+      review.setTitle("Optimize cache");
+      if (review.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) {
+        cacheMaintenance.setText("Cache optimization cancelled.");
+        finishCacheOperation();
+        return;
+      }
+      cacheOperation(() -> {
+        store.optimize(key);
+        return store.space(key);
+      }, after -> {
+        cacheMaintenance.setText("Runtime cache optimized: " + mib(before.databaseBytes()) + " → " + mib(after.databaseBytes()) + ".");
+        finishCacheOperation();
+      });
+    });
+  }
+
+  private <T> void cacheOperation(final java.util.concurrent.Callable<T> operation, final Consumer<T> completed) {
+    CompletableFuture.supplyAsync(() -> {
+      try {
+        return operation.call();
+      } catch (Exception failure) {
+        throw new CompletionException(failure);
+      }
+    }, storage).whenComplete((result, failure) -> Platform.runLater(() -> {
+      if (closed) return;
+      if (failure == null) completed.accept(result);
+      else {
+        cacheMaintenance.setText("Runtime cache optimization failed.");
+        finishCacheOperation();
+        error(failure);
+      }
+    }));
+  }
+
+  private String mib(final long bytes) {
+    return String.format(Locale.ROOT, "%.1f MiB", bytes / (1024.0 * 1024));
+  }
+
+  private void finishCacheOperation() {
+    progress.setProgress(0);
+    busy(false);
+  }
+
   private void busy(final boolean value) {
     busy = value;
     buttons();
@@ -1233,6 +1448,9 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
     cancel.setDisable(s != CompanionConnectionStatus.SYNCHRONIZING);
     load.setDisable(busy);
     offline.setDisable(busy || pack == null);
+    optimizeCache.setDisable(busy || collecting || !hasOpenedCache());
+    keepCacheBackups.setDisable(busy || collecting);
+    cacheGenerations.setDisable(busy || collecting);
     session.setDisable(busy);
   }
 

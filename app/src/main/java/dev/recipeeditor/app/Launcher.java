@@ -12,7 +12,7 @@ public final class Launcher {
   public static void main(final String[] args) {
     final var directories = dev.recipeeditor.core.ApplicationDirectories.current();
     try {
-      directories.create();
+      directories.createRuntimeDirectories();
       System.setProperty("mre.logDirectory", directories.logs().toString());
       System.setProperty("java.io.tmpdir", directories.temporary().toString());
       System.setProperty("javafx.cachedir", directories.cache().resolve("javafx").toString());

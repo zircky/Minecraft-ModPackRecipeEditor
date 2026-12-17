@@ -38,12 +38,13 @@ final class RecipeViewerRoles {
     final var votes = new HashMap<Path, Votes>();
     for (final var recipe : snapshot.recipes()) {
       dev.recipeeditor.core.io.SafeFiles.checkCancelled();
-      final var properties = recipe.properties();
-      if (properties.get(RecipeViewSlots.CAPABILITY) instanceof JsonArray views
-          && properties.get("codecPayload") instanceof JsonObject payload
+      if (recipe.hasProperty(RecipeViewSlots.CAPABILITY)
+          && recipe.property("codecPayload") instanceof JsonObject payload
           && new com.google.gson.JsonPrimitive(recipe.serializer()).equals(payload.get("type"))
-          && !properties.has("runtimeVariants")) {
-        final var witnesses = collect(recipe, payload, inferred.find(payload), views, tags);
+          && !recipe.hasProperty("runtimeVariants")) {
+        final var slots = inferred.find(payload);
+        if (slots.isEmpty() || recipe.viewerRowsJson() == null) continue;
+        final var witnesses = collect(recipe, payload, slots, tags);
         recipes.put(recipe.id(), witnesses);
         witnesses.forEach((path, witness) -> {
           if (witness.problem().isEmpty() || witness.roles().size() > 1)
@@ -60,7 +61,7 @@ final class RecipeViewerRoles {
   }
 
   private static Map<Path, Witness> collect(final RuntimeData.Recipe recipe, final JsonObject payload,
-      final List<InferredRecipeSlots.Slot> slots, final JsonArray views, final Map<Tag, Set<String>> tags) {
+      final List<InferredRecipeSlots.Slot> slots, final Map<Tag, Set<String>> tags) {
     final var witnesses = new HashMap<Path, Witness>();
     final var jsonSlots = new HashMap<Content, List<InferredRecipeSlots.Slot>>();
     for (final var slot : slots) {
@@ -71,17 +72,47 @@ final class RecipeViewerRoles {
         witnesses.put(key(recipe.serializer(), slot), new Witness(Set.of(), Set.of(), unsupported(slot), slot.display().toString()));
       }
     }
+    if (jsonSlots.isEmpty()) return Map.copyOf(witnesses);
+    final RecipeViewSlots[] views;
+    try {
+      views = ProtocolCodec.GSON.fromJson(recipe.viewerRowsJson(), RecipeViewSlots[].class);
+    } catch (RuntimeException malformed) {
+      // Older snapshots could contain a malformed observation beside valid rows.
+      return collectRows(recipe, witnesses, jsonSlots, legacyRows(recipe));
+    }
+    return collectRows(recipe, witnesses, jsonSlots, Arrays.asList(views));
+  }
+
+  private static List<RecipeViewSlots> legacyRows(final RuntimeData.Recipe recipe) {
+    final var rows = new ArrayList<RecipeViewSlots>();
+    if (recipe.property(RecipeViewSlots.CAPABILITY) instanceof JsonArray views) {
+      for (final var element : views) {
+        try {
+          rows.add(ProtocolCodec.GSON.fromJson(element, RecipeViewSlots.class));
+        } catch (RuntimeException malformed) {
+          // Optional viewer rows do not block opening the recipe catalog.
+        }
+      }
+    }
+    return rows;
+  }
+
+  private static Map<Path, Witness> collectRows(final RuntimeData.Recipe recipe, final Map<Path, Witness> witnesses,
+      final Map<Content, List<InferredRecipeSlots.Slot>> jsonSlots, final List<RecipeViewSlots> views) {
+    if (views.stream().filter(Objects::nonNull).filter(view -> recipe.id().equals(view.recipeId()))
+        .anyMatch(view -> view.slots().stream().anyMatch(slot -> slot.role() != RecipeViewSlots.Role.RENDER_ONLY
+            && slot.hasTruncatedVariants()))) {
+      jsonSlots.values().forEach(slots -> slots.forEach(slot -> witnesses.put(key(recipe.serializer(), slot),
+          new Witness(Set.of(), Set.of(), "Recipe viewer truncated its ingredient alternatives", slot.display().toString()))));
+      return Map.copyOf(witnesses);
+    }
     final var matched = new HashMap<Content, EnumSet<Direction>>();
     final var sourceRoles = new HashMap<Content, EnumMap<RecipeViewSlots.Source, EnumSet<Direction>>>();
-    final var seenResources = new HashSet<Content>();
+    final var quantitiesDiffer = new HashSet<Content>();
+    final var expectedResources = new HashMap<Content, List<Content>>();
+    jsonSlots.keySet().forEach(content -> expectedResources.computeIfAbsent(withoutAmount(content), ignored -> new ArrayList<>()).add(content));
     final var ambiguousMultiplicity = new HashSet<Content>();
-    for (final var data : views) {
-      final RecipeViewSlots row;
-      try {
-        row = ProtocolCodec.GSON.fromJson(data, RecipeViewSlots.class);
-      } catch (RuntimeException invalid) {
-        continue; // An optional view must never prevent opening a snapshot.
-      }
+    for (final var row : views) {
       if (row == null || !row.recipeId().equals(recipe.id())) continue;
       final var viewerSlots = new HashMap<Content, List<Direction>>();
       for (final var slot : row.slots()) {
@@ -94,7 +125,10 @@ final class RecipeViewerRoles {
         if (role != null) viewerSlots.computeIfAbsent(new Content(slot.kind().name(), Set.copyOf(slot.variants())),
             ignored -> new ArrayList<>()).add(role);
       }
-      viewerSlots.keySet().forEach(content -> seenResources.add(withoutAmount(content)));
+      viewerSlots.keySet().forEach(content -> {
+        final var comparable = expectedResources.get(withoutAmount(content));
+        if (comparable != null) quantitiesDiffer.addAll(comparable);
+      });
       jsonSlots.forEach((content, matches) -> {
         final var roles = viewerSlots.getOrDefault(content, List.of());
         if (roles.isEmpty()) return;
@@ -112,7 +146,7 @@ final class RecipeViewerRoles {
       if (roles.size() > 1) reason = "Resource occurs in several recipe viewer roles: " + sourceRoles.get(content);
       else if (roles.size() == 1 && !ambiguousMultiplicity.contains(content)) reason = "";
       else if (ambiguousMultiplicity.contains(content)) reason = "Repeated value cannot be assigned to every JSON path";
-      else if (seenResources.contains(withoutAmount(content))) reason = "Recipe viewer quantity differs";
+      else if (quantitiesDiffer.contains(content)) reason = "Recipe viewer quantity differs";
       else reason = "Recipe viewer did not expose the same resource or complete alternatives";
       final var shared = EnumSet.noneOf(Direction.class);
       if (!ambiguousMultiplicity.contains(content)) {
@@ -174,7 +208,7 @@ final class RecipeViewerRoles {
         || display.has("nbtSnbt") || display.has("count") && slot.amountKey().isEmpty()
         || display.has("amount") && slot.amountKey().isEmpty()) return null;
     final String id = slot.reference().toString();
-    final var variants = slot.referenceKey().equals("tag")
+    final var variants = slot.isTag()
         ? tags.getOrDefault(new Tag(RuntimeData.Kind.valueOf(slot.kind().name()), id), Set.of())
         : Set.of(id);
     if (variants.isEmpty() || variants.size() > RecipeViewSlots.MAX_VARIANTS) return null;

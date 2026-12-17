@@ -47,6 +47,7 @@ public final class MainWindow {
   private final ProjectPersistence persistence;
   private final java.util.function.BiFunction<DiscoveryResult, RecipeFormatAdapter, RecipeEditorService> editorFactory;
   private final EditorTasks editorTasks = new EditorTasks();
+  private final RuntimeRecipeCatalog runtimeCatalog = new RuntimeRecipeCatalog();
   private final Button openProjectButton = new Button("Open Project"), saveProjectButton = new Button("Save Project");
   private final RecipeExportService exports;
   private final java.util.function.Consumer<Path> openDirectory;
@@ -59,7 +60,8 @@ public final class MainWindow {
   private boolean projectSaving;
   private boolean runtimePreparing;
 
-  private record AppliedRuntime(RecipeEditorService editor, String snapshot, long generation, Path file) {
+  private record AppliedRuntime(RecipeEditorService editor, String snapshot, long generation, Path file,
+                                List<dev.recipeeditor.companionprotocol.RuntimeData.Recipe> recipes) {
   }
 
   private AppliedRuntime appliedRuntime;
@@ -607,6 +609,7 @@ public final class MainWindow {
       case ITEM -> NavigationSection.ITEMS;
       case BLOCK -> NavigationSection.ITEMS;
       case FLUID -> NavigationSection.FLUIDS;
+      case CHEMICAL -> NavigationSection.RECIPES;
     });
     resources.showResource(form.kind(), form.resourceId());
   }
@@ -751,26 +754,32 @@ public final class MainWindow {
   private void applyRuntime(final RuntimeData.Snapshot snapshot, final Path file) {
     if (busy || projectSaving) {
       runtime.addDiagnostic("Snapshot saved. A project operation is active; open this snapshot again after it finishes to merge.");
+      runtime.collectionCatalogResult(snapshot, false);
       return;
     }
     if (imported == null || editor == null || discovered == null) {
       runtime.addDiagnostic("Snapshot retained. Import/open its matching Minecraft instance before merging with a project.");
+      runtime.collectionCatalogResult(snapshot, false);
       return;
     }
     if (recipes != null && !recipes.allowLeaveDraft()) {
       runtime.addDiagnostic("Snapshot retained. Finish the open draft before applying it to the project.");
+      runtime.collectionCatalogResult(snapshot, false);
       return;
     }
     final var pack = imported.modpack();
     final var source = discovered;
     final var current = editor;
-    final var identity = new AppliedRuntime(current, snapshot.snapshotId(), snapshot.environment().generation(), file.toAbsolutePath().normalize());
+    final var identity = new AppliedRuntime(current, snapshot.snapshotId(), snapshot.environment().generation(),
+        file.toAbsolutePath().normalize(), snapshot.recipes());
     final var performance = org.slf4j.LoggerFactory.getLogger("dev.recipeeditor.performance.Recipes");
     if (identity.equals(appliedRuntime)) {
       performance.debug("Runtime recipe catalog cache hit: snapshot={}", snapshot.snapshotId());
+      runtime.collectionCatalogResult(snapshot, true);
       return;
     }
     final long preparationStarted = System.nanoTime();
+    final long heapBeforeCatalog = RuntimeIntegrationView.usedHeap();
     runtimePreparing = true;
     recipes.runtimePreparing(true);
     final long request = generation;
@@ -799,7 +808,7 @@ public final class MainWindow {
           registry.diagnostics().stream().filter(message -> message.startsWith("STATIC_UNCONFIRMED")).count(), source.installedMods().filterIds());
       final var recipes = new RecipeMergeService().merge(current.originals(), snapshot);
       final long normalizationStarted = System.nanoTime();
-      final var catalog = new RuntimeRecipeCatalog().prepare(recipes, snapshot, registry.runtimeTags(), current.validator(),
+      final var catalog = runtimeCatalog.prepare(recipes, snapshot, registry.runtimeTags(), current.validator(),
           dev.recipeeditor.integrations.api.IntegrationContext.from(pack), current.persistentSnapshot(), current.authoringBases(),
           exportEvidence(projectFile));
       performance.debug("Runtime recipe normalization and indexing: recipes={}, elapsedMs={}", snapshot.recipes().size(),
@@ -836,6 +845,8 @@ public final class MainWindow {
       recipes.dynamicValidation((id, raw) -> runtime.validateRecipe(snapshot, id, raw), runtime::recipeValidationAvailable,
           merged.validationFingerprint());
       recipes.runtime(merged.catalog(), unified, merged.machines(), merged.names());
+      RuntimeIntegrationView.logHeap("catalog mounted", heapBeforeCatalog);
+      runtime.collectionCatalogResult(snapshot, true);
       performance.info("Runtime recipe catalog mounted: recipes={}, preparationMs={}", snapshot.recipes().size(),
           java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - preparationStarted));
       runtime.addDiagnostic(new ResourceBrowserViewModel(unified.registry()).modAudit(unified.installedMods()));
@@ -855,6 +866,7 @@ public final class MainWindow {
       setBusy(false);
       if (recipes != null) recipes.runtimePreparing(false);
       runtime.addDiagnostic("Merge blocked: " + rootMessage(failure) + ". Snapshot remains available in Runtime.");
+      runtime.collectionCatalogResult(snapshot, false);
     });
   }
 
@@ -948,6 +960,7 @@ public final class MainWindow {
         final var wizard = new ExportWizard(stage, exports, pack, current.authoringBases(), saved, file, blocked,
             (ExportWorkspace) loaded[1], selected == null ? Set.of() : Set.of(selected.id()), format, copies, openDirectory, inputs.getValue());
         wizard.unverifiedValidation(runtime::recipeValidationAvailable, runtime::validateRecipeForExport);
+        runtime.gregTechSnapshot().ifPresent(snapshot -> wizard.generatedRecipeWarnings(snapshot.recipes()));
         wizard.runtimeVerification(() -> runtime.collectForExportVerification(pack.gameDirectory()));
         wizard.sourceConflicts(current.conflicts(), id -> {
           if (recipes != null && recipes.reviewConflict(id, stage)) openExport(selected, format);

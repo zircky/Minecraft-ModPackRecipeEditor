@@ -43,7 +43,7 @@ final class DynamicRecipeSchemas {
       if (!observed.adapter().equals("generic") || examples.containsKey(serializer)
           || serializer.startsWith("gtceu:") || !RecipeTypeDefinition.isRecipe(serializer)
           || ModdedRecipeSchema.declared(serializer)) continue;
-      final var candidate = observed.properties().get("datapackLayoutCandidate");
+      final var candidate = observed.property("datapackLayoutCandidate");
       if (candidate instanceof JsonObject json && new JsonPrimitive(serializer).equals(json.get("type")))
         examples.put(serializer, new Example(observed.id(), json.toString(), false, ""));
     }

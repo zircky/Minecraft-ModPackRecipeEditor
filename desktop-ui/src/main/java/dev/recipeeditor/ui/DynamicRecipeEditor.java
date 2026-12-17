@@ -34,6 +34,14 @@ import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 
 final class DynamicRecipeEditor {
+  static boolean hasEditableFields(final JsonObject root) {
+    return root.keySet().stream().anyMatch(DynamicRecipeEditor::recipeField);
+  }
+
+  private static boolean recipeField(final String name) {
+    return !name.equals("type") && !name.equals("neoforge:conditions") && !name.equals("forge:conditions");
+  }
+
   private record Field(String key, int index) {
     JsonElement get(final JsonElement node) {
       return key == null ? node.getAsJsonArray().get(index) : node.getAsJsonObject().get(key);
@@ -104,6 +112,8 @@ final class DynamicRecipeEditor {
               if (!liveValidation) slot.describeTooltip("", "\nNo matching saved successful check. Verify in Minecraft.");
               return;
             }
+            if (structureOnly(serializer, target))
+              slot.describeTooltip("", "\n" + structureOnlyMessage(language));
             slot.editable(() -> pickInferredResource(slot, target, discovery, language, allowed,
                 SlotCapabilityChecks.quantityLimit(recipe.rawJson(), target, discovery), editSlot), null);
           };
@@ -115,10 +125,23 @@ final class DynamicRecipeEditor {
     });
     if (!roleActions.getChildren().isEmpty()) content.getChildren().add(roleActions);
     root.entrySet().stream().filter(entry -> !entry.getKey().equals("type")).forEach(entry ->
-        content.getChildren().add((serializer.equals("gtceu:crafting_shaped_strict") || readOnlyFields.contains(entry.getKey()))
+        content.getChildren().add((!recipeField(entry.getKey()) || serializer.equals("gtceu:crafting_shaped_strict")
+            || readOnlyFields.contains(entry.getKey()))
             ? readOnlyField(entry.getKey() + " · read-only selector", entry.getValue())
             : field(entry.getKey(), entry.getValue(), List.of(new Field(entry.getKey(), -1)), discovery, language, edit)));
     return content;
+  }
+
+  static boolean structureOnly(final String serializer, final InferredRecipeSlots.Slot slot) {
+    return slot.isTag() && (serializer.equals("immersiveengineering:generator_fuel") && slot.pointer().equals("/fluidTag")
+        || serializer.equals("immersiveengineering:mineral_mix") && (slot.pointer().startsWith("/ores/")
+            || slot.pointer().startsWith("/spoils/")));
+  }
+
+  static String structureOnlyMessage(final String language) {
+    return "ru_ru".equalsIgnoreCase(language)
+        ? "Проверено только по структуре. Сериализатор принимает отсутствующие теги."
+        : "Checked for structure only. The serializer accepts unresolved tags.";
   }
 
   private Optional<dev.recipeeditor.recipeengine.RecipeMachineLayout.Direction> confirmRole(final Button owner,
@@ -274,14 +297,16 @@ final class DynamicRecipeEditor {
                                     final java.util.function.BiConsumer<InferredRecipeSlots.Slot, UnaryOperator<String>> edit) {
     if (owner.getScene() == null) return;
     final var labels = java.util.Map.of("Replace resource", SlotCapabilityChecks.Action.REPLACE,
-        "Change quantity", SlotCapabilityChecks.Action.QUANTITY, "Use item tag", SlotCapabilityChecks.Action.ITEM_TO_TAG);
+        "Change quantity", SlotCapabilityChecks.Action.QUANTITY,
+        target.kind() == dev.recipeeditor.recipeengine.RecipeMachineLayout.SlotKind.CHEMICAL ? "Use chemical tag" : "Use item tag",
+        SlotCapabilityChecks.Action.ITEM_TO_TAG);
     final var available = labels.keySet().stream().filter(label -> allowed.contains(labels.get(label))).sorted().toList();
     final var window = owner.getScene().getWindow();
     final var operation = available.size() == 1 ? Optional.of(available.getFirst()) : chooseOperation(window, available);
     if (operation.isEmpty()) return;
     final var action = labels.get(operation.get());
     final var kind = ResourceKind.valueOf(target.kind().name());
-    final boolean tag = target.referenceKey().equals("tag");
+    final boolean tag = target.isTag();
     if (action == SlotCapabilityChecks.Action.QUANTITY) {
       final var dialog = new javafx.scene.control.TextInputDialog(Integer.toString(target.amount()));
       dialog.initOwner(window);

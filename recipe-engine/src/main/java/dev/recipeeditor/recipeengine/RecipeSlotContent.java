@@ -50,10 +50,10 @@ public record RecipeSlotContent(Kind kind, ResourceLocation id, long amount, Lis
         return new RecipeSlotContent(Kind.ITEM, ResourceLocation.parse(node.path("id").asText()),
             count, List.of(), RecipeSlotState.FILLED, nbt(node), components(node));
       }
+      return read(node, 0);
     } catch (Exception invalid) {
       return new RecipeSlotContent(Kind.UNKNOWN, null, 0, List.of(), RecipeSlotState.INVALID);
     }
-    return parse(json);
   }
 
   private static String components(final com.fasterxml.jackson.databind.JsonNode node) {

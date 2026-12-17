@@ -81,6 +81,7 @@ public final class RegistryMergeService {
         case ITEM -> "items";
         case BLOCK -> "blocks";
         case FLUID -> "fluids";
+        case CHEMICAL -> "chemical";
       };
       final var id = ResourceLocation.parse(tag.id());
       final var source = new ResourceSource(SourceType.RUNTIME, List.of(), snapshotFile, "data/" + id.namespace() + "/tags/" + folder + "/" + id.path() + ".json", "Resolved runtime tag @ " + snapshot.environment().collectedAt());
@@ -125,6 +126,7 @@ public final class RegistryMergeService {
       case ITEM -> ResourceKind.ITEM;
       case BLOCK -> ResourceKind.BLOCK;
       case FLUID -> ResourceKind.FLUID;
+      case CHEMICAL -> ResourceKind.CHEMICAL;
       default -> null;
     };
   }

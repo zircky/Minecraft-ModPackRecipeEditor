@@ -151,9 +151,9 @@ public final class InventoryPreviewProvider implements AutoCloseable {
   private static final String SURFACE_ROCK_CLASS = "com.gregtechceu.gtceu.api.item.SurfaceRockBlockItem";
   private static final Set<String> EMPTY_MINECRAFT_ITEMS = Set.of("air", "cave_air", "void_air");
 
-  private record SnapshotScope(RegistryIndex registry, String key, String previousKey, String foilKey, String rockKey, String batchKey, String legacyKey,
+  private record SnapshotScope(RegistryIndex registry, String key, String verifiedContentKey, String staleContentKey, String installationKey, String previousKey, String foilKey, String rockKey, String batchKey, String legacyKey,
                                String revision, String loader, String sessionId, Path instance,
-                               Set<ResourceLocation> emptyItems) {
+                               Set<ResourceLocation> emptyItems, java.util.concurrent.atomic.AtomicReference<Boolean> compatibleLegacy) {
   }
 
   private record CachedPreview(PersistentItemPreviews.Entry entry, int resolution) {
@@ -199,11 +199,22 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     final var environment = data.environment();
     final String prefix = environment.minecraftVersion() + "|" + fingerprint + "|";
     final String revision = rendererRevision(environment.loader(), environment.companionVersion());
-    snapshot = new SnapshotScope(registry, prefix + revision, prefix + FIRST_NATIVE_REVISION, prefix + FOIL_BUFFER_REVISION,
+    final String installationKey = prefix + revision;
+    final String key = dev.recipeeditor.companionclient.SnapshotRenderIdentity.from(data)
+        .map(hash -> "inventory-content|" + hash + "|" + revision).orElse(installationKey);
+    final String verifiedContentKey = contentNote(data, dev.recipeeditor.companionclient.SnapshotRenderIdentity.LEGACY_ALIAS, revision);
+    final String staleContentKey = contentNote(data, dev.recipeeditor.companionclient.SnapshotRenderIdentity.STALE_SCOPE, revision);
+    snapshot = new SnapshotScope(registry, key, verifiedContentKey, staleContentKey, installationKey, prefix + FIRST_NATIVE_REVISION, prefix + FOIL_BUFFER_REVISION,
         prefix + SURFACE_ROCK_REVISION, prefix + BATCHED_GUI_REVISION, prefix + data.previewScopeId() + "|" + FIRST_NATIVE_REVISION, revision, environment.loader(),
         environment.sessionId(), Path.of(environment.sourceInstance()).toAbsolutePath().normalize(),
-        java.util.concurrent.ConcurrentHashMap.newKeySet());
+        java.util.concurrent.ConcurrentHashMap.newKeySet(), new java.util.concurrent.atomic.AtomicReference<>());
     notifyViews();
+  }
+
+  private String contentNote(final RuntimeData.Snapshot data, final String prefix, final String revision) {
+    return data.diagnostics().stream().filter(note -> note.startsWith(prefix))
+        .map(note -> note.substring(prefix.length())).filter(hash -> hash.matches("[a-f0-9]{64}"))
+        .map(hash -> "inventory-content|" + hash + "|" + revision).findFirst().orElse("");
   }
 
   private String rendererRevision(final String loader, final String version) {
@@ -289,7 +300,42 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     final var stable = disk.read(scope.key(), key, request.size(), null);
     if (stable.status() == PersistentItemPreviews.Status.READY
         || stable.status() == PersistentItemPreviews.Status.NOT_RENDERABLE) return stable;
-    final boolean revised = !scope.key().equals(scope.previousKey());
+    if (!scope.verifiedContentKey().isEmpty()) {
+      final var verified = disk.read(scope.verifiedContentKey(), key, request.size(), null);
+      if (verified.status() == PersistentItemPreviews.Status.READY) return verified;
+      if (stable.status() == PersistentItemPreviews.Status.NOT_COLLECTED
+          && verified.diagnostic().equals(PersistentItemPreviews.ENDER_IO_EMPTY_MODEL)) return verified;
+    }
+    if (!scope.staleContentKey().isEmpty() && disk.read(scope.staleContentKey(), key, request.size(), null).status()
+        == PersistentItemPreviews.Status.READY)
+      return new PersistentItemPreviews.Entry(PersistentItemPreviews.Status.STALE, null, "Render assets changed");
+    if (!scope.key().equals(scope.installationKey())) {
+      Boolean compatible = scope.compatibleLegacy().get();
+      if (compatible == null) {
+        synchronized (scope.compatibleLegacy()) {
+          compatible = scope.compatibleLegacy().get();
+          if (compatible == null) {
+            compatible = disk.claimLegacyScope(scope.installationKey(), scope.key());
+            scope.compatibleLegacy().set(compatible);
+          }
+        }
+      }
+      final var exact = disk.read(scope.installationKey(), key, request.size(), null);
+      if (!compatible) {
+        return exact.status() == PersistentItemPreviews.Status.READY
+            ? new PersistentItemPreviews.Entry(PersistentItemPreviews.Status.STALE, null, "Render inputs changed") : stable;
+      }
+      if (exact.status() == PersistentItemPreviews.Status.READY) {
+        try {
+          disk.migrate(scope.key(), key, request.size(), exact);
+        } catch (IOException failure) {
+          logger.debug("Content preview promotion failed for {}", request.resourceId(), failure);
+        }
+        return exact;
+      }
+      if (exact.status() == PersistentItemPreviews.Status.NOT_RENDERABLE) return exact;
+    }
+    final boolean revised = !scope.installationKey().equals(scope.previousKey());
     final boolean opaque = scope.revision().equals(OPAQUE_COVERAGE_REVISION);
     if (opaque) {
       if (scope.registry().find(ResourceLocation.parse(request.resourceId())).stream()
@@ -722,7 +768,7 @@ public final class InventoryPreviewProvider implements AutoCloseable {
                                    int corrupted,
                                    int stale, int unsupported, int temporary, int localized, int processed,
                                    Map<String, Coverage> breakdown,
-                                   int fluidTargets, int fluidReady, int notRenderable, int incompatible) {
+                                   int fluidTargets, int fluidReady, int notRenderable, int incompatible, int contentCached) {
   }
 
   public record Coverage(int total, int ready, int missing, int failed, int unsupported) {
@@ -795,8 +841,15 @@ public final class InventoryPreviewProvider implements AutoCloseable {
     final var queue = new ArrayList<CollectionTarget>();
     for (final var item : items) {
       if (cancelled.getAsBoolean() || scope != snapshot) return coverage.report(0);
-      final var stored = readAvailable(scope, item).entry();
+      final var cachedPreview = readAvailable(scope, item);
+      final var stored = cachedPreview.entry();
       final var state = stored.status();
+      if (!scope.key().equals(scope.installationKey())) {
+        final var representation = new ItemPreviewRequest(item.resourceId(), cachedPreview.resolution(), item.variant(), item.nbt());
+        final String representationKey = diskKey(representation);
+        if (disk.belongsTo(stored, scope.key(), representationKey) || !scope.verifiedContentKey().isEmpty()
+            && disk.belongsTo(stored, scope.verifiedContentKey(), representationKey)) coverage.contentCached();
+      }
       if (state == PersistentItemPreviews.Status.NOT_RENDERABLE) rememberEmpty(scope, item);
       final boolean localized = stored.localizedName() != null;
       coverage.record(item, state, localized, 1);
@@ -988,7 +1041,8 @@ public final class InventoryPreviewProvider implements AutoCloseable {
       case MISSING ->
           state == PersistentItemPreviews.Status.NOT_COLLECTED || state == PersistentItemPreviews.Status.STALE
               || state == PersistentItemPreviews.Status.CORRUPTED || state == PersistentItemPreviews.Status.TEMPORARILY_UNAVAILABLE;
-      case FAILED -> state == PersistentItemPreviews.Status.FAILED;
+      case FAILED -> state == PersistentItemPreviews.Status.FAILED
+          || stored.diagnostic().equals(PersistentItemPreviews.ENDER_IO_EMPTY_MODEL);
       case INCOMPATIBLE ->
           state == PersistentItemPreviews.Status.STALE || state == PersistentItemPreviews.Status.CORRUPTED
               || state == PersistentItemPreviews.Status.INCOMPATIBLE;

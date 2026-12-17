@@ -23,7 +23,7 @@ public final class TagIndex {
   public TagIndex(final List<ResourceDocument> documents, final ResourceLayout layout) {
     final var parsed = new ArrayList<TagDefinition>();
     final var reader = new ResourceJsonReader();
-    final String kinds = layout.recipesDirectory().equals("recipe") ? "item|block|fluid" : "items|blocks|fluids";
+    final String kinds = layout.recipesDirectory().equals("recipe") ? "item|block|fluid|chemical" : "items|blocks|fluids|chemical";
     final var tagPath = java.util.regex.Pattern.compile("data/[^/]+/tags/(" + kinds + ")/.+\\.json");
     for (final var document : layout.usesDatapacks() ? documents : List.<ResourceDocument>of()) {
       dev.recipeeditor.core.io.SafeFiles.checkCancelled();
@@ -34,6 +34,7 @@ public final class TagIndex {
         final var kind = switch (parts[3]) {
           case "item", "items" -> ResourceKind.ITEM;
           case "block", "blocks" -> ResourceKind.BLOCK;
+          case "chemical" -> ResourceKind.CHEMICAL;
           default -> ResourceKind.FLUID;
         };
         final var id = new ResourceLocation(parts[1], parts[4].substring(0, parts[4].length() - 5));

@@ -102,6 +102,16 @@ public final class SnapshotLifecycle {
 
   public Path publish(final ModpackDefinition pack, final ModpackFingerprint before, final Snapshot snapshot,
                       final int protocol, final String build) throws IOException {
+    return publish(pack, before, snapshot, null, protocol, build);
+  }
+
+  public Path publishViewer(final ModpackDefinition pack, final ModpackFingerprint before, final Snapshot base,
+                            final Snapshot snapshot, final int protocol, final String build) throws IOException {
+    return publish(pack, before, snapshot, base, protocol, build);
+  }
+
+  private Path publish(final ModpackDefinition pack, final ModpackFingerprint before, final Snapshot snapshot,
+                       final Snapshot base, final int protocol, final String build) throws IOException {
     verifyEnvironment(pack, snapshot);
     final var runtime = snapshot.mods().stream().filter(mod -> mod.id().equals("mre_companion")).findFirst();
     if (runtime.isPresent() || !build.isBlank() || pack.mods().stream().anyMatch(mod -> mod.metadata().id().equals("mre_companion")))
@@ -113,7 +123,8 @@ public final class SnapshotLifecycle {
     }
     logger.info("Environment verification completed; snapshot schema {}", snapshot.schemaVersion());
     try {
-      store.save(before, snapshot);
+      if (base == null) store.save(before, snapshot);
+      else store.saveViewer(before, base, snapshot);
     } catch (SqliteSnapshotStore.IncompatibleSchema invalid) {
       throw invalid;
     } catch (IOException failure) {

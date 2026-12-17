@@ -37,7 +37,7 @@ final class RoleConfirmationReview {
       if (!key.serializer().equals(recipe.serializer())) continue;
       final var slots = new ArrayList<Example>();
       String mode = "";
-      if (recipe.properties().get("codecPayload") instanceof JsonObject raw) {
+      if (recipe.property("codecPayload") instanceof JsonObject raw) {
         if (raw.has("mode")) {
           mode = "mode " + raw.get("mode");
           modes.add(mode);

@@ -18,7 +18,12 @@ public interface SnapshotProvider {
 
   CompletableFuture<RuntimeData.Snapshot> capture(String sessionId, BooleanSupplier cancelled, Consumer<String> progress);
 
-  record RecipeViews(java.util.List<RecipeViewSlots> rows, java.util.List<String> diagnostics) {}
+  record RecipeViews(java.util.List<RecipeViewSlots> rows, java.util.List<String> diagnostics,
+                     java.util.List<String> omissions) {
+    public RecipeViews(final java.util.List<RecipeViewSlots> rows, final java.util.List<String> diagnostics) {
+      this(rows, diagnostics, java.util.List.of());
+    }
+  }
 
   default CompletableFuture<RecipeViews> captureRecipeViews(final RuntimeData.Snapshot snapshot,
       final BooleanSupplier cancelled, final Consumer<String> progress) {
