@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Open the matching item, fluid or chemical picker directly from inferred input and output slots, with the current value and quantity preselected. Use the same interaction from the recipe preview and the draft editor.
+- Apply dynamic field edits on Enter or focus loss. Project role confirmations and revocations are available from a single banner and slot path list.
+- Keep uncertain roles visible without preventing slot edits. Conflicting viewer roles remain read-only with a reason. Compound ingredients and block states open a slot-scoped JSON editor.
+- Validate connected slot changes before applying them. Offline changes are saved as unverified drafts and still require serializer validation before export.
+
 ## 1.21.0-alpha — 2026-12-17
 
 ### Added
