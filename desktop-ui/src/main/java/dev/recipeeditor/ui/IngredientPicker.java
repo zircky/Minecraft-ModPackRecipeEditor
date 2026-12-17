@@ -29,6 +29,31 @@ import java.util.Set;
  */
 public final class IngredientPicker extends Dialog<IngredientPicker.Selection> {
   private final org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(IngredientPicker.class);
+  private final TextField chancePercent = new TextField();
+  private final Label chanceError = new Label();
+
+  void percentage(final SlotChance chance) {
+    if (!chance.known()) return;
+    chancePercent.setId("slot-chance-percent");
+    chancePercent.setText(chance.text());
+    chancePercent.setPrefColumnCount(7);
+    chanceError.getStyleClass().add("error");
+    final var row = new HBox(8, new Label("Chance (%)"), chancePercent, chanceError);
+    row.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+    ((VBox) getDialogPane().getContent()).getChildren().add(row);
+    getDialogPane().lookupButton(ButtonType.OK).addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
+      try {
+        chance.encode(chancePercent.getText());
+        chanceError.setText("");
+      } catch (IllegalArgumentException invalid) {
+        chanceError.setText(invalid.getMessage());
+        event.consume();
+      }
+    });
+  }
+
+  String percentage() { return chancePercent.getText(); }
+
   public record Selection(ResourceLocation id, boolean tag, int amount, String json, GregTechSlotChance chance,
                           GregTechAmountRange range, GregTechComponentMatch components, boolean perTick) {
   }

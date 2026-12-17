@@ -33,5 +33,21 @@ Escape a literal slash as `~1` and a tilde as `~0`.
   integers from 1 to 256 per group.
 * `chanceScale` accepts `fraction`, `percent` or `gtDivide` (hundredths of a percent).
 
-At the first Phase 52B checkpoint only implicit fluids affect rendering. The other
-fields are loaded and validated for the next checkpoint.
+For example, the Vat layout places `left_reagent`, `input` (fluid) and
+`right_reagent` before the arrow, followed by `output`. Groups without layout
+instructions retain their default order. Machine icons fall back to an item with
+the recipe type ID. The result label uses the first output, then the first input,
+then the recipe ID.
+
+For each group the default capacity is the largest observed size for the same
+serializer. A `+` needs a compatible example in the current index. Choosing a
+resource appends one entry or creates the optional field. Blank positions are
+visual only. Right-click to clear a slot when a smaller shape has been observed.
+For Bottling Machine the second input converts `input` to `inputs`. Removing it
+restores the singular form. Connected changes go through serializer validation.
+Offline edits remain unverified.
+
+The picker accepts 0 through 100 percent. For example, 20% writes `0.2` for
+`fraction`, `20` for `percent` and `2000` for `gtDivide`. Without a setting,
+only numeric observations entirely in [0, 1] imply fractions. Other values are
+shown raw with an unknown-scale warning. See the [snapshot distribution](reports/PHASE52B_CHANCE.md).

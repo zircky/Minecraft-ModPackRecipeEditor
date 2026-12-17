@@ -63,8 +63,13 @@ final class Phase52OfflineSlotTest {
     final var examples = List.of("create:crushing/amethyst_block", "immersiveengineering:cokeoven/coke",
         "immersiveengineering:bottling/grindingdisk", "immersiveengineering:crafting/hammercrushing_iron",
         "enderio:fermenting/fluid_hootch_still", "immersiveengineering:mineral/alluvial_sift",
-        "gtceu:assembler/acacia_boat");
-    if (screens != null) ids.addAll(examples);
+        "gtceu:assembler/acacia_boat", "mekanism:chemical_infusing/hydrogen_chloride");
+    if (screens != null) {
+      ids.addAll(examples);
+      final var serializers = archive.recipes().stream().filter(row -> examples.contains(row.id()) && !row.id().startsWith("gtceu:"))
+          .map(RuntimeData.Recipe::serializer).collect(java.util.stream.Collectors.toSet());
+      archive.recipes().stream().filter(row -> serializers.contains(row.serializer())).map(RuntimeData.Recipe::id).forEach(ids::add);
+    }
     final var snapshot = new RuntimeData.Snapshot(archive.schemaVersion(), archive.snapshotId(), true, archive.environment(),
         inventory.registries(), inventory.tags(), archive.recipes().stream().filter(recipe -> ids.contains(recipe.id())).toList(),
         archive.mods(), archive.diagnostics(), archive.materials());
@@ -139,9 +144,22 @@ final class Phase52OfflineSlotTest {
         if (screens != null) {
           final var viewer = RecipeBrowserView.class.getDeclaredField("viewer");
           viewer.setAccessible(true);
+          final var leaveFor = RecipeBrowserView.class.getDeclaredMethod("leaveFor", RecipeDefinition.class);
+          leaveFor.setAccessible(true);
+          final var tableField = RecipeBrowserView.class.getDeclaredField("table");
+          tableField.setAccessible(true);
+          final var table = (javafx.scene.control.TableView<?>) field(tableField, view[0]);
+          await(() -> !table.getItems().isEmpty());
           for (final var id : examples) {
             final var recipe = editor.effective().findById(ResourceLocation.parse(id)).getFirst();
-            FxLayoutTestSupport.run(() -> invoke(select, view[0], recipe));
+            FxLayoutTestSupport.run(() -> {
+              invoke(leaveFor, view[0], recipe);
+              final int selected = table.getSelectionModel().getSelectedIndex();
+              assertTrue(selected >= 0, id);
+              table.scrollTo(selected);
+              view[0].applyCss();
+              view[0].layout();
+            });
             await(() -> ((Parent) field(viewer, view[0])).lookupAll(".inventory-preview").stream()
                 .noneMatch(node -> "PREVIEW_REQUESTED".equals(node.getProperties().get("inventory.preview.status"))));
             FxLayoutTestSupport.run(() -> {
@@ -150,24 +168,45 @@ final class Phase52OfflineSlotTest {
               window.layout();
               final String name = id.replace(':', '-').replace('/', '-');
               capture(window, Path.of(screens), name);
-              if (id.contains("cokeoven")) {
+              capture(view[0], Path.of(screens), name + "-browser");
+              if (!id.startsWith("gtceu:")) {
+                final var title = (javafx.scene.control.Label) window.lookup("#dynamic-result-title");
+                assertNotNull(title, id);
+                assertTrue(title.getText().contains(id.contains("hootch") ? "250 mB" : "\u00d7"), title.getText());
+              }
+              if (id.contains("alluvial_sift")) assertEquals(6, window.lookupAll(".recipe-chance-overlay").size());
+              if (id.contains("cokeoven") || id.contains("grindingdisk") || id.contains("amethyst_block")) {
                 final var slot = new AtomicReference<RecipeSlotView>();
                 ((RecipeLayoutRenderer) window.lookup(".recipe-layout")).machineSlots((tile, address) -> {
-                  if ("creosote".equals(address.group())) slot.set(tile);
+                  if ("creosote".equals(address.group()) || "results".equals(address.group())
+                      && address.index() == (id.contains("grindingdisk") ? 2 : 1)) slot.set(tile);
                 });
                 assertNotNull(slot.get());
                 assertNotNull(slot.get().getOnAction());
                 final var failure = new AtomicReference<Throwable>();
+                final var selectedId = new AtomicReference<String>();
                 Platform.runLater(() -> {
                   try {
                     final var pane = Window.getWindows().stream().filter(Window::isShowing)
                         .map(w -> w.getScene().getRoot()).filter(DialogPane.class::isInstance)
                         .map(DialogPane.class::cast).findFirst().orElseThrow();
-                    final var amount = (TextField) pane.lookup("#ingredient-amount");
-                    assertEquals("500", amount.getText());
-                    assertNull(pane.lookup("#ingredient-id"));
-                    capture(pane, Path.of(screens), name + "-amount");
-                    amount.setText("750");
+                    if (id.contains("amethyst_block")) {
+                      final var chance = (TextField) pane.lookup("#slot-chance-percent");
+                      assertNotNull(chance);
+                      capture(pane, Path.of(screens), name + "-chance");
+                      chance.setText("25");
+                    } else if (id.contains("grindingdisk")) {
+                      final var entry = (TextField) pane.lookup("#ingredient-id");
+                      selectedId.set(entry.getText());
+                      assertFalse(selectedId.get().isBlank());
+                      capture(pane, Path.of(screens), name + "-add");
+                    } else {
+                      final var amount = (TextField) pane.lookup("#ingredient-amount");
+                      assertEquals("500", amount.getText());
+                      assertNull(pane.lookup("#ingredient-id"));
+                      capture(pane, Path.of(screens), name + "-amount");
+                      amount.setText("750");
+                    }
                     ((Button) pane.lookupButton(ButtonType.OK)).fire();
                   } catch (Throwable problem) {
                     failure.set(problem);
@@ -182,12 +221,19 @@ final class Phase52OfflineSlotTest {
                   raw.setAccessible(true);
                   final var after = ((TextArea) field(raw, field(sidebar, view[0]))).getText();
                   final var expected = JsonParser.parseString(recipe.rawJson()).getAsJsonObject();
-                  expected.addProperty("creosote", 750);
+                  if (id.contains("amethyst_block")) {
+                    expected.getAsJsonArray("results").get(1).getAsJsonObject().addProperty("chance", 0.25);
+                  } else if (id.contains("grindingdisk")) {
+                    final var results = JsonParser.parseString(after).getAsJsonObject().getAsJsonArray("results");
+                    assertEquals(3, results.size());
+                    assertTrue(results.get(2).toString().contains(selectedId.get()));
+                    expected.getAsJsonArray("results").add(results.get(2));
+                  } else expected.addProperty("creosote", 750);
                   assertEquals(expected, JsonParser.parseString(after));
                 } catch (ReflectiveOperationException error) { throw new AssertionError(error); }
               }
             });
-            if (id.contains("cokeoven")) {
+            if (id.contains("cokeoven") || id.contains("grindingdisk") || id.contains("amethyst_block")) {
               final var close = RecipeBrowserView.class.getDeclaredMethod("closeStaticDraft");
               close.setAccessible(true);
               await(() -> ((Parent) field(sidebar, view[0])).lookup(".recipe-layout") != null);
@@ -198,6 +244,19 @@ final class Phase52OfflineSlotTest {
                 draft.applyCss();
                 draft.layout();
                 capture(draft, Path.of(screens), id.replace(':', '-').replace('/', '-') + "-draft");
+                if (id.contains("grindingdisk")) {
+                  final var added = new AtomicReference<RecipeSlotView>();
+                  ((RecipeLayoutRenderer) draft.lookup(".recipe-layout")).machineSlots((tile, address) -> {
+                    if ("results".equals(address.group()) && address.index() == 2) added.set(tile);
+                  });
+                  added.get().getContextMenu().getItems().stream().filter(item -> item.getText().equals("Clear slot"))
+                      .findFirst().orElseThrow().fire();
+                  try {
+                    final var raw = RecipeEditorSidebar.class.getDeclaredField("raw");
+                    raw.setAccessible(true);
+                    assertEquals(JsonParser.parseString(recipe.rawJson()), JsonParser.parseString(((TextArea) field(raw, draft)).getText()));
+                  } catch (ReflectiveOperationException error) { throw new AssertionError(error); }
+                }
                 invoke(close, view[0]);
               });
             }
@@ -343,7 +402,7 @@ final class Phase52OfflineSlotTest {
         assertEquals("extra", ((TitledPane) advanced.getChildren().getFirst()).getText());
         assertTrue(form.lookupAll(".titled-pane").isEmpty());
         final var view = (javafx.scene.layout.VBox) renderer.visualSlots(recipe, List.of(conflict),
-            FxLayoutTestSupport.discovery(), textures, 64, "en_us", (owner, slot) -> fail()).orElseThrow();
+            FxLayoutTestSupport.discovery(), textures, 64, "en_us", "", (owner, slot) -> fail()).orElseThrow();
         final var layout = (RecipeLayoutRenderer) view.getChildren().getFirst();
         final var inspected = new AtomicBoolean();
         layout.machineSlots((tile, address) -> {
@@ -385,7 +444,7 @@ final class Phase52OfflineSlotTest {
   private RegistryIndex offlineAssets(Path root) throws java.io.IOException {
     final var jars = new java.util.ArrayList<ModScanResult>();
     try (var files = java.nio.file.Files.list(root.resolve("mods"))) {
-      files.filter(path -> path.getFileName().toString().matches("(?i)(immersiveengineering|enderio|create)-[0-9].*\\.jar"))
+      files.filter(path -> path.getFileName().toString().matches("(?i)(immersiveengineering|enderio|create|mekanism)-[0-9].*\\.jar"))
           .forEach(path -> jars.add(new ModScanResult(path, List.of(), ScanStatus.OK, List.of())));
     }
     final var fixture = new ModpackDefinition(root, root, "test", modpack().minecraftVersion(), modpack().loader(), jars);

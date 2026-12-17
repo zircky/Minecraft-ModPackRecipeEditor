@@ -504,7 +504,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     next.projectSlotRoles(projectSlotRoles);
     if (runtime != null) {
       next.viewerRoles(runtime.viewerRoles());
-      next.runtimeType(runtimeType(session.id()));
+      next.runtimeType(runtimeType(session.id()), runtime.visible());
     }
     next.machines(machines);
     next.worldRegistry(worldRegistry);
@@ -1696,7 +1696,14 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
 
   private RecipeDisplayNameResolver.Display display(final RecipeDefinition recipe) {
     if (displayCache.size() >= 512 && !displayCache.containsKey(recipe)) displayCache.clear();
-    return displayCache.computeIfAbsent(recipe, r -> displayNames.resolve(r, language.getValue()));
+    return displayCache.computeIfAbsent(recipe, r -> {
+      if (!dynamicRecipe(r) || r.status() == RecipeParseStatus.INVALID) return displayNames.resolve(r, language.getValue());
+      final var root = com.google.gson.JsonParser.parseString(r.rawJson()).getAsJsonObject();
+      final var slots = new InferredRecipeSlots().find(root, runtime == null ? RecipeViewerRoles.EMPTY : runtime.viewerRoles(),
+          r.id().toString());
+      return displayNames.dynamic(r, language.getValue(), editorDiscovery,
+          ImplicitFluidSlots.project(root, runtimeType(r.id()), editorDiscovery.registry(), slots));
+    });
   }
 
   private void localizeTypeChoice(final ComboBox<String> choice) {
@@ -1796,7 +1803,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         final var recipe = group.first();
         final var value = display(recipe);
         final boolean groupedByType = group.groupedByType();
-        final String suffix = !groupedByType && group.size() == 1 && value.additionalOutputs() > 0 ? " +" + value.additionalOutputs() : "";
+        final String suffix = (!groupedByType && dynamicRecipe(recipe) ? RecipeDisplayNameResolver.quantity(value) : "")
+            + (!groupedByType && group.size() == 1 && value.additionalOutputs() > 0 ? " +" + value.additionalOutputs() : "");
         final String heading = groupedByType ? value.type() : value.name();
         title.setText(heading + suffix);
         id.setText(recipe.id().toString());
@@ -1948,14 +1956,20 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final boolean nativeMachineLayout = gregTech && viewed.layout().machine().isPresent();
     final var machineName = label(gregTech ? "Machine: " + presentation.machine() : "Type: " + presentation.type() + " · " + presentation.machine());
     machineName.setTooltip(new Tooltip(recipe.type().displayId()));
-    final String quantity = gregTech ? presentation.previewOutput().map(out -> out.kind() == dev.recipeeditor.registry.ResourceKind.FLUID
-        ? " · " + out.amount() + " mB" : " · ×" + out.amount()).orElse("") : "";
+    final boolean dynamic = dynamicRecipe(recipe);
+    final String quantity = gregTech || dynamic ? RecipeDisplayNameResolver.quantity(presentation) : "";
+    final var resultTitle = label(presentation.name() + quantity);
+    if (dynamic) {
+      resultTitle.setId("dynamic-result-title");
+      resultTitle.getStyleClass().add("section-title");
+      machineName.setText(presentation.type());
+    }
     final var editing = editingStatus(recipe);
     final var editingBadge = new StatusBadge();
     editingBadge.update("Editing", editing.value(), editing.details());
     final var editingReason = label(editing.details());
     editingReason.setWrapText(true);
-    viewer.getChildren().addAll(label(presentation.name() + quantity), machineName, label("Recipe ID: " + recipe.id()),
+    viewer.getChildren().addAll(resultTitle, machineName, label("Recipe ID: " + recipe.id()),
         new HBox(8, editingBadge, label(changeStatus(recipe))), editingReason);
     if (observed != null) GregTechConcreteRecipeWarning.describe(observed.runtime()).ifPresent(message -> {
       final var warning = label(message);
@@ -1965,12 +1979,17 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final boolean chanceInSlots = viewed.layout().machine().stream().flatMap(layout -> layout.groups().stream())
         .filter(group -> group.direction() == RecipeMachineLayout.Direction.OUTPUT)
         .flatMap(group -> group.slots().stream()).anyMatch(slot -> !slot.chanceOverlay().isBlank());
-    if (!chanceInSlots) outputChance(recipe).filter(chance -> !chance.equals("100%"))
+    if (!dynamic && !chanceInSlots) outputChance(recipe).filter(chance -> !chance.equals("100%"))
         .ifPresent(chance -> viewer.getChildren().add(label("Base output chance " + chance)));
     presentation.previewOutput().ifPresent(output -> editorDiscovery.registry().find(output.id()).stream()
-        .filter(entry -> entry.kind() == output.kind()).findFirst().ifPresent(entry -> viewer.getChildren().addFirst(
-            new ResourcePreview(entry, editorDiscovery, textures, 48, () -> currentPage == recipe, preview -> {
-            }, output.nbt(), output.components(), true))));
+        .filter(entry -> entry.kind() == output.kind()).findFirst().ifPresent(entry -> {
+          final var image = new ResourcePreview(entry, editorDiscovery, textures, 48, () -> dynamic ? resultTitle.getScene() != null : currentPage == recipe,
+              preview -> {}, output.nbt(), output.components(), true);
+          if (dynamic) {
+            image.localize(resultTitle, language.getValue(), quantity);
+            resultTitle.setGraphic(image);
+          } else viewer.getChildren().addFirst(image);
+        }));
     final boolean editableMachine = canEdit(recipe) && gregTech && machine.isPresent()
         && new GregTechRecipeEditorProvider().supports(recipe, integration);
     if (canEdit(recipe)) {
@@ -1981,14 +2000,14 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
           target -> edit(recipe, draft -> draft.convertType(target)));
       if (selector != null) viewer.getChildren().add(selector);
     }
-    final var dynamicView = new DynamicRecipeEditor();
+    final var dynamicView = new DynamicRecipeEditor(runtime == null ? null : runtime.visible());
     final var dynamicRoot = canEdit(recipe) && dynamicRecipe(recipe)
         ? com.google.gson.JsonParser.parseString(recipe.rawJson()).getAsJsonObject() : null;
     final var inferredLayout = dynamicRoot != null
         ? dynamicView.visualSlots(recipe, ImplicitFluidSlots.project(dynamicRoot, runtimeType(recipe.id()),
             editorDiscovery.registry(), new InferredRecipeSlots().find(dynamicRoot,
                 runtime == null ? RecipeViewerRoles.EMPTY : runtime.viewerRoles(), recipe.id().toString())),
-            editorDiscovery, textures, 64, language.getValue(),
+            editorDiscovery, textures, 64, language.getValue(), runtimeType(recipe.id()),
             (owner, slot) -> edit(recipe, draft -> draft.openDynamicSlot(recipe, slot)))
         : java.util.Optional.<Node>empty();
     if (recipe.status() == RecipeParseStatus.INVALID)

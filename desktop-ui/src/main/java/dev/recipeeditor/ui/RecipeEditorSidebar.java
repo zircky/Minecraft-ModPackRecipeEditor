@@ -35,7 +35,10 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     projectSlotRoles = roles;
   }
 
-  void runtimeType(final String type) {
+  private dev.recipeeditor.recipeengine.RecipeIndex snapshotRecipes;
+
+  void runtimeType(final String type, final dev.recipeeditor.recipeengine.RecipeIndex recipes) {
+    snapshotRecipes = recipes;
     runtimeType = type;
   }
   private RecipeViewerRoles viewerRoles = RecipeViewerRoles.EMPTY;
@@ -406,7 +409,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       return;
     }
     if (dynamicSource.isDraft(session.source())) {
-      final var dynamic = new DynamicRecipeEditor();
+      final var dynamic = new DynamicRecipeEditor(snapshotRecipes);
       if (savedPending())
         visual.getChildren().add(new Label("Saved project draft · not verified by the game serializer."));
       if (!dynamicValidationAvailable.getAsBoolean())
@@ -977,7 +980,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     return value.length() > 180 ? value.substring(0, 180) + "... (full value in Raw JSON)" : value;
   }
 
-  void openDynamicSlot(final RecipeDefinition recipe, final InferredRecipeSlots.Slot slot) {
+  void openDynamicSlot(final RecipeDefinition recipe, final DynamicRecipeEditor.Action slot) {
     new DynamicRecipeEditor().openSlot(this, recipe, slot, discovery, language, this::validateInferredSlot);
   }
 

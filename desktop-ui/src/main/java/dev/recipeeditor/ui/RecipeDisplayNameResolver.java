@@ -59,6 +59,45 @@ public final class RecipeDisplayNameResolver {
     return new Display(name, categoryName(type, language), machine, output, Math.max(0, recipe.outputs().size() - 1));
   }
 
+  Display dynamic(final RecipeDefinition recipe, final String language, final dev.recipeeditor.recipeengine.DiscoveryResult discovery,
+                  final java.util.List<InferredRecipeSlots.Slot> slots) {
+    final var type = recipe.type().displayId();
+    final var outputs = slots.stream().filter(s -> !s.roleConflict() && s.role() ==
+        dev.recipeeditor.recipeengine.RecipeMachineLayout.Direction.OUTPUT).toList();
+    final var candidates = outputs.isEmpty() ? slots : outputs;
+    for (final var slot : candidates) {
+      if (slot.roleConflict()) continue;
+      final var kind = ResourceKind.valueOf(slot.kind().name());
+      final var stack = RecipeSlotContent.parse(slot.display().toString());
+      final ResourceLocation id;
+      if (!slot.referenceKey().isEmpty() && !slot.isTag()) id = slot.reference();
+      else {
+        final var choices = new RecipeIngredientPreviewResolver().resolve(stack, discovery, kind).candidates();
+        if (choices.isEmpty()) {
+          if (slot.isTag()) return new Display("#" + slot.reference(), categoryName(type, language),
+              typeName(type, language), Optional.empty(), 0);
+          continue;
+        }
+        id = choices.getFirst().entry().id();
+      }
+      final var name = registry.find(id).stream().filter(entry -> entry.kind() == kind).findFirst()
+          .map(entry -> resources.displayName(entry, language)).orElse(id.toString());
+      final var localized = kind == ResourceKind.CHEMICAL
+          ? localization.translations("chemical." + id.namespace() + "." + id.path().replace('/', '.')).getOrDefault(language, name)
+          : name;
+      return new Display(localized, categoryName(type, language), typeName(type, language),
+          Optional.of(new Output(kind, id, Math.max(1, stack.amount()), stack.nbt(), stack.components())), Math.max(0, outputs.size() - 1));
+    }
+    return new Display(recipe.id().toString(), categoryName(type, language), typeName(type, language), Optional.empty(), 0);
+  }
+
+  static String quantity(final Display display) {
+    return display.previewOutput().map(value -> switch (value.kind()) {
+      case FLUID -> " · " + value.amount() + " mB";
+      default -> " · ×" + value.amount();
+    }).orElse("");
+  }
+
   String typeName(final String type, final String language) {
     final String value = knownMachineName(type, language);
     return value.equals(type) ? RecipeTypeDisplayNameResolver.readablePath(type) : value;

@@ -165,7 +165,11 @@ public final class RecipeSlotView extends ToggleButton {
   }
 
   void showChance(final String chance, final double size, final boolean input) {
-    if (chance.isBlank() || chance.equals("100%") || !(getGraphic() instanceof StackPane graphic)) return;
+    if (!chance.equals("100%")) showPercentage(chance, size, input);
+  }
+
+  void showPercentage(final String chance, final double size, final boolean input) {
+    if (chance.isBlank() || !(getGraphic() instanceof StackPane graphic)) return;
     final var label = new Text(chance);
     label.getStyleClass().add("recipe-chance-overlay");
     if (input) label.getStyleClass().add("recipe-consumption-overlay");

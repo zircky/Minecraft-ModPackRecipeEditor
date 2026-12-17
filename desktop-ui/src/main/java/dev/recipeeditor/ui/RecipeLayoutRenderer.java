@@ -160,6 +160,11 @@ public final class RecipeLayoutRenderer extends VBox {
     getChildren().add(row);
   }
 
+  void arrange(final java.util.List<String> order) {
+    for (final var child : getChildren())
+      if (child instanceof ProcessingRecipeLayoutView machine) machine.arrange(order);
+  }
+
   void machineSlots(final BiConsumer<RecipeSlotView, ProcessingRecipeLayoutView.SlotAddress> configure) {
     for (final var child : getChildren())
       if (child instanceof ProcessingRecipeLayoutView machine) machine.configureSlots(configure);
