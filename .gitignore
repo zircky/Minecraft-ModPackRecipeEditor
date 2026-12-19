@@ -37,3 +37,4 @@ out/
 .manual-tests/phase10/tools/
 .manual-tests/phase10/smoke-user-data/
 .manual-tests/phase10/smoke-working-directory/
+minecraft-companions/forge-1.20.1/run-inventory/

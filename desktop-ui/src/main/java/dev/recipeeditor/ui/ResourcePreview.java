@@ -71,6 +71,20 @@ final class ResourcePreview extends StackPane {
                   final int size, final BooleanSupplier current, final Consumer<TextureResourceService.Preview> completed,
                   final String nbt, final String components, final boolean allowClient) {
     getProperties().put("inventory.registry.status", entry.confidence() == DiscoveryConfidence.CONFIRMED_BY_RUNTIME ? "REGISTRY_CONFIRMED" : "STATIC_CANDIDATE");
+    if (entry.kind() == dev.recipeeditor.registry.ResourceKind.CHEMICAL) {
+      // The registry does not supply chemical sprites. Use a resource-kind glyph.
+      final var flask = new javafx.scene.shape.SVGPath();
+      flask.setContent("M8 2 H16 M10 2 V9 L3 20 Q2 22 5 22 H19 Q22 22 21 20 L14 9 V2 M7 14 H17");
+      flask.setStroke(javafx.scene.paint.Color.web("#8ed9cd"));
+      flask.setFill(null);
+      flask.setStrokeWidth(1.7);
+      setPrefSize(size, size);
+      setMinSize(size, size);
+      setMaxSize(size, size);
+      getChildren().add(flask);
+      Tooltip.install(this, new Tooltip(entry.id().toString()));
+      return;
+    }
     final var placeholder = new Label("?");
     final var imageView = view(null, size);
     final var tooltip = new Tooltip();
@@ -129,6 +143,14 @@ final class ResourcePreview extends StackPane {
         if (decodeTask != null) decodeTask.cancel(false);
       }
     });
+  }
+
+  void missingPreviewText(final String name) {
+    if (getChildren().getFirst() instanceof Label placeholder) {
+      placeholder.setText(name);
+      placeholder.setMaxWidth(getPrefWidth() - 4);
+      placeholder.setStyle("-fx-font-size: 10px;");
+    }
   }
 
   private void load(final ResourceVisual visual, final Path root, final TextureResourceService textures,

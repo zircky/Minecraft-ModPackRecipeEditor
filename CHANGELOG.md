@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.22.0-alpha — 2026-12-19
+
+### Changed
+
+- Create and edit recipes for the nine Astral Sorcery serializers observed in the active snapshot. Choose a starting recipe in **+ Create**. Edit the altar and relay grids, fluid reactants, item stacks and lumen settings. Complex predicates, component ingredients and modifiers use scoped JSON controls. Offline drafts still require validation in Minecraft.
+- Edit Create mechanical crafting recipes in a resizable grid. Reuse ingredient symbols and remove unused keys when editing cells.
+- View Create assembly steps in order. Edit ingredients, fluids, results, loop counts and output weights. The editor recalculates probabilities from the total weight.
+- Reload recipe descriptions from the Recipes menu. Report invalid user files with their path, support trailing wildcards, and distinguish zero-only observations from evidence of a fraction scale. Clearable slots now include a right-click hint.
+- Open the matching item, fluid or chemical picker directly from inferred input and output slots, with the current value and quantity preselected. Use the same interaction from the recipe preview and the draft editor.
+- Apply dynamic field edits on Enter or focus loss. Hide duplicate slot properties and the role banner while retaining saved project roles. Conflicting viewer roles remain read-only with a reason. Compound ingredients and block states open a slot-scoped JSON editor.
+- Configure machine icons, group order, capacities, implicit fluids and chance scales in [recipe type presentation](docs/recipe-type-presentation.md). Show the main dynamic result and quantity in the browser and editor.
+- Add resources from empty slots using observed serializer examples. Clear optional slots from their context menu. Empty placeholders never enter exported JSON.
+- Edit known chances in percentages and keep the original scale on save. Show ambiguous values in their original units.
+- Validate connected slot changes before applying them. Offline changes are saved as unverified drafts and still require serializer validation before export.
+
+### Fixed
+
+- A timeout or a request to reconnect and synchronize leaves the change in an unverified draft. A serializer rejection keeps the previous value. Unverified drafts still need validation before normal export.
+
+### Known limitations
+
+- Create sequenced assembly shows the existing step order and number of steps. Both are read-only.
+- Machine icons cover part of the catalog. A shared icon can represent more than one recipe type. Chemical resources lack textures.
+- GregTech chances use `gtDivide` (divide the stored value by 100 for display as a percentage).
+- Live serializer checks on Minecraft 1.21.1 covered eight examples in pack B. These were IE grinding disk bottling, coke and alluvial sift, Ender IO hootch, Create crushing wheel and precision mechanism, Astral Sorcery luminance altar and GT nether brick wall assembly. Acceptance of other recipes depends on their installed serializers.
+
 ## 1.21.0-alpha — 2026-12-17
 
 ### Added

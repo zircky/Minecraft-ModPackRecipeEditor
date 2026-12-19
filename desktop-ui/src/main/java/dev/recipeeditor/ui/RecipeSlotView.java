@@ -1,5 +1,6 @@
 package dev.recipeeditor.ui;
 
+import dev.recipeeditor.core.ResourceLocation;
 import dev.recipeeditor.recipeengine.RecipeSlotContent;
 import dev.recipeeditor.recipeengine.RecipeSlotState;
 
@@ -81,6 +82,8 @@ public final class RecipeSlotView extends ToggleButton {
           .append(candidates.size() > 16 ? ", …" : "");
     }
     final String description = details.toString();
+    final String clearHint = "ru_ru".equals(language) ? "\nПКМ: очистить слот" : "\nRight-click to clear slot";
+    getProperties().put("clearHint", clearHint);
     setTooltip(new Tooltip(description));
     if (!candidates.isEmpty()) {
       final int iconSize = perTick ? (int) Math.max(16, size - 28) : (int) size - 8;
@@ -121,7 +124,7 @@ public final class RecipeSlotView extends ToggleButton {
   }
 
   private void bindPreviewTooltip(final String details, final ResourcePreview preview) {
-    previewDetails.set(details);
+    previewDetails.set(details + getProperties().getOrDefault("clearSuffix", ""));
     getTooltip().textProperty().bind(javafx.beans.binding.Bindings.concat(previewDetails, "\nPreview: ", preview.displayStatus()));
   }
 
@@ -133,6 +136,21 @@ public final class RecipeSlotView extends ToggleButton {
 
   public RecipeSlotState slotState() {
     return isDisabled() ? RecipeSlotState.DISABLED : isSelected() ? RecipeSlotState.SELECTED : baseState;
+  }
+
+  void missingPreviewText(final ResourceLocation reference) {
+    final var path = reference.path();
+    final var name = path.substring(path.lastIndexOf('/') + 1).replace('_', ' ');
+    if (getGraphic() instanceof StackPane graphic) {
+      for (final var node : graphic.getChildren()) {
+        if (node instanceof IngredientPreviewCarousel carousel) carousel.missingPreviewText(name);
+        else if (node instanceof Label label && "?".equals(label.getText())) {
+          label.setText(name);
+          label.setMaxWidth(getPrefWidth() - 12);
+          label.setStyle("-fx-font-size: 10px;");
+        }
+      }
+    }
   }
 
   void emptyAvailable() {
@@ -149,7 +167,11 @@ public final class RecipeSlotView extends ToggleButton {
   }
 
   void showChance(final String chance, final double size, final boolean input) {
-    if (chance.isBlank() || chance.equals("100%") || !(getGraphic() instanceof StackPane graphic)) return;
+    if (!chance.equals("100%")) showPercentage(chance, size, input);
+  }
+
+  void showPercentage(final String chance, final double size, final boolean input) {
+    if (chance.isBlank() || !(getGraphic() instanceof StackPane graphic)) return;
     final var label = new Text(chance);
     label.getStyleClass().add("recipe-chance-overlay");
     if (input) label.getStyleClass().add("recipe-consumption-overlay");
@@ -167,6 +189,9 @@ public final class RecipeSlotView extends ToggleButton {
   public void editable(final Runnable edit, final Runnable clear) {
     setOnAction(edit == null ? null : event -> edit.run());
     if (clear != null) {
+      final var hint = getProperties().get("clearHint").toString();
+      getProperties().put("clearSuffix", hint);
+      describeTooltip("", hint);
       final var action = new MenuItem("Clear slot");
       action.setOnAction(event -> clear.run());
       if (getContextMenu() == null) setContextMenu(new ContextMenu());

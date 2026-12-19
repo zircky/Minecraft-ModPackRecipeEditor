@@ -38,8 +38,6 @@ final class SlotCapabilityChecks {
   synchronized List<StoredSlotCapability> snapshot() { return List.copyOf(saved.values()); }
   synchronized void markSaved(final List<StoredSlotCapability> snapshot) { dirty = !snapshot.equals(snapshot()); }
   synchronized boolean dirty() { return dirty; }
-  synchronized boolean hasSavedChecks() { return !saved.isEmpty(); }
-
   CompletableFuture<Set<Action>> available(final String modsHash, final dev.recipeeditor.recipeengine.RecipeDefinition recipe,
       final InferredRecipeSlots.Slot slot, final DiscoveryResult discovery,
       final BiFunction<String, String, CompletableFuture<String>> validate) {
@@ -145,12 +143,16 @@ final class SlotCapabilityChecks {
   static int quantityLimit(final String raw, final InferredRecipeSlots.Slot slot, final DiscoveryResult discovery) {
     if (slot.kind() != SlotKind.ITEM || slot.isTag()
         || slot.role() == dev.recipeeditor.recipeengine.RecipeMachineLayout.Direction.INPUT) return 1_000_000;
-    final var evidence = discovery.registry().find(slot.reference()).stream().filter(entry -> entry.kind() == ResourceKind.ITEM)
+    com.google.gson.JsonElement owner = com.google.gson.JsonParser.parseString(raw);
+    for (final var step : slot.valueAddress()) owner = step.get(owner);
+    return stackLimit(slot.reference(), owner, discovery);
+  }
+
+  static int stackLimit(dev.recipeeditor.core.ResourceLocation id, com.google.gson.JsonElement owner, DiscoveryResult discovery) {
+    final var evidence = discovery.registry().find(id).stream().filter(entry -> entry.kind() == ResourceKind.ITEM)
         .map(dev.recipeeditor.registry.RegistryEntry::metadata).filter(data -> data.containsKey(RuntimeData.REGISTRY_STACK_LIMIT)).findFirst();
     if (evidence.isEmpty()) return 1_000_000; // Older snapshots continue to use serializer checks.
     final var metadata = evidence.orElseThrow();
-    com.google.gson.JsonElement owner = com.google.gson.JsonParser.parseString(raw);
-    for (final var step : slot.valueAddress()) owner = step.get(owner);
     try {
       final int baseline = Integer.parseInt(metadata.getOrDefault(RuntimeData.DEFAULT_STACK_LIMIT, "1"));
       if (!owner.isJsonObject() || !owner.getAsJsonObject().has("components")) return baseline;

@@ -77,6 +77,28 @@ final class ProcessingRecipeLayoutView extends VBox {
     properties(model, discovery, textures);
   }
 
+  void arrange(final List<String> order) {
+    if (order.isEmpty()) return;
+    final var groups = new LinkedHashMap<String, VBox>();
+    addresses.forEach((slot, address) -> {
+      if (slot.getParent() instanceof FlowPane flow && flow.getParent() instanceof VBox section)
+        groups.putIfAbsent("/" + address.group().replace("~", "~0").replace("/", "~1"), section);
+    });
+    if (groups.isEmpty() || !order.containsAll(groups.keySet())) return;
+    final var row = new HBox(16);
+    row.setAlignment(Pos.CENTER);
+    for (final String path : order) {
+      if (path.equals("->")) row.getChildren().add(new RecipeArrowView());
+      else if (groups.containsKey(path)) {
+        final var section = groups.get(path);
+        final var flow = (FlowPane) section.getChildren().getLast();
+        flow.setPrefWrapLength(flow.getChildren().size() * (flow.getChildren().getFirst().prefWidth(-1) + 6));
+        row.getChildren().add(section);
+      }
+    }
+    getChildren().setAll(row);
+  }
+
   private void nativeGrid(final RecipeMachineLayout model, final DiscoveryResult discovery, final TextureResourceService textures,
                           final double size, final String language) {
     final var geometry = model.geometry().orElseThrow();

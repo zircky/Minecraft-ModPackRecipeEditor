@@ -174,12 +174,14 @@ final class InferredRecipeSlotsTest {
   }
 
   @Test
-  void ambiguousPatternIsReadOnlyButVerifiedUncraftingPatternProducesOutputs() {
+  void ambiguousPatternRemainsPickableAndVerifiedUncraftingPatternProducesOutputs() {
     final String shape = "{\"type\":\"fixture:press\",\"key\":{\"A\":{\"item\":\"fixture:part\"}},\"pattern\":[\"A\"]}";
     final var ambiguous = inference.find(JsonParser.parseString(shape).getAsJsonObject()).getFirst();
     assertEquals(InferredRecipeSlots.Confidence.LOW, ambiguous.confidence());
     assertFalse(ambiguous.editable());
-    assertThrows(IllegalArgumentException.class, () -> ambiguous.replace(shape, ResourceLocation.parse("fixture:other"), 1, false));
+    assertTrue(ambiguous.pickable());
+    assertEquals(shape.replace("fixture:part", "fixture:other"),
+        ambiguous.replace(shape, ResourceLocation.parse("fixture:other"), 1, false));
     final var uncrafting = inference.find(JsonParser.parseString(shape.replace("fixture:press", "twilightforest:uncrafting")).getAsJsonObject()).getFirst();
     assertEquals(InferredRecipeSlots.Confidence.HIGH, uncrafting.confidence());
     assertEquals(Direction.OUTPUT, uncrafting.role());

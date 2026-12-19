@@ -17,7 +17,12 @@ final class RecipeViewerRoles {
 
   private record Path(String serializer, String pointer, String kind) {}
   private record Content(String kind, Set<RecipeViewSlots.Variant> variants) {}
-  private record Witness(Set<Direction> roles, Set<Direction> sharedRoles, String problem, String observedValue) {}
+  private record Witness(Set<Direction> roles, Set<Direction> sharedRoles, String problem, String observedValue,
+                         boolean viewerConflict) {
+    Witness(final Set<Direction> roles, final Set<Direction> sharedRoles, final String problem, final String observedValue) {
+      this(roles, sharedRoles, problem, observedValue, false);
+    }
+  }
   private record Tag(RuntimeData.Kind kind, String id) {}
   private final Map<String, Map<Path, Witness>> recipes;
   private final Map<Path, Direction> templates;
@@ -143,7 +148,13 @@ final class RecipeViewerRoles {
     jsonSlots.forEach((content, matches) -> {
       final Set<Direction> roles = matched.getOrDefault(content, EnumSet.noneOf(Direction.class));
       final String reason;
-      if (roles.size() > 1) reason = "Resource occurs in several recipe viewer roles: " + sourceRoles.get(content);
+      final var perSource = sourceRoles.getOrDefault(content, new EnumMap<>(RecipeViewSlots.Source.class));
+      final var emi = perSource.getOrDefault(RecipeViewSlots.Source.emi, EnumSet.noneOf(Direction.class));
+      final var jei = perSource.getOrDefault(RecipeViewSlots.Source.jei, EnumSet.noneOf(Direction.class));
+      final boolean viewerConflict = !emi.isEmpty() && !jei.isEmpty() && java.util.Collections.disjoint(emi, jei);
+      if (viewerConflict)
+        reason = "EMI and JEI disagree on the slot role: " + perSource;
+      else if (roles.size() > 1) reason = "Resource occurs in several recipe viewer roles: " + sourceRoles.get(content);
       else if (roles.size() == 1 && !ambiguousMultiplicity.contains(content)) reason = "";
       else if (ambiguousMultiplicity.contains(content)) reason = "Repeated value cannot be assigned to every JSON path";
       else if (quantitiesDiffer.contains(content)) reason = "Recipe viewer quantity differs";
@@ -155,7 +166,8 @@ final class RecipeViewerRoles {
         shared.removeIf(role -> matches.stream().filter(slot -> slot.hasExplicitFieldRole() && slot.role() == role).count() != 1);
       }
       for (final var slot : matches)
-        witnesses.put(key(recipe.serializer(), slot), new Witness(Set.copyOf(roles), Set.copyOf(shared), reason, slot.display().toString()));
+        witnesses.put(key(recipe.serializer(), slot),
+            new Witness(Set.copyOf(roles), Set.copyOf(shared), reason, slot.display().toString(), viewerConflict));
     });
     return Map.copyOf(witnesses);
   }
@@ -306,6 +318,7 @@ final class RecipeViewerRoles {
     if (!witness.observedValue().equals(slot.display().toString()))
       return slot.confidence() == InferredRecipeSlots.Confidence.HIGH ? slot
           : slot.withViewerRole(slot.role(), false, "Recipe viewer did not observe the current slot value");
+    if (witness.viewerConflict()) return slot.withRoleConflict(witness.problem());
     if (witness.roles().size() > 1) {
       final boolean corroborated = slot.hasExplicitFieldRole() && witness.sharedRoles().contains(slot.role());
       return slot.withViewerRole(slot.role(), corroborated, corroborated ? "" : witness.problem());
@@ -315,9 +328,9 @@ final class RecipeViewerRoles {
     final var observed = witness.roles().iterator().next();
     if (observed != slot.role()) {
       if (slot.confidence() == InferredRecipeSlots.Confidence.HIGH)
-        return slot.withViewerRole(slot.role(), false, "Recipe viewer role " + observed + " contradicts serializer contract: " + slot.role());
+        return slot.withRoleConflict("Recipe viewer role " + observed + " contradicts serializer contract: " + slot.role());
       if (slot.hasExplicitFieldRole())
-        return slot.withViewerRole(slot.role(), false, "Recipe viewer role " + observed + " conflicts with the field role: " + slot.role());
+        return slot.withRoleConflict("Recipe viewer role " + observed + " conflicts with the field role: " + slot.role());
     }
     return slot.confidence() == InferredRecipeSlots.Confidence.HIGH ? slot : slot.withViewerRole(observed, true, "");
   }

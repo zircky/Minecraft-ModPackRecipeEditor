@@ -28,19 +28,19 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       new dev.recipeeditor.recipeengine.editor.DynamicRecipeSource();
   private java.util.function.BiFunction<String, String, java.util.concurrent.CompletableFuture<String>> dynamicValidation;
   private java.util.function.BooleanSupplier dynamicValidationAvailable = () -> false;
-  private final Set<String> rejectedInferredSlots = new HashSet<>();
-  private SlotCapabilityChecks inferredCapabilities;
   private ProjectSlotRoles projectSlotRoles;
-  private Collection<dev.recipeeditor.companionprotocol.RuntimeData.Recipe> roleExamples = List.of();
+  private String runtimeType = "";
 
   void projectSlotRoles(final ProjectSlotRoles roles) {
     projectSlotRoles = roles;
   }
 
-  void roleExamples(final Collection<dev.recipeeditor.companionprotocol.RuntimeData.Recipe> recipes) {
-    roleExamples = recipes;
+  private dev.recipeeditor.recipeengine.RecipeIndex snapshotRecipes;
+
+  void runtimeType(final String type, final dev.recipeeditor.recipeengine.RecipeIndex recipes) {
+    snapshotRecipes = recipes;
+    runtimeType = type;
   }
-  private String inferredModsHash = "";
   private RecipeViewerRoles viewerRoles = RecipeViewerRoles.EMPTY;
 
   void viewerRoles(final RecipeViewerRoles roles) {
@@ -49,12 +49,9 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
   private boolean checkingInferredSlot;
 
   void dynamicValidation(final java.util.function.BiFunction<String, String, java.util.concurrent.CompletableFuture<String>> validation,
-                         final java.util.function.BooleanSupplier available, final SlotCapabilityChecks checks,
-                         final String modsHash) {
+                         final java.util.function.BooleanSupplier available) {
     dynamicValidation = validation;
     dynamicValidationAvailable = available;
-    inferredCapabilities = checks;
-    inferredModsHash = modsHash;
   }
   private final dev.recipeeditor.integrations.api.IntegrationContext integration;
   private final RecipeEditorProvider modEditor = new GregTechRecipeEditorProvider();
@@ -141,7 +138,12 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     apply.setOnAction(e -> validateDraft());
     final var rawPane = new BorderPane(raw);
     rawPane.setTop(new HBox(10, format, apply, new Label("Unknown types: syntax/ID checks only; no semantic adapter.")));
-    final var editorContent = new VBox(8, visual, fold("Advanced properties", advanced),
+    final var advancedPane = fold("Advanced properties", advanced);
+    if (dynamicSource.isDraft(session.source())) {
+      advancedPane.visibleProperty().bind(javafx.beans.binding.Bindings.isNotEmpty(advanced.getChildren()));
+      advancedPane.managedProperty().bind(advancedPane.visibleProperty());
+    }
+    final var editorContent = new VBox(8, visual, advancedPane,
         fold("Draft JSON", rawPane), fold("Draft diff", diff));
     final var visualScroll = new ScrollPane(editorContent);
     visualScroll.setFitToWidth(true);
@@ -407,19 +409,15 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       return;
     }
     if (dynamicSource.isDraft(session.source())) {
-      final var dynamic = new DynamicRecipeEditor();
+      final var dynamic = new DynamicRecipeEditor(snapshotRecipes, this::validateDynamicChange);
       if (savedPending())
         visual.getChildren().add(new Label("Saved project draft · not verified by the game serializer."));
       if (!dynamicValidationAvailable.getAsBoolean())
-        visual.getChildren().add(new Label("Offline slot actions require matching saved checks. Other actions need verification in Minecraft."));
+        visual.getChildren().add(new Label("Offline edits are saved as drafts not verified by the game serializer."));
       visual.getChildren().add(componentStack && value.type().equals(dev.recipeeditor.integrations.MachineRecipeAdapter.CREATE_MIXING)
           ? dynamic.createMixing(value.validation().recipe(), discovery, textures, slotSize, language, this::patch)
-          : dynamic.create(value.validation().recipe(), discovery, textures, slotSize, language, viewerRoles, creating, this::patch,
-              slot -> inferredCapabilities != null && !rejectedInferredSlots.contains(slot.pointer())
-                  ? inferredCapabilities.available(inferredModsHash, value.validation().recipe(),
-                      slot, discovery, dynamicValidationAvailable.getAsBoolean() ? this::probeInferredSlot : null)
-                  : java.util.concurrent.CompletableFuture.completedFuture(Set.of()), this::validateInferredSlot,
-              projectSlotRoles, () -> render(value), dynamicValidationAvailable.getAsBoolean(), roleExamples));
+          : dynamic.create(value.validation().recipe(), discovery, textures, slotSize, language, viewerRoles, creating,
+              this::applyDynamicField, this::validateInferredSlot, projectSlotRoles, runtimeType, advanced));
       return;
     }
     if (!value.visualSupported()) {
@@ -449,15 +447,6 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     }
     visual.getChildren().add(new Label("No visual adapter for this recipe. Inspect Raw JSON."));
     renderAdvancedFields(value);
-  }
-
-  private java.util.concurrent.CompletableFuture<String> probeInferredSlot(final String id, final String candidate) {
-    return dynamicValidation.apply(id, candidate).thenApply(diagnostic -> {
-      if (!dynamicValidationAvailable.getAsBoolean() || diagnostic.startsWith("Connect and synchronize")
-          || diagnostic.startsWith("The connected instance differs") || diagnostic.startsWith("World or datapacks changed"))
-        throw new IllegalStateException("Slot needs verification in Minecraft");
-      return diagnostic;
-    });
   }
 
   private void renderModdedRecipe(final RecipeDefinition recipe, final dev.recipeeditor.integrations.ModdedRecipeSchema schema) {
@@ -991,46 +980,75 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     return value.length() > 180 ? value.substring(0, 180) + "... (full value in Raw JSON)" : value;
   }
 
+  void openDynamicSlot(final RecipeDefinition recipe, final DynamicRecipeEditor.Action slot) {
+    new DynamicRecipeEditor().openSlot(this, recipe, slot, discovery, language, this::validateInferredSlot);
+  }
+
+  private void applyDynamicField(final java.util.function.UnaryOperator<String> work) {
+    try {
+      final String before = raw.getText();
+      final String after = work.apply(before);
+      if (!new RecipeDiffService().compare(before, after).isEmpty()) raw.setText(after);
+    } catch (RuntimeException invalid) {
+      issues.setText(Objects.toString(invalid.getMessage(), "Invalid field value"));
+    }
+  }
+
   private void validateInferredSlot(final InferredRecipeSlots.Slot slot, final java.util.function.UnaryOperator<String> work) {
-    if (checkingInferredSlot || rejectedInferredSlots.contains(slot.pointer())) return;
-    if (!dynamicValidationAvailable.getAsBoolean()) {
-      if (inferredCapabilities == null || preview == null || !preview.validation().valid()) return;
-      final var current = preview.validation().recipe();
-      if (!new RecipeDiffService().compare(current.rawJson(), raw.getText()).isEmpty()
-          || inferredCapabilities.available(inferredModsHash, current, slot, discovery, null).join().isEmpty()) {
-        issues.setText("Slot needs verification in Minecraft.");
-        return;
-      }
-      patch(work);
-      notifications.show(NotificationBanner.Kind.WARNING, "Offline edit. Save as an unverified draft and validate in Minecraft before export.");
+    if (!slot.pickable() && !slot.structuredEditable()) return;
+    validateDynamicChange(work);
+  }
+
+  void validateDynamicChange(java.util.function.UnaryOperator<String> work) {
+    if (checkingInferredSlot) return;
+    final String before = raw.getText();
+    final String after;
+    try {
+      after = work.apply(before);
+      if (new RecipeDiffService().compare(before, after).isEmpty()) return;
+    } catch (RuntimeException invalid) {
+      notifications.show(NotificationBanner.Kind.ERROR, Objects.toString(invalid.getMessage(), "Invalid slot value"));
       return;
     }
-    final var validation = dynamicValidation;
+    if (!dynamicValidationAvailable.getAsBoolean()) {
+      raw.setText(after);
+      notifications.show(NotificationBanner.Kind.WARNING, "Draft not verified by the game serializer. Validate in Minecraft before export.");
+      return;
+    }
     final String recipeId = session.id().toString();
-    final String current = raw.getText();
     final long revision = session.revision();
     checkingInferredSlot = true;
-    tasks.submit(() -> {
-      final String replacement = work.apply(current);
-      if (new RecipeDiffService().compare(current, replacement).isEmpty()) return Map.entry(current, "");
-      final String diagnostic = validation.apply(recipeId, replacement)
-          .orTimeout(10, java.util.concurrent.TimeUnit.SECONDS).join();
-      return Map.entry(replacement, diagnostic);
-    }, result -> {
-      checkingInferredSlot = false;
-      if (!alive || revision != session.revision() || !raw.getText().equals(current)) return;
-      if (result.getValue().isEmpty()) raw.setText(result.getKey());
-      else {
-        final boolean available = dynamicValidationAvailable.getAsBoolean();
-        if (available) rejectedInferredSlots.add(slot.pointer());
-        if (preview != null) render(preview);
-        notifications.show(NotificationBanner.Kind.ERROR, (available ? "Slot is read-only after validation: "
-            : "Runtime validation unavailable: ") + result.getValue());
+    tasks.submit(() -> serializerCheck(recipeId, after),
+        diagnostic -> {
+          checkingInferredSlot = false;
+          if (!alive || revision != session.revision() || !raw.getText().equals(before)) return;
+          if (diagnostic.isEmpty()) raw.setText(after);
+          else if (SlotValidationBatch.sessionDiagnostic(diagnostic)) {
+            raw.setText(after);
+            notifications.show(NotificationBanner.Kind.WARNING, "Draft not verified. " + diagnostic);
+          }
+          else notifications.show(NotificationBanner.Kind.ERROR, "Slot change rejected: " + diagnostic);
+        }, error -> {
+          checkingInferredSlot = false;
+          if (alive) notifications.show(NotificationBanner.Kind.ERROR,
+              Objects.toString(error.getMessage(), "Runtime validation unavailable"));
+        });
+  }
+
+  private String serializerCheck(String id, String json) {
+    if (dynamicValidation == null) return "Connect and synchronize to validate this recipe";
+    try {
+      // Allow the transport's 15 s socket deadline to finish before the UI watchdog.
+      return dynamicValidation.apply(id, json).orTimeout(20, java.util.concurrent.TimeUnit.SECONDS).join();
+    } catch (java.util.concurrent.CompletionException failure) {
+      for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+        if (cause instanceof java.util.concurrent.TimeoutException || cause instanceof java.net.SocketTimeoutException)
+          return "TimeoutException: Return to Minecraft, resume the world and retry validation.";
+        if (cause instanceof java.net.SocketException || cause instanceof java.io.EOFException)
+          return "Connect and synchronize again to validate this recipe.";
       }
-    }, error -> {
-      checkingInferredSlot = false;
-      if (alive) issues.setText(Objects.toString(error.getMessage(), "Runtime validation unavailable"));
-    });
+      throw failure;
+    }
   }
 
   private void patch(final java.util.function.UnaryOperator<String> work) {
@@ -1067,7 +1085,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
   }
 
   private void save(final Runnable afterSave) {
-    save(afterSave, true);
+    save(afterSave, !dynamicSource.isDraft(session.source()) || dynamicValidationAvailable.getAsBoolean());
   }
 
   private void save(final Runnable afterSave, final boolean validateRuntime) {
@@ -1085,6 +1103,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     saving = true;
     saveButton.setDisable(true);
     final var catalog = machines;
+    final var pendingReason = new java.util.concurrent.atomic.AtomicReference<String>();
     tasks.submit(() -> {
       final var migration = checkMigration(text, target, catalog);
       if (!migration.issues().isEmpty()) throw new IllegalArgumentException(String.join("\n", migration.issues()));
@@ -1095,14 +1114,14 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
         if (!forms.type(session.originalJson()).equals(valid.recipe().type().displayId()))
           throw new IllegalArgumentException("Changing the serializer requires a new recipe");
         var replacement = valid.recipe();
-        if (validateRuntime) {
-          if (dynamicValidation == null) throw new IllegalStateException("Connect and synchronize to validate this recipe");
-          final String diagnostic = dynamicValidation.apply(migration.target().toString(), text)
-              .orTimeout(12, java.util.concurrent.TimeUnit.SECONDS).join();
-          if (!diagnostic.isEmpty()) throw new IllegalArgumentException(diagnostic);
+        final String diagnostic = validateRuntime ? serializerCheck(migration.target().toString(), text) : "";
+        if (!diagnostic.isEmpty() && !SlotValidationBatch.sessionDiagnostic(diagnostic))
+          throw new IllegalArgumentException(diagnostic);
+        if (validateRuntime && diagnostic.isEmpty()) {
           replacement = editor.validator().validate(migration.target(), text,
               dynamicSource.validated(source, migration.target(), text)).recipe();
         } else {
+          pendingReason.set(diagnostic);
           replacement = editor.validator().validate(migration.target(), text,
               dynamicSource.unvalidated(source, migration.target())).recipe();
         }
@@ -1134,9 +1153,10 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       if (!raw.getText().equals(text)) raw.setText(text);
       session.markSaved(text);
       logger.debug("Recipe draft saved: {}", session.id());
-      notifications.show(NotificationBanner.Kind.SUCCESS, validateRuntime
-          ? "Recipe saved to project memory. Use Save Project to persist it to disk."
-          : "Draft saved to project memory. Use Save Project to keep it and validate in Minecraft before export.");
+      if (pendingReason.get() == null)
+        notifications.show(NotificationBanner.Kind.SUCCESS, "Recipe saved to project memory. Use Save Project to persist it to disk.");
+      else notifications.show(NotificationBanner.Kind.WARNING, "Draft saved in memory without serializer verification. "
+          + pendingReason.get() + " Save the project and validate in Minecraft before export.");
       afterSave.run();
       if (alive) validateDraft();
     }, error -> {
