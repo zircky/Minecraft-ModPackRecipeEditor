@@ -54,7 +54,7 @@ final class DynamicRecipeEditor {
   private static final com.fasterxml.jackson.databind.ObjectReader JSON = new com.fasterxml.jackson.databind.ObjectMapper()
       .reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
-  private static JsonElement parseFieldJson(final String text) {
+  static JsonElement parseFieldJson(final String text) {
     try {
       final var value = JSON.readTree(text);
       if (value.isMissingNode()) throw new IllegalArgumentException("Enter a JSON value");
@@ -114,12 +114,16 @@ final class DynamicRecipeEditor {
           heading.setGraphic(image);
         }));
     content.getChildren().add(heading);
-    visualSlots(recipe, inferred, discovery, textures, slotSize, language, runtimeType,
-        (owner, action) -> openSlot(owner, recipe, action, discovery, language, editSlot)).ifPresent(content.getChildren()::add);
+    final var projection = visualSlots(recipe, inferred, discovery, textures, slotSize, language, runtimeType,
+        (owner, action) -> openSlot(owner, recipe, action, discovery, language, editSlot));
+    projection.ifPresent(content.getChildren()::add);
+    final boolean astral = projection.map(node -> "astral-recipe".equals(node.getId())).orElse(false);
     final var represented = new java.util.HashSet<String>();
     for (final var slot : inferred) represented.add(slot.address().getFirst().key());
     root.entrySet().forEach(entry -> {
       final var key = entry.getKey();
+      if (astral && (!entry.getValue().isJsonPrimitive() || java.util.Set.of("required_type", "produced_lumen",
+          "lumen_to_crystallize", "generated_fluid", "fluid_input").contains(key))) return;
       if (CreateRecipeView.covered(serializer, key)) return;
       if (key.equals("type") || represented.contains(key) || key.equals("chance") &&
           inferred.stream().filter(s -> s.role() == Direction.OUTPUT).count() == 1 && entry.getValue() instanceof JsonPrimitive chance
@@ -139,6 +143,14 @@ final class DynamicRecipeEditor {
                              final DiscoveryResult discovery, final TextureResourceService textures, final double slotSize,
                              final String language, final String runtimeType, final java.util.function.BiConsumer<Node, Action> open) {
     final var config = RecipeTypePresentation.get(recipe.type().displayId(), runtimeType);
+    if (change != null && AstralRecipeView.supports(recipe.type().displayId())) {
+      final var payload = JsonParser.parseString(recipe.rawJson()).getAsJsonObject();
+      try {
+        return Optional.of(new AstralRecipeView(payload, discovery, textures, language, change).render());
+      } catch (RuntimeException incompatible) {
+        org.slf4j.LoggerFactory.getLogger(AstralRecipeView.class).warn("Unsupported Astral layout {}", recipe.id(), incompatible);
+      }
+    }
     final var special = CreateRecipeView.render(recipe, discovery, textures, language, change);
     if (special.isPresent()) return special;
     final var profile = DynamicSlotProfile.forRecipe(recipe, snapshot == null ? discovery.recipes() : snapshot);

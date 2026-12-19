@@ -1296,6 +1296,12 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     id.setPromptText("namespace:path");
     final var detail = new Label("Select a recipe type");
     detail.setWrapText(true);
+    final var templates = new ComboBox<String>();
+    templates.setId("astral-template");
+    templates.setMaxWidth(Double.MAX_VALUE);
+    templates.setVisible(false);
+    templates.managedProperty().bind(templates.visibleProperty());
+    final var examples = new TreeMap<String,String>();
     final var confirmTemplate = new CheckBox("Use the existing recipe with all its fields and conditions");
     confirmTemplate.setVisible(false);
     confirmTemplate.managedProperty().bind(confirmTemplate.visibleProperty());
@@ -1314,6 +1320,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       detail.setText(type == null ? "Select a recipe type" : type.id() + "\n" + type.reason());
       final boolean copy = type != null && type.reason().startsWith("Template:");
       confirmTemplate.setVisible(copy);
+      if (templates.isVisible() && type != null)
+        detail.setText(type.id() + "\nChoose a recipe to copy. Offline drafts need validation before export.");
       String failure = "";
       if (!id.getText().isBlank()) try {
         final var location = validateNewId(id.getText());
@@ -1329,10 +1337,21 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
           || copy && !confirmTemplate.isSelected());
     };
     types.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> {
+      templates.setVisible(false);
+      examples.clear();
+      if (b != null && b.supported() && runtime != null && AstralRecipeView.supports(b.id())) {
+        for (var base : runtime.visible().findRecipesByType(ResourceLocation.parse(b.id())))
+          if (new DynamicRecipeSource().isBase(base.source(), b.id()))
+            examples.put(base.id().toString(), base.rawJson());
+        templates.getItems().setAll(examples.keySet());
+        templates.setVisible(!examples.isEmpty());
+        templates.getSelectionModel().selectFirst();
+      }
       confirmTemplate.setSelected(false);
       validate.run();
     });
     id.textProperty().addListener((o, a, b) -> validate.run());
+    templates.valueProperty().addListener((o, a, b) -> confirmTemplate.setSelected(false));
     confirmTemplate.selectedProperty().addListener((o, a, b) -> validate.run());
     final Runnable filter = () -> {
       final String query = search.getText().strip().toLowerCase(Locale.ROOT);
@@ -1342,7 +1361,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     search.textProperty().addListener((o, a, b) -> filter.run());
     source.valueProperty().addListener((o, a, b) -> filter.run());
     search.setText(initialType);
-    final var content = new VBox(8, new HBox(8, search, source), types, detail, confirmTemplate, id, error);
+    final var content = new VBox(8, new HBox(8, search, source), types, detail, templates, confirmTemplate, id, error);
     content.setPrefWidth(580);
     dialog.getDialogPane().setContent(content);
     final var candidates = editor.effective().recipes();
@@ -1357,7 +1376,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       rows.stream().filter(option -> option.id().equals(initialType)).findFirst().ifPresent(types.getSelectionModel()::select);
     }, this::error);
     dialog.setResultConverter(button -> button == create ? types.getSelectionModel().getSelectedItem() : null);
-    dialog.showAndWait().ifPresent(type -> openNewRecipe(validateNewId(id.getText()), type.template()));
+    dialog.showAndWait().ifPresent(type -> openNewRecipe(validateNewId(id.getText()),
+        templates.isVisible() && templates.getValue() != null ? examples.get(templates.getValue()) : type.template()));
   }
 
   private List<CreationType> creationTypes(final List<RecipeDefinition> recipes, final List<RecipeDefinition> staticRecipes,
@@ -1392,7 +1412,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       else result.putIfAbsent(id, new CreationType(id, source, "", "No verified template for this recipe type."));
     }
     dynamic.forEach((serializer, example) -> result.compute(serializer, (id, current) ->
-        current != null && current.supported() ? current : new CreationType(id, "Runtime", example.json(),
+        current != null && current.supported() ? current : new CreationType(id, AstralRecipeView.supports(id) ? "Astral Sorcery" : "Runtime", example.json(),
             "Template: " + example.recipeId() + ". " + example.evidence()
                 + " Review copied fields. Save requires validation in the synchronized game.")));
     if (integration.minecraftVersion().equals("1.21.1")
@@ -1542,9 +1562,9 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         final var roles = runtime == null ? RecipeViewerRoles.EMPTY : runtime.viewerRoles();
         final var slots = ImplicitFluidSlots.project(root, runtimeType(recipe.id()), editorDiscovery.registry(),
             new InferredRecipeSlots().find(root, roles, recipe.id().toString()));
-        if (slots.isEmpty())
+        if (slots.isEmpty() && !AstralRecipeView.supports(recipe.type().displayId()))
           return new BadgeData("FIELDS_ONLY", "This recipe opens in a structured editor. No visual slot shape was identified.");
-        if (slots.stream().anyMatch(slot -> slot.pickable() || slot.structuredEditable()))
+        if (AstralRecipeView.supports(recipe.type().displayId()) || slots.stream().anyMatch(slot -> slot.pickable() || slot.structuredEditable()))
           return new BadgeData("DYNAMIC_EDITABLE", "Select a visual slot to edit. Offline edits need serializer validation before export.");
         return new BadgeData("DYNAMIC_READ_ONLY", "Structured fields are available. See each slot for its restriction.");
       }

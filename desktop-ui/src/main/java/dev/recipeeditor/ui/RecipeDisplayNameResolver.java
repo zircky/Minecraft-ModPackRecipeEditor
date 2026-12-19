@@ -62,6 +62,29 @@ public final class RecipeDisplayNameResolver {
   Display dynamic(final RecipeDefinition recipe, final String language, final dev.recipeeditor.recipeengine.DiscoveryResult discovery,
                   final java.util.List<InferredRecipeSlots.Slot> slots) {
     final var type = recipe.type().displayId();
+    if (AstralRecipeView.supports(type)) {
+      final var root = com.google.gson.JsonParser.parseString(recipe.rawJson()).getAsJsonObject();
+      if (root.get("produced_lumen") instanceof com.google.gson.JsonPrimitive lumen)
+        return new Display(lumen.getAsString() + (root.has("produced_lumen_amount") ? " ×" + root.get("produced_lumen_amount") : ""),
+            categoryName(type, language), typeName(type, language), Optional.empty(), 0);
+      final boolean fluid = root.has("generated_fluid");
+      var reference = root.get("generated_fluid");
+      if (root.get("output_states") instanceof com.google.gson.JsonArray states && !states.isEmpty()
+          && states.get(0) instanceof com.google.gson.JsonObject first && first.get("data") instanceof com.google.gson.JsonObject state)
+        reference = state.get("Name");
+      if (reference instanceof com.google.gson.JsonPrimitive ref && ref.isString()) {
+        final var kind = fluid ? ResourceKind.FLUID : ResourceKind.ITEM;
+        try {
+          final var id = ResourceLocation.parse(ref.getAsString());
+          final var name = registry.find(id).stream().filter(entry -> entry.kind() == kind).findFirst()
+              .map(entry -> resources.displayName(entry, language)).orElse(id.toString());
+          return new Display(name, categoryName(type, language), typeName(type, language),
+              Optional.of(new Output(kind, id, fluid ? 0 : 1)), 0);
+        } catch (IllegalArgumentException invalid) {
+          // A malformed draft can still be inspected using the regular fallback.
+        }
+      }
+    }
     final var outputs = slots.stream().filter(s -> !s.roleConflict() && s.role() ==
         dev.recipeeditor.recipeengine.RecipeMachineLayout.Direction.OUTPUT).toList();
     final var candidates = outputs.isEmpty() ? slots : outputs;
@@ -93,7 +116,7 @@ public final class RecipeDisplayNameResolver {
 
   static String quantity(final Display display) {
     return display.previewOutput().map(value -> switch (value.kind()) {
-      case FLUID -> " · " + value.amount() + " mB";
+      case FLUID -> value.amount() == 0 ? "" : " · " + value.amount() + " mB";
       default -> " · ×" + value.amount();
     }).orElse("");
   }

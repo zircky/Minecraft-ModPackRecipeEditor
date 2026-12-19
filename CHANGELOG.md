@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Create and edit recipes for the nine Astral Sorcery serializers observed in the active snapshot. Choose a starting recipe in **+ Create**. Edit the altar and relay grids, fluid reactants, item stacks and lumen settings. Complex predicates, component ingredients and modifiers use scoped JSON controls. Offline drafts still require validation in Minecraft.
 - Edit Create mechanical crafting recipes in a resizable grid. Reuse ingredient symbols and remove unused keys when editing cells.
 - View Create assembly steps in order. Edit ingredients, fluids, results, loop counts and output weights. The editor recalculates probabilities from the total weight.
 - Reload recipe descriptions from the Recipes menu. Report invalid user files with their path, support trailing wildcards, and distinguish zero-only observations from evidence of a fraction scale. Clearable slots now include a right-click hint.
