@@ -424,6 +424,26 @@ final class Phase52OfflineSlotTest {
         sidebar[0].dynamicValidation((recipe, json) -> fail("Offline edits must not call Companion"), () -> false);
         invoke(edit, sidebar[0], slot, replace);
         assertTrue(body.getText().contains("minecraft:stone"));
+        sidebar[0].undoDraft(false);
+        assertEquals(raw, body.getText());
+        sidebar[0].undoDraft(true);
+        assertTrue(body.getText().contains("minecraft:stone"));
+        sidebar[0].undoDraft(false);
+        sidebar[0].dynamicValidation((recipe, json) ->
+            CompletableFuture.failedFuture(new java.util.concurrent.TimeoutException()), () -> true);
+        invoke(edit, sidebar[0], slot, replace);
+      });
+      await(() -> !((boolean) field(checking, sidebar[0])));
+      FxLayoutTestSupport.run(() -> {
+        assertTrue(((TextArea) field(rawField, sidebar[0])).getText().contains("minecraft:stone"));
+        sidebar[0].undoDraft(false);
+        sidebar[0].dynamicValidation((recipe, json) ->
+            CompletableFuture.completedFuture("Connect and synchronize the current world before validating recipes"), () -> true);
+        invoke(edit, sidebar[0], slot, replace);
+      });
+      await(() -> !((boolean) field(checking, sidebar[0])));
+      FxLayoutTestSupport.run(() -> {
+        assertTrue(((TextArea) field(rawField, sidebar[0])).getText().contains("minecraft:stone"));
       });
       final var save = RecipeEditorSidebar.class.getDeclaredField("saveButton");
       save.setAccessible(true);

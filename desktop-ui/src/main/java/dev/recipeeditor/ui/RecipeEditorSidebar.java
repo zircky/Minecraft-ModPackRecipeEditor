@@ -1018,17 +1018,37 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     final String recipeId = session.id().toString();
     final long revision = session.revision();
     checkingInferredSlot = true;
-    tasks.submit(() -> dynamicValidation.apply(recipeId, after).orTimeout(10, java.util.concurrent.TimeUnit.SECONDS).join(),
+    tasks.submit(() -> serializerCheck(recipeId, after),
         diagnostic -> {
           checkingInferredSlot = false;
           if (!alive || revision != session.revision() || !raw.getText().equals(before)) return;
           if (diagnostic.isEmpty()) raw.setText(after);
+          else if (SlotValidationBatch.sessionDiagnostic(diagnostic)) {
+            raw.setText(after);
+            notifications.show(NotificationBanner.Kind.WARNING, "Draft not verified. " + diagnostic);
+          }
           else notifications.show(NotificationBanner.Kind.ERROR, "Slot change rejected: " + diagnostic);
         }, error -> {
           checkingInferredSlot = false;
           if (alive) notifications.show(NotificationBanner.Kind.ERROR,
               Objects.toString(error.getMessage(), "Runtime validation unavailable"));
         });
+  }
+
+  private String serializerCheck(String id, String json) {
+    if (dynamicValidation == null) return "Connect and synchronize to validate this recipe";
+    try {
+      // Allow the transport's 15 s socket deadline to finish before the UI watchdog.
+      return dynamicValidation.apply(id, json).orTimeout(20, java.util.concurrent.TimeUnit.SECONDS).join();
+    } catch (java.util.concurrent.CompletionException failure) {
+      for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+        if (cause instanceof java.util.concurrent.TimeoutException || cause instanceof java.net.SocketTimeoutException)
+          return "TimeoutException: Return to Minecraft, resume the world and retry validation.";
+        if (cause instanceof java.net.SocketException || cause instanceof java.io.EOFException)
+          return "Connect and synchronize again to validate this recipe.";
+      }
+      throw failure;
+    }
   }
 
   private void patch(final java.util.function.UnaryOperator<String> work) {
@@ -1065,7 +1085,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
   }
 
   private void save(final Runnable afterSave) {
-    save(afterSave, true);
+    save(afterSave, !dynamicSource.isDraft(session.source()) || dynamicValidationAvailable.getAsBoolean());
   }
 
   private void save(final Runnable afterSave, final boolean validateRuntime) {
@@ -1083,6 +1103,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     saving = true;
     saveButton.setDisable(true);
     final var catalog = machines;
+    final var pendingReason = new java.util.concurrent.atomic.AtomicReference<String>();
     tasks.submit(() -> {
       final var migration = checkMigration(text, target, catalog);
       if (!migration.issues().isEmpty()) throw new IllegalArgumentException(String.join("\n", migration.issues()));
@@ -1093,14 +1114,14 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
         if (!forms.type(session.originalJson()).equals(valid.recipe().type().displayId()))
           throw new IllegalArgumentException("Changing the serializer requires a new recipe");
         var replacement = valid.recipe();
-        if (validateRuntime) {
-          if (dynamicValidation == null) throw new IllegalStateException("Connect and synchronize to validate this recipe");
-          final String diagnostic = dynamicValidation.apply(migration.target().toString(), text)
-              .orTimeout(12, java.util.concurrent.TimeUnit.SECONDS).join();
-          if (!diagnostic.isEmpty()) throw new IllegalArgumentException(diagnostic);
+        final String diagnostic = validateRuntime ? serializerCheck(migration.target().toString(), text) : "";
+        if (!diagnostic.isEmpty() && !SlotValidationBatch.sessionDiagnostic(diagnostic))
+          throw new IllegalArgumentException(diagnostic);
+        if (validateRuntime && diagnostic.isEmpty()) {
           replacement = editor.validator().validate(migration.target(), text,
               dynamicSource.validated(source, migration.target(), text)).recipe();
         } else {
+          pendingReason.set(diagnostic);
           replacement = editor.validator().validate(migration.target(), text,
               dynamicSource.unvalidated(source, migration.target())).recipe();
         }
@@ -1132,9 +1153,10 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       if (!raw.getText().equals(text)) raw.setText(text);
       session.markSaved(text);
       logger.debug("Recipe draft saved: {}", session.id());
-      notifications.show(NotificationBanner.Kind.SUCCESS, validateRuntime
-          ? "Recipe saved to project memory. Use Save Project to persist it to disk."
-          : "Draft saved to project memory. Use Save Project to keep it and validate in Minecraft before export.");
+      if (pendingReason.get() == null)
+        notifications.show(NotificationBanner.Kind.SUCCESS, "Recipe saved to project memory. Use Save Project to persist it to disk.");
+      else notifications.show(NotificationBanner.Kind.WARNING, "Draft saved in memory without serializer verification. "
+          + pendingReason.get() + " Save the project and validate in Minecraft before export.");
       afterSave.run();
       if (alive) validateDraft();
     }, error -> {

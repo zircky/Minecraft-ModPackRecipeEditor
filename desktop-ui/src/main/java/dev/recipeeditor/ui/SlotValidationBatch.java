@@ -93,7 +93,7 @@ final class SlotValidationBatch {
         Map.copyOf(reasons), List.copyOf(coverage));
   }
 
-  private static boolean sessionDiagnostic(final String diagnostic) {
+  static boolean sessionDiagnostic(final String diagnostic) {
     return diagnostic.startsWith("Connect and synchronize")
         || diagnostic.startsWith("The connected instance differs")
         || diagnostic.startsWith("World or datapacks changed")
