@@ -55,7 +55,7 @@ final class RecipeEditorSidebarTest {
           final var toolbar = (ToolBar) view.lookup(".tool-bar");
           final var create = toolbar.getItems().stream().filter(Button.class::isInstance).map(Button.class::cast)
               .filter(action -> action.getText().equals("+ Create")).findFirst().orElseThrow();
-          final var edit = ((javafx.scene.layout.HBox) view.getTop()).getChildren().stream()
+          final var edit = view.getTop().lookupAll(".menu-button").stream()
               .filter(MenuButton.class::isInstance).map(MenuButton.class::cast)
               .flatMap(menu -> menu.getItems().stream()).filter(action -> "Edit".equals(action.getText())).findFirst().orElseThrow();
           assertFalse(create.isDisabled());

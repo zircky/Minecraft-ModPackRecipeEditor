@@ -15,7 +15,23 @@ final class RecipeTypePresentationTest {
       assertNotNull(stream);
       var root = new ObjectMapper().enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY).readTree(stream);
       var catalog = RecipeTypePresentation.parse(root, warning -> fail(warning));
-      assertEquals("create:deployer", catalog.get("create:sequenced_assembly").icon().toString());
+      var machines = new HashMap<String, Set<String>>();
+      catalog.forEach((type, row) -> {
+        if (row.icon() != null) machines.computeIfAbsent(row.icon().toString(), ignored -> new HashSet<>()).add(type);
+      });
+      assertEquals(143, machines.values().stream().mapToInt(Set::size).sum());
+      assertEquals(138, machines.size());
+      machines.values().removeIf(types -> types.size() == 1);
+      assertEquals(Map.of(
+          "create:deployer", Set.of("create:deploying", "create:sequenced_assembly"),
+          "create:mechanical_press", Set.of("create:compacting", "create:pressing"),
+          "create:encased_fan", Set.of("create:haunting", "create:splashing"),
+          "immersiveengineering:blast_furnace", Set.of("immersiveengineering:blast_furnace", "immersiveengineering:blast_furnace_fuel"),
+          "mekanism:chemical_oxidizer", Set.of("mekanism:chemical_conversion", "mekanism:oxidizing")), machines);
+      assertEquals(List.of("/left_reagent", "/input", "/right_reagent", "->", "/output"),
+          catalog.get("enderio:vat_fermenting").layout());
+      assertEquals("immersiveengineering:creosote",
+          catalog.get("immersiveengineering:coke_oven").implicitFluids().get("/creosote").id().toString());
       assertEquals("weight", catalog.get("create:sequenced_assembly").chanceScale());
       assertEquals(3, catalog.get("immersiveengineering:bottling_machine").capacity().get("/results"));
       assertTrue(catalog.entrySet().stream().filter(e -> e.getKey().startsWith("gtceu:"))
