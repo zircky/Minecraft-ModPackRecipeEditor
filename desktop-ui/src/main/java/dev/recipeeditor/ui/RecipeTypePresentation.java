@@ -10,9 +10,9 @@ import java.util.*;
 import java.util.function.Consumer;
 
 record RecipeTypePresentation(ResourceLocation icon, List<String> layout, Map<String, Integer> capacity,
-                              Map<String, Fluid> implicitFluids, String chanceScale) {
+                              Map<String, Fluid> implicitFluids, String chanceScale, Map<String, ResourceLocation> tierIcons) {
   record Fluid(ResourceLocation id, Direction role) {}
-  private static final RecipeTypePresentation EMPTY = new RecipeTypePresentation(null, List.of(), Map.of(), Map.of(), null);
+  private static final RecipeTypePresentation EMPTY = new RecipeTypePresentation(null, List.of(), Map.of(), Map.of(), null, Map.of());
   private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(RecipeTypePresentation.class);
   private static final ObjectReader JSON = new ObjectMapper().reader()
       .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS, DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
@@ -83,9 +83,17 @@ record RecipeTypePresentation(ResourceLocation icon, List<String> layout, Map<St
       final var value = entry.getValue();
       try {
         ResourceLocation.parse(key.endsWith("*") ? key.substring(0, key.length() - 1) + "x" : key);
-        checkFields(value, Set.of("icon", "layout", "capacity", "implicitFluids", "chanceScale"), key, warning);
+        checkFields(value, Set.of("icon", "layout", "capacity", "implicitFluids", "chanceScale", "tierIcons"), key, warning);
         require(!value.has("icon") || value.get("icon").isTextual(), "icon must be an item ID");
         final var icon = value.has("icon") ? ResourceLocation.parse(value.get("icon").asText("")) : null;
+        final var tierIcons = new HashMap<String, ResourceLocation>();
+        if (value.has("tierIcons")) {
+          require(value.get("tierIcons").isObject(), "tierIcons must map required_type values to item IDs");
+          value.get("tierIcons").fields().forEachRemaining(pair -> {
+            require(!pair.getKey().isBlank() && pair.getValue().isTextual(), "invalid tierIcons entry");
+            tierIcons.put(pair.getKey(), ResourceLocation.parse(pair.getValue().textValue()));
+          });
+        }
         final var layout = new ArrayList<String>();
         if (value.has("layout")) {
           require(value.get("layout").isArray(), "layout must be an array");
@@ -121,7 +129,7 @@ record RecipeTypePresentation(ResourceLocation icon, List<String> layout, Map<St
         }
         final String scale = value.has("chanceScale") ? value.get("chanceScale").asText("") : null;
         require(scale == null || Set.of("fraction", "percent", "gtDivide", "weight").contains(scale), "invalid chanceScale");
-        entries.put(key, new RecipeTypePresentation(icon, List.copyOf(layout), Map.copyOf(sizes), Map.copyOf(fluids), scale));
+        entries.put(key, new RecipeTypePresentation(icon, List.copyOf(layout), Map.copyOf(sizes), Map.copyOf(fluids), scale, Map.copyOf(tierIcons)));
       } catch (IllegalArgumentException error) {
         throw new IllegalArgumentException(key + ": " + error.getMessage(), error);
       }

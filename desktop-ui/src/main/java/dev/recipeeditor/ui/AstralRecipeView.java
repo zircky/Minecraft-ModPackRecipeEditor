@@ -325,7 +325,17 @@ record AstralRecipeView(JsonObject root, DiscoveryResult discovery, TextureResou
       case "astralsorcery:lumen_generation" -> row(resources("input", false, false), arrow, lumen("produced_lumen"));
       default -> throw new IllegalArgumentException(type);
     };
-    final var box = new VBox(12, layout);
+    final var box = new VBox(12);
+    final var info = RecipeTypePresentation.get(type, type);
+    final var icon = root.has("required_type") ? info.tierIcons().getOrDefault(root.get("required_type").getAsString(), info.icon()) : info.icon();
+    if (icon != null && discovery.registry().find(icon).stream().anyMatch(entry -> entry.kind() == ResourceKind.ITEM)) {
+      final var item = new JsonObject();
+      item.addProperty("item", icon.toString());
+      final var machine = tile(item, false, 32);
+      machine.setMouseTransparent(true);
+      box.getChildren().add(row(machine, new Label(type.substring(type.indexOf(':') + 1).replace('_', ' '))));
+    }
+    box.getChildren().add(layout);
     box.setId("astral-recipe");
     box.setAlignment(Pos.CENTER);
     if (root.has("required_constellation")) box.getChildren().add(new Label("Constellation  ·  " + root.get("required_constellation").getAsString()));

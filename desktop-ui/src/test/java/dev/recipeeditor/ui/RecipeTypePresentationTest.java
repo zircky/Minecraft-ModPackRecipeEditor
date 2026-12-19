@@ -10,6 +10,24 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class RecipeTypePresentationTest {
+  @Test void bundledMachinesShareIconsWithoutLosingLayoutOrScale() throws Exception {
+    try (var stream = RecipeTypePresentation.class.getResourceAsStream("recipe-type-presentation.json")) {
+      assertNotNull(stream);
+      var root = new ObjectMapper().enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY).readTree(stream);
+      var catalog = RecipeTypePresentation.parse(root, warning -> fail(warning));
+      assertEquals(143, catalog.values().stream().filter(row -> row.icon() != null).count());
+      assertEquals(catalog.get("mekanism:oxidizing").icon(), catalog.get("mekanism:chemical_conversion").icon());
+      assertEquals("create:mechanical_press", catalog.get("create:compacting").icon().toString());
+      assertEquals("create:deployer", catalog.get("create:sequenced_assembly").icon().toString());
+      assertEquals("weight", catalog.get("create:sequenced_assembly").chanceScale());
+      assertEquals(3, catalog.get("immersiveengineering:bottling_machine").capacity().get("/results"));
+      assertTrue(catalog.entrySet().stream().filter(e -> e.getKey().startsWith("gtceu:"))
+          .allMatch(e -> "gtDivide".equals(e.getValue().chanceScale())));
+      for (String tier : List.of("illumination", "resonance", "luminance", "radiance"))
+        assertEquals("astralsorcery:altar_" + tier, catalog.get("astralsorcery:altar_crafting").tierIcons().get(tier).toString());
+    }
+  }
+
   @Test void validatesSchemaAndWarnsOnUnknownProperties() throws Exception {
     final var warnings = new ArrayList<String>();
     final var mapper = new ObjectMapper();

@@ -32,6 +32,9 @@ Escape a literal slash as `~1` and a tilde as `~0`.
   a positive integer at the top level qualifies if exactly one registered fluid has
   that path. The inferred slot appears on the output side with an unconfirmed role.
   Use an explicit mapping when two namespaces share a path or the fluid is an input.
+* `tierIcons` maps an Astral Sorcery altar's `required_type` to an item ID.
+  For example, `{"resonance":"astralsorcery:altar_resonance"}` selects the resonance altar.
+  The editor uses `icon` when the tier has no mapping.
 * `icon` is an item ID. `layout` orders groups around one `->`. `capacity` accepts
   integers from 1 to 256 per group.
 * `chanceScale` accepts `fraction`, `percent`, `gtDivide` (hundredths of a percent)
