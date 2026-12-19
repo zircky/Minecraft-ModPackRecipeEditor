@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.22.0-alpha — 2026-12-19
 
 ### Changed
 
@@ -14,6 +14,17 @@
 - Add resources from empty slots using observed serializer examples. Clear optional slots from their context menu. Empty placeholders never enter exported JSON.
 - Edit known chances in percentages and keep the original scale on save. Show ambiguous values in their original units.
 - Validate connected slot changes before applying them. Offline changes are saved as unverified drafts and still require serializer validation before export.
+
+### Fixed
+
+- A timeout or a request to reconnect and synchronize leaves the change in an unverified draft. A serializer rejection keeps the previous value. Unverified drafts still need validation before normal export.
+
+### Known limitations
+
+- Create sequenced assembly shows the existing step order and number of steps. Both are read-only.
+- Machine icons cover part of the catalog. A shared icon can represent more than one recipe type. Chemical resources lack textures.
+- GregTech chances use `gtDivide` (divide the stored value by 100 for display as a percentage).
+- Live serializer checks on Minecraft 1.21.1 covered eight examples in pack B. These were IE grinding disk bottling, coke and alluvial sift, Ender IO hootch, Create crushing wheel and precision mechanism, Astral Sorcery luminance altar and GT nether brick wall assembly. Acceptance of other recipes depends on their installed serializers.
 
 ## 1.21.0-alpha — 2026-12-17
 
