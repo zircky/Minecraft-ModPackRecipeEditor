@@ -11,6 +11,7 @@
     "icon": "enderio:vat",
     "layout": ["/left_reagent", "/input", "/right_reagent", "->", "/output"]
   },
-  "create:sequenced_assembly": {"icon": "create:deployer"},
+  "gtceu:*": {"chanceScale": "gtDivide"},
+  "create:sequenced_assembly": {"chanceScale": "weight", "icon": "create:deployer"},
   "create:mechanical_crafting": {"icon": "create:mechanical_crafter"}
 }

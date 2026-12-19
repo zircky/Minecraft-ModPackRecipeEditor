@@ -409,7 +409,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       return;
     }
     if (dynamicSource.isDraft(session.source())) {
-      final var dynamic = new DynamicRecipeEditor(snapshotRecipes);
+      final var dynamic = new DynamicRecipeEditor(snapshotRecipes, this::validateDynamicChange);
       if (savedPending())
         visual.getChildren().add(new Label("Saved project draft · not verified by the game serializer."));
       if (!dynamicValidationAvailable.getAsBoolean())
@@ -995,7 +995,12 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
   }
 
   private void validateInferredSlot(final InferredRecipeSlots.Slot slot, final java.util.function.UnaryOperator<String> work) {
-    if (checkingInferredSlot || (!slot.pickable() && !slot.structuredEditable())) return;
+    if (!slot.pickable() && !slot.structuredEditable()) return;
+    validateDynamicChange(work);
+  }
+
+  void validateDynamicChange(java.util.function.UnaryOperator<String> work) {
+    if (checkingInferredSlot) return;
     final String before = raw.getText();
     final String after;
     try {

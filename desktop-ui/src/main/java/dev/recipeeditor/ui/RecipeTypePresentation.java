@@ -19,7 +19,8 @@ record RecipeTypePresentation(ResourceLocation icon, List<String> layout, Map<St
 
   private static final class Catalog {
     static final Map<String, RecipeTypePresentation> BUNDLED = bundled();
-    static final Map<String, RecipeTypePresentation> USER = user();
+    static String warning = "";
+    static volatile Map<String, RecipeTypePresentation> USER = user();
   }
 
   static RecipeTypePresentation get(String serializer, String type) {
@@ -29,8 +30,26 @@ record RecipeTypePresentation(ResourceLocation icon, List<String> layout, Map<St
   static RecipeTypePresentation resolve(Map<String, RecipeTypePresentation> user, Map<String, RecipeTypePresentation> bundled,
                                         String serializer, String type) {
     final String fallback = Objects.requireNonNullElse(type, "");
-    return user.getOrDefault(serializer, user.getOrDefault(fallback,
-        bundled.getOrDefault(serializer, bundled.getOrDefault(fallback, EMPTY))));
+    for (var map : List.of(user, bundled)) {
+      if (map.containsKey(serializer)) return map.get(serializer);
+      if (map.containsKey(fallback)) return map.get(fallback);
+      String best = null;
+      for (String pattern : map.keySet()) {
+        if (!pattern.endsWith("*")) continue;
+        final var prefix = pattern.substring(0, pattern.length() - 1);
+        if ((serializer.startsWith(prefix) || fallback.startsWith(prefix)) &&
+            (best == null || pattern.length() > best.length())) best = pattern;
+      }
+      if (best != null) return map.get(best);
+    }
+    return EMPTY;
+  }
+
+  static String warning() { return Catalog.warning; }
+
+  static void reload() {
+    Catalog.warning = "";
+    Catalog.USER = user();
   }
 
   private static Map<String, RecipeTypePresentation> bundled() {
@@ -49,6 +68,7 @@ record RecipeTypePresentation(ResourceLocation icon, List<String> layout, Map<St
       try (var in = Files.newInputStream(path)) {
         return parse(JSON.readTree(in), message -> LOG.warn("{}: {}", path, message));
       } catch (IOException | IllegalArgumentException error) {
+        Catalog.warning = path + " - " + error.getMessage();
         LOG.warn("Ignoring {}: {}", path, error.getMessage());
       }
     }
@@ -62,7 +82,7 @@ record RecipeTypePresentation(ResourceLocation icon, List<String> layout, Map<St
       final String key = entry.getKey();
       final var value = entry.getValue();
       try {
-        ResourceLocation.parse(key);
+        ResourceLocation.parse(key.endsWith("*") ? key.substring(0, key.length() - 1) + "x" : key);
         checkFields(value, Set.of("icon", "layout", "capacity", "implicitFluids", "chanceScale"), key, warning);
         require(!value.has("icon") || value.get("icon").isTextual(), "icon must be an item ID");
         final var icon = value.has("icon") ? ResourceLocation.parse(value.get("icon").asText("")) : null;
@@ -100,7 +120,7 @@ record RecipeTypePresentation(ResourceLocation icon, List<String> layout, Map<St
           });
         }
         final String scale = value.has("chanceScale") ? value.get("chanceScale").asText("") : null;
-        require(scale == null || Set.of("fraction", "percent", "gtDivide").contains(scale), "invalid chanceScale");
+        require(scale == null || Set.of("fraction", "percent", "gtDivide", "weight").contains(scale), "invalid chanceScale");
         entries.put(key, new RecipeTypePresentation(icon, List.copyOf(layout), Map.copyOf(sizes), Map.copyOf(fluids), scale));
       } catch (IllegalArgumentException error) {
         throw new IllegalArgumentException(key + ": " + error.getMessage(), error);

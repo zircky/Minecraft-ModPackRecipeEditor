@@ -60,7 +60,10 @@ final class Phase52OfflineSlotTest {
         new PickerCheck("twilightforest:uncrafting/tipped_arrow", "key", "Pick ingredient", "minecraft:arrow"));
     final var ids = new java.util.HashSet<>(checks.stream().map(PickerCheck::recipe).toList());
     final var screens = System.getenv("MRE_PHASE52_SCREENS");
-    final var examples = List.of("create:crushing/amethyst_block", "immersiveengineering:cokeoven/coke",
+    final var examples = System.getenv("MRE_PHASE52C") != null ? List.of(
+        "create:mechanical_crafting/crushing_wheel", "create:mechanical_crafting/potato_cannon",
+        "create:sequenced_assembly/precision_mechanism", "create:sequenced_assembly/sturdy_sheet",
+        "create:sequenced_assembly/track") : List.of("create:crushing/amethyst_block", "immersiveengineering:cokeoven/coke",
         "immersiveengineering:bottling/grindingdisk", "immersiveengineering:crafting/hammercrushing_iron",
         "enderio:fermenting/fluid_hootch_still", "immersiveengineering:mineral/alluvial_sift",
         "gtceu:assembler/acacia_boat", "mekanism:chemical_infusing/hydrogen_chloride");
@@ -174,6 +177,36 @@ final class Phase52OfflineSlotTest {
                 assertNotNull(title, id);
                 assertTrue(title.getText().contains(id.contains("hootch") ? "250 mB" : "\u00d7"), title.getText());
               }
+              if (id.contains("mechanical_crafting")) assertNotNull(window.lookup("#mechanical-grid"), id);
+              if (id.contains("sequenced_assembly")) assertNotNull(window.lookup("#assembly-sequence"), id);
+              if (id.contains("precision_mechanism")) {
+                final var weight = (TextField) window.lookup("#weight-0");
+                assertEquals("120", weight.getText());
+                weight.setText("30");
+                weight.fireEvent(new javafx.event.ActionEvent());
+              }
+              if (id.contains("crushing_wheel")) {
+                final var output = (RecipeSlotView) window.lookup("#create-resource");
+                final var failure = new AtomicReference<Throwable>();
+                final var waitForIcons = new javafx.animation.PauseTransition(javafx.util.Duration.millis(1200));
+                waitForIcons.setOnFinished(event -> {
+                  try {
+                    final var pane = Window.getWindows().stream().filter(Window::isShowing)
+                        .map(w -> w.getScene().getRoot()).filter(DialogPane.class::isInstance)
+                        .map(DialogPane.class::cast).findFirst().orElseThrow();
+                    assertEquals("create:crushing_wheel", ((TextField) pane.lookup("#ingredient-id")).getText());
+                    assertEquals(2, ((Spinner<?>) pane.lookup("#ingredient-amount")).getValue());
+                    capture(pane, Path.of(screens), name + "-picker");
+                  } catch (Throwable e) { failure.set(e); }
+                  finally {
+                    Window.getWindows().stream().filter(w -> w.getScene().getRoot() instanceof DialogPane)
+                        .toList().forEach(Window::hide);
+                  }
+                });
+                waitForIcons.play();
+                output.fire();
+                if (failure.get() != null) throw new AssertionError(failure.get());
+              }
               if (id.contains("alluvial_sift")) assertEquals(6, window.lookupAll(".recipe-chance-overlay").size());
               if (id.contains("cokeoven") || id.contains("grindingdisk") || id.contains("amethyst_block")) {
                 final var slot = new AtomicReference<RecipeSlotView>();
@@ -233,6 +266,25 @@ final class Phase52OfflineSlotTest {
                 } catch (ReflectiveOperationException error) { throw new AssertionError(error); }
               }
             });
+            if (id.contains("precision_mechanism") || id.contains("crushing_wheel")) {
+              final var close = RecipeBrowserView.class.getDeclaredMethod("closeStaticDraft");
+              close.setAccessible(true);
+              if (id.contains("precision_mechanism")) {
+                await(() -> ((Parent) field(sidebar, view[0])).lookupAll(".label").stream()
+                    .anyMatch(node -> node instanceof javafx.scene.control.Label label && "50%".equals(label.getText())));
+                await(() -> ((Parent) field(sidebar, view[0])).lookupAll(".inventory-preview").stream()
+                    .noneMatch(node -> "PREVIEW_REQUESTED".equals(node.getProperties().get("inventory.preview.status"))));
+              }
+              FxLayoutTestSupport.run(() -> {
+                if (id.contains("precision_mechanism")) {
+                  final var draft = (RecipeEditorSidebar) field(sidebar, view[0]);
+                  draft.applyCss();
+                  draft.layout();
+                  capture(draft, Path.of(screens), "precision-mechanism-weight-30");
+                }
+                invoke(close, view[0]);
+              });
+            }
             if (id.contains("cokeoven") || id.contains("grindingdisk") || id.contains("amethyst_block")) {
               final var close = RecipeBrowserView.class.getDeclaredMethod("closeStaticDraft");
               close.setAccessible(true);

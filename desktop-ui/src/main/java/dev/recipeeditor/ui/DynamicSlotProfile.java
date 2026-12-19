@@ -11,7 +11,7 @@ final class DynamicSlotProfile {
   private static final Map<RecipeIndex, Map<String, DynamicSlotProfile>> CACHE = new WeakHashMap<>();
   private final Map<String, Sample> samples = new LinkedHashMap<>();
   private boolean fractional = true;
-  private boolean seenChance;
+  private boolean positiveChance;
 
   static synchronized DynamicSlotProfile forRecipe(RecipeDefinition recipe, RecipeIndex index) {
     return CACHE.computeIfAbsent(index, ignored -> new HashMap<>()).computeIfAbsent(recipe.type().displayId(), key -> {
@@ -98,7 +98,7 @@ final class DynamicSlotProfile {
     object.entrySet().forEach(entry -> {
       final var value = entry.getValue();
       if (entry.getKey().equals("chance")) {
-        seenChance = true;
+        positiveChance |= value instanceof JsonPrimitive number && number.isNumber() && number.getAsBigDecimal().signum() > 0;
         fractional &= value instanceof JsonPrimitive n && n.isNumber() && n.getAsBigDecimal().signum() >= 0
             && n.getAsBigDecimal().compareTo(java.math.BigDecimal.ONE) <= 0;
       }
@@ -110,7 +110,8 @@ final class DynamicSlotProfile {
     if (presentation.chanceScale() != null) return presentation.chanceScale();
     final var draft = new DynamicSlotProfile();
     draft.inspect(current);
-    return fractional && draft.fractional && (seenChance || draft.seenChance) ? "fraction" : null;
+    if (!fractional || !draft.fractional) return null;
+    return positiveChance || draft.positiveChance ? "fraction" : "noData";
   }
 
   private static JsonElement read(JsonObject root, List<Step> path) {

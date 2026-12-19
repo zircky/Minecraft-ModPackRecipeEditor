@@ -22,7 +22,7 @@ record SlotChance(List<Step> owner, BigDecimal raw, String scale) {
     return new SlotChance(List.copyOf(path), n.getAsBigDecimal(), scale);
   }
 
-  boolean known() { return scale != null; }
+  boolean known() { return scale != null && !scale.equals("noData") && !scale.equals("weight"); }
 
   String text() {
     final var value = !known() ? raw : switch (scale) {

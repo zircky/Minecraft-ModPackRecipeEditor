@@ -82,6 +82,8 @@ public final class RecipeSlotView extends ToggleButton {
           .append(candidates.size() > 16 ? ", …" : "");
     }
     final String description = details.toString();
+    final String clearHint = "ru_ru".equals(language) ? "\nПКМ: очистить слот" : "\nRight-click to clear slot";
+    getProperties().put("clearHint", clearHint);
     setTooltip(new Tooltip(description));
     if (!candidates.isEmpty()) {
       final int iconSize = perTick ? (int) Math.max(16, size - 28) : (int) size - 8;
@@ -122,7 +124,7 @@ public final class RecipeSlotView extends ToggleButton {
   }
 
   private void bindPreviewTooltip(final String details, final ResourcePreview preview) {
-    previewDetails.set(details);
+    previewDetails.set(details + getProperties().getOrDefault("clearSuffix", ""));
     getTooltip().textProperty().bind(javafx.beans.binding.Bindings.concat(previewDetails, "\nPreview: ", preview.displayStatus()));
   }
 
@@ -187,6 +189,9 @@ public final class RecipeSlotView extends ToggleButton {
   public void editable(final Runnable edit, final Runnable clear) {
     setOnAction(edit == null ? null : event -> edit.run());
     if (clear != null) {
+      final var hint = getProperties().get("clearHint").toString();
+      getProperties().put("clearSuffix", hint);
+      describeTooltip("", hint);
       final var action = new MenuItem("Clear slot");
       action.setOnAction(event -> clear.run());
       if (getContextMenu() == null) setContextMenu(new ContextMenu());

@@ -4,6 +4,9 @@
 
 ### Changed
 
+- Edit Create mechanical crafting recipes in a resizable grid. Reuse ingredient symbols and remove unused keys when editing cells.
+- View Create assembly steps in order. Edit ingredients, fluids, results, loop counts and output weights. The editor recalculates probabilities from the total weight.
+- Reload recipe descriptions from the Recipes menu. Report invalid user files with their path, support trailing wildcards, and distinguish zero-only observations from evidence of a fraction scale. Clearable slots now include a right-click hint.
 - Open the matching item, fluid or chemical picker directly from inferred input and output slots, with the current value and quantity preselected. Use the same interaction from the recipe preview and the draft editor.
 - Apply dynamic field edits on Enter or focus loss. Hide duplicate slot properties and the role banner while retaining saved project roles. Conflicting viewer roles remain read-only with a reason. Compound ingredients and block states open a slot-scoped JSON editor.
 - Configure machine icons, group order, capacities, implicit fluids and chance scales in [recipe type presentation](docs/recipe-type-presentation.md). Show the main dynamic result and quantity in the browser and editor.

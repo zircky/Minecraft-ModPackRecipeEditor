@@ -231,7 +231,25 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     HBox.setHgrow(header, Priority.ALWAYS);
     final var context = new HBox(4, header, filters, more);
     context.getStyleClass().add("recipe-context");
-    setTop(context);
+    final var warning = new Label();
+    warning.setWrapText(true);
+    warning.managedProperty().bind(warning.visibleProperty());
+    final Runnable refreshWarning = () -> {
+      warning.setText(RecipeTypePresentation.warning());
+      warning.setVisible(!warning.getText().isEmpty());
+    };
+    refreshWarning.run();
+    final var reload = new MenuItem("Перечитать описания");
+    reload.setOnAction(event -> {
+      RecipeTypePresentation.reload();
+      refreshWarning.run();
+      displayCache.clear();
+      table.refresh();
+      if (staticDraft != null) staticDraft.language(language.getValue());
+      else if (currentPage != null) select(currentPage);
+    });
+    more.getItems().add(reload);
+    setTop(new VBox(context, warning));
     statusDetails.bind(javafx.beans.binding.Bindings.concat(statusSummary, "\n", scope,
         "\nExport uses saved project changes."));
     table.setId("recipe-table");
@@ -2000,7 +2018,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
           target -> edit(recipe, draft -> draft.convertType(target)));
       if (selector != null) viewer.getChildren().add(selector);
     }
-    final var dynamicView = new DynamicRecipeEditor(runtime == null ? null : runtime.visible());
+    final var dynamicView = new DynamicRecipeEditor(runtime == null ? null : runtime.visible(),
+        change -> edit(recipe, draft -> draft.validateDynamicChange(change)));
     final var dynamicRoot = canEdit(recipe) && dynamicRecipe(recipe)
         ? com.google.gson.JsonParser.parseString(recipe.rawJson()).getAsJsonObject() : null;
     final var inferredLayout = dynamicRoot != null

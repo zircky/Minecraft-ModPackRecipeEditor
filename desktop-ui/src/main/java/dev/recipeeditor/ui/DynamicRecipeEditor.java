@@ -41,6 +41,13 @@ final class DynamicRecipeEditor {
   DynamicRecipeEditor() { this(null); }
 
   DynamicRecipeEditor(dev.recipeeditor.recipeengine.RecipeIndex snapshot) {
+    this(snapshot, null);
+  }
+
+  private final Consumer<UnaryOperator<String>> change;
+
+  DynamicRecipeEditor(dev.recipeeditor.recipeengine.RecipeIndex snapshot, Consumer<UnaryOperator<String>> change) {
+    this.change = change;
     this.snapshot = snapshot;
   }
 
@@ -113,6 +120,7 @@ final class DynamicRecipeEditor {
     for (final var slot : inferred) represented.add(slot.address().getFirst().key());
     root.entrySet().forEach(entry -> {
       final var key = entry.getKey();
+      if (CreateRecipeView.covered(serializer, key)) return;
       if (key.equals("type") || represented.contains(key) || key.equals("chance") &&
           inferred.stream().filter(s -> s.role() == Direction.OUTPUT).count() == 1 && entry.getValue() instanceof JsonPrimitive chance
           && chance.isNumber()) return;
@@ -131,6 +139,8 @@ final class DynamicRecipeEditor {
                              final DiscoveryResult discovery, final TextureResourceService textures, final double slotSize,
                              final String language, final String runtimeType, final java.util.function.BiConsumer<Node, Action> open) {
     final var config = RecipeTypePresentation.get(recipe.type().displayId(), runtimeType);
+    final var special = CreateRecipeView.render(recipe, discovery, textures, language, change);
+    if (special.isPresent()) return special;
     final var profile = DynamicSlotProfile.forRecipe(recipe, snapshot == null ? discovery.recipes() : snapshot);
     final var root = JsonParser.parseString(recipe.rawJson()).getAsJsonObject();
     final var scale = profile.scale(config, root);
@@ -182,7 +192,7 @@ final class DynamicRecipeEditor {
       if (chance != null) {
         if (chance.known()) tile.showPercentage(chance.text() + "%", slotSize, slot.role() == Direction.INPUT);
         else {
-          final String reason = "ru_ru".equals(language) ? "шкала неизвестна" : "unknown scale";
+          final String reason = "noData".equals(scale) ? "нет данных" : "ru_ru".equals(language) ? "шкала неизвестна" : "unknown scale";
           tile.showPercentage(chance.text(), slotSize, false);
           box.getChildren().add(new Label(slot.pointer() + " · " + chance.text() + " · " + reason));
         }

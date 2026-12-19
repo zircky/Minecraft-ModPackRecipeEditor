@@ -2,9 +2,12 @@
 
 Desktop reads [the bundled catalog](../desktop-ui/src/main/resources/dev/recipeeditor/ui/recipe-type-presentation.json)
 and optionally `%APPDATA%\MinecraftRecipeEditor\recipe-type-presentation.user.json`
-(`MRE_DATA_HOME/roaming` in isolated installations). Restart Desktop after editing.
+(`MRE_DATA_HOME/roaming` in isolated installations). Use **Recipes → … → Перечитать описания**
+after editing. An invalid user file produces a warning with the path and reason.
 The user file takes priority. A matching entry replaces the entire description for that key.
-Within a file the serializer ID wins over the runtime recipe type ID.
+Within a file the exact serializer ID wins over the exact runtime recipe type ID.
+Otherwise the longest prefix with a trailing `*` wins. For example,
+`"gtceu:*": {"chanceScale":"gtDivide"}` covers the GT namespace.
 Unknown properties generate log warnings. A malformed file is ignored as a whole.
 
 ```json
@@ -31,7 +34,9 @@ Escape a literal slash as `~1` and a tilde as `~0`.
   Use an explicit mapping when two namespaces share a path or the fluid is an input.
 * `icon` is an item ID. `layout` orders groups around one `->`. `capacity` accepts
   integers from 1 to 256 per group.
-* `chanceScale` accepts `fraction`, `percent` or `gtDivide` (hundredths of a percent).
+* `chanceScale` accepts `fraction`, `percent`, `gtDivide` (hundredths of a percent)
+  or `weight`. Create sequenced assembly uses relative weights. Missing weights
+  count as one. Other layouts without a known weight pool retain raw values.
 
 For example, the Vat layout places `left_reagent`, `input` (fluid) and
 `right_reagent` before the arrow, followed by `output`. Groups without layout
@@ -49,5 +54,6 @@ Offline edits remain unverified.
 
 The picker accepts 0 through 100 percent. For example, 20% writes `0.2` for
 `fraction`, `20` for `percent` and `2000` for `gtDivide`. Without a setting,
-only numeric observations entirely in [0, 1] imply fractions. Other values are
+only numeric observations entirely in [0, 1] with a positive sample imply fractions.
+Zero-only observations show no data. Other values are
 shown raw with an unknown-scale warning. See the [snapshot distribution](reports/PHASE52B_CHANCE.md).
