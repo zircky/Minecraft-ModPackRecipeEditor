@@ -29,7 +29,7 @@ build/distributions/windows/
     MinecraftRecipeEditor.exe
     app/
     runtime/
-  installer/MinecraftRecipeEditor-1.21.0-alpha-setup.exe
+  installer/MinecraftRecipeEditor-1.22.0-alpha-setup.exe
 ```
 
 The actual filename is derived from Gradle; update the example if the project version changes. Start the portable EXE via Explorer, a shortcut or PowerShell from any working directory. To install, run the setup EXE, choose a directory and shortcuts, and finish installation. The per-user installer provides a Start menu entry and Windows uninstall registration; remove it through Windows Installed Apps. Mutable settings/projects/logs are not installer payload and are not written into Program Files. Installation/uninstallation verification results are in [Phase 20 report](reports/PHASE20_REPORT.md).
