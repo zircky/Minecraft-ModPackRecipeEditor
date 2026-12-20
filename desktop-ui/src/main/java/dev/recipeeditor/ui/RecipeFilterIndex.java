@@ -29,7 +29,15 @@ final class RecipeFilterIndex {
     boolean contains(RecipeDefinition recipe) { return rows.contains(recipe); }
   }
 
-  record Selection(Map<String, Bucket> mods, String mod, Bucket bucket, String type) {}
+  record Selection(Map<String, Bucket> mods, String mod, Bucket bucket, String type,
+                   Map<RecipeDefinition, String> differentSerializers) {
+    String sourceHint(RecipeDefinition recipe) {
+      String serializer = differentSerializers.get(recipe);
+      return serializer == null ? "" : "\nby namespace: serializer " + serializer;
+    }
+  }
+
+  private final Map<RecipeDefinition, String> differentSerializers = new IdentityHashMap<>();
 
   private final Bucket all = new Bucket();
   private final Map<String, Bucket> sources = sorted();
@@ -40,7 +48,8 @@ final class RecipeFilterIndex {
   }
 
   RecipeFilterIndex(Stream<RecipeDefinition> rows, RegistryIndex registry, RecipeIndex originals,
-                    Map<ResourceLocation, RecipeMergeService.Entry> evidence, Predicate<ResourceLocation> hidden) {
+                    Map<ResourceLocation, RecipeMergeService.Entry> evidence, Set<String> knownMods,
+                    Predicate<ResourceLocation> hidden) {
     for (var item : registry.entries(ResourceKind.ITEM)) {
       String namespace = item.id().namespace();
       namespaces.computeIfAbsent(namespace, ignored -> new Bucket());
@@ -62,18 +71,29 @@ final class RecipeFilterIndex {
       namespaces.computeIfAbsent(namespace, ignored -> new Bucket()).add(recipe, type, false);
       var observed = evidence.get(recipe.id());
       var ids = owners(recipe, observed, originals);
-      if (ids.isEmpty() && (observed != null || recipe.source().type() == SourceType.RUNTIME
-          || recipe.source().internalPath().startsWith("changes/"))) {
-        sources.computeIfAbsent(namespace, ignored -> new Bucket()).add(recipe, type, true);
+      String owner;
+      if (!ids.isEmpty()) {
+        // Multi-mod archives can list several owners. Prefer a matching ID, then a stable tie-break.
+        owner = ids.contains(namespace) ? namespace : Collections.min(ids);
+      } else {
         String serializer = observed == null ? type : observed.runtime().serializer();
-        int colon = serializer.indexOf(':');
-        if (colon > 0) {
-          String owner = serializer.substring(0, colon);
-          if (!owner.equals(namespace) && !unknown(owner))
-            sources.computeIfAbsent(owner, ignored -> new Bucket()).add(recipe, type, true);
-        }
-      } else for (String id : ids) sources.computeIfAbsent(id, ignored -> new Bucket()).add(recipe, type, false);
+        String fallback = serializerNamespace(serializer);
+        if (knownMods.contains(namespace)) {
+          owner = namespace;
+          if (!unknown(fallback) && !namespace.equals(fallback)) differentSerializers.put(recipe, fallback);
+        } else owner = fallback;
+      }
+      sources.computeIfAbsent(owner, ignored -> new Bucket()).add(recipe, type, ids.isEmpty() && !unknown(owner));
     });
+  }
+
+  private static String serializerNamespace(String serializer) {
+    if (unknown(serializer) || serializer.indexOf(':') < 1) return "UNKNOWN";
+    try {
+      return ResourceLocation.parse(serializer).namespace();
+    } catch (IllegalArgumentException invalid) {
+      return "UNKNOWN";
+    }
   }
 
   private static boolean unknown(String id) {
@@ -100,6 +120,6 @@ final class RecipeFilterIndex {
     var mods = mode == RecipeFilterMode.SOURCE_MOD ? sources : namespaces;
     var bucket = mods.getOrDefault(mod, all);
     return new Selection(Collections.unmodifiableMap(mods), bucket == all ? "" : mod, bucket,
-        bucket.types.containsKey(type) ? type : "");
+        bucket.types.containsKey(type) ? type : "", Collections.unmodifiableMap(differentSerializers));
   }
 }

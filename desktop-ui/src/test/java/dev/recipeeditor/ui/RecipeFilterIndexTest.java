@@ -33,12 +33,13 @@ class RecipeFilterIndexTest {
   }
 
   @Test
-  void runtimeOnlyUsesBothNamespacesInSourceModeButOnlyRecipeIdInNamespaceMode() {
+  void recipeNamespaceWinsOverDifferentSerializerWithoutDoubleCounting() {
     var recipe = row("generated:one", "other:process", SourceType.RUNTIME);
     var index = new RecipeFilterIndex(Stream.of(recipe), empty, originals,
-        Map.of(recipe.id(), observation(recipe, List.of())), id -> false);
-    var source = index.select(SOURCE_MOD, "machine", "");
-    assertEquals(Set.of("machine", "generated"), source.mods().keySet());
+        Map.of(recipe.id(), observation(recipe, List.of())), Set.of("generated", "machine"), id -> false);
+    var source = index.select(SOURCE_MOD, "generated", "");
+    assertEquals(Set.of("generated"), source.mods().keySet());
+    assertEquals("by namespace: serializer machine", source.sourceHint(recipe).strip());
     assertEquals(1, source.bucket().inferred());
     assertTrue(source.bucket().contains(recipe));
     assertEquals(1, index.select(SOURCE_MOD, "", "").bucket().count());
@@ -48,13 +49,31 @@ class RecipeFilterIndexTest {
   }
 
   @Test
+  void serializerFallbackUnknownAndMultiModArchivesHaveOneBucketEach() {
+    var generated = row("data:one", "other:press", SourceType.RUNTIME);
+    var missing = row("unregistered:two", "UNKNOWN", SourceType.RUNTIME);
+    var multiple = row("pack:three", "minecraft:crafting_shaped", SourceType.MOD_JAR, "second", "first");
+    var matching = row("second:four", "minecraft:crafting_shaped", SourceType.MOD_JAR, "first", "second");
+    var index = new RecipeFilterIndex(Stream.of(generated, missing, multiple, matching), empty, originals,
+        Map.of(generated.id(), observation(generated, List.of())), Set.of("machine", "first", "second"), id -> false);
+    var source = index.select(SOURCE_MOD, "", "");
+    assertEquals(4, source.mods().values().stream().mapToInt(RecipeFilterIndex.Bucket::count).sum());
+    assertTrue(source.mods().get("machine").contains(generated));
+    assertTrue(source.mods().get("UNKNOWN").contains(missing));
+    assertTrue(source.mods().get("first").contains(multiple));
+    assertTrue(source.mods().get("second").contains(matching));
+    assertEquals("", source.sourceHint(generated));
+    assertEquals("", source.sourceHint(matching));
+  }
+
+  @Test
   void knownProvenanceWinsAndItemOnlyModsHaveNoTypes() {
     var recipe = row("pack:one", "other:process", SourceType.RUNTIME);
     var origin = row("pack:one", "other:process", SourceType.MOD_JAR, "owner");
     var item = new RegistryEntry(ResourceLocation.parse("tools:wrench"), ResourceKind.ITEM, "Wrench", "",
         Map.of(), List.of(), List.of(), DiscoveryConfidence.INFERRED_FROM_RESOURCES, "fixture");
     var index = new RecipeFilterIndex(Stream.of(recipe), new RegistryIndex(List.of(item)), originals,
-        Map.of(recipe.id(), observation(recipe, List.of(origin.source()))), id -> false);
+        Map.of(recipe.id(), observation(recipe, List.of(origin.source()))), Set.of("pack", "machine"), id -> false);
     var selection = index.select(SOURCE_MOD, "tools", "other:process");
     assertEquals(Set.of("tools", "owner"), selection.mods().keySet());
     assertEquals(0, selection.mods().get("owner").inferred());
@@ -69,7 +88,7 @@ class RecipeFilterIndexTest {
     var b = row("b:two", "b:press", SourceType.RUNTIME);
     var rows = new PreparedRecipeRows(List.of(a));
     java.util.function.Supplier<RecipeFilterIndex> build = () ->
-        new RecipeFilterIndex(rows.candidates("", null), empty, originals, Map.of(), id -> false);
+        new RecipeFilterIndex(rows.candidates("", null), empty, originals, Map.of(), Set.of("a", "b"), id -> false);
     var original = rows.filters(false, build);
     assertSame(original, rows.filters(false, build));
     assertEquals(Set.of("a"), original.select(SOURCE_MOD, "", "").mods().keySet());

@@ -140,8 +140,8 @@ final class GregTechRecipeVisualizationTest {
           assertEquals(List.of("All"), filter.getItems());
           editor.applyRuntimeCatalog(registry, runtime.visible(), runtime.authorable(), runtime.incompatible(), runtime.evidence().keySet(), "fixture");
           view.runtime(runtime, discovery, List.of(machine));
-          assertEquals(List.of("All", "fixture", "gtceu"), filter.getItems());
-          filter.getSelectionModel().select(2);
+          assertEquals(List.of("All", "gtceu"), filter.getItems());
+          filter.getSelectionModel().select(1);
           view.showRuntime();
           assertEquals("gtceu", filter.getValue());
           view.applyCss();

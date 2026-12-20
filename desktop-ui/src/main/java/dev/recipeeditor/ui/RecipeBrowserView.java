@@ -596,6 +596,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         .map(column -> new SortColumn(column.getText(), column.getSortType() == TableColumn.SortType.DESCENDING)).toList();
     final var query = new Query(catalogRevision, mode, state, scopeItem, scopeKind, scopeUses, grouped, sort);
     final var registry = editorDiscovery.registry();
+    final var knownMods = new HashSet<>(editorDiscovery.installedMods().ids());
+    if (runtime != null) knownMods.addAll(runtime.modNames().keySet());
     final var ids = runtimeIds;
     final boolean runtimeAvailable = runtime != null;
     final var evidence = runtime == null ? Map.<ResourceLocation, dev.recipeeditor.companionclient.RecipeMergeService.Entry>of() : runtime.evidence();
@@ -611,7 +613,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         final var edits = prepareRevision(query, ids, names);
         final var prepared = preparedSources.computeIfAbsent(mode, source -> new PreparedRecipeRows(catalogRows(source, runtimeAvailable, ids)));
         final var options = prepared.filters(hideDeleted, () -> new RecipeFilterIndex(prepared.candidates("", null),
-            registry, editor.originals(), evidence, id -> hideDeleted && editor.status(id) == RecipeModificationStatus.DELETED))
+            registry, editor.originals(), evidence, knownMods, id -> hideDeleted && editor.status(id) == RecipeModificationStatus.DELETED))
             .select(state.modMode(), state.mod(), state.type());
         final var cached = projections.get(query);
         final boolean incremental = cached == null && previous != null && !edits.isEmpty() && query.scope() == null && query.sort().isEmpty()
@@ -952,6 +954,10 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
 
   private RecipeFilterIndex.Selection displayedChoices;
   private String choiceLanguage;
+
+  private String sourceHint(RecipeDefinition recipe) {
+    return displayedChoices == null ? "" : displayedChoices.sourceHint(recipe);
+  }
 
   private void applyChoices(RecipeFilterIndex.Selection options, String locale) {
     var old = displayedChoices;
@@ -1845,7 +1851,8 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
               row.getChildren().addFirst(image);
             }));
         setGraphic(row);
-        tooltip.setText(heading + (group.size() > 1 ? "\n" + group.size() + " recipes" : "\nRecipe ID: " + recipe.id()) + "\nType: " + recipe.type().displayId() + "\nMachine: " + value.machine() + (!groupedByType && group.size() == 1 && value.additionalOutputs() > 0 ? "\nAdditional outputs: " + value.additionalOutputs() : ""));
+        tooltip.setText(heading + (group.size() > 1 ? "\n" + group.size() + " recipes" : "\nRecipe ID: " + recipe.id()) + "\nType: " + recipe.type().displayId() + "\nMachine: " + value.machine() + (!groupedByType && group.size() == 1 && value.additionalOutputs() > 0 ? "\nAdditional outputs: " + value.additionalOutputs() : "")
+            + (group.size() == 1 ? sourceHint(recipe) : ""));
         setTooltip(tooltip);
       }
     });
@@ -1979,7 +1986,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final var viewed = visualDefinition(recipe, gregTech, machine);
     final boolean nativeMachineLayout = gregTech && viewed.layout().machine().isPresent();
     final var machineName = label(gregTech ? "Machine: " + presentation.machine() : "Type: " + presentation.type() + " · " + presentation.machine());
-    machineName.setTooltip(new Tooltip(recipe.type().displayId()));
+    machineName.setTooltip(new Tooltip(recipe.type().displayId() + sourceHint(recipe)));
     final boolean dynamic = dynamicRecipe(recipe);
     final String quantity = gregTech || dynamic ? RecipeDisplayNameResolver.quantity(presentation) : "";
     final var resultTitle = label(presentation.name() + quantity);
