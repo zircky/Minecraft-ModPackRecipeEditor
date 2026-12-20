@@ -24,21 +24,21 @@ final class GitHubUpdatesTest {
     final var installed = new SemanticVersion("1.19.0-alpha");
     assertTrue(new SemanticVersion("1.19.1-alpha").compareTo(installed) > 0);
     assertEquals(0, installed.compareTo(new SemanticVersion("1.19.0-alpha+build")));
-    assertTrue(new SemanticVersion("1.22.0-alpha").compareTo(installed) > 0);
-    assertTrue(new SemanticVersion("1.22.0").compareTo(new SemanticVersion("1.22.0-alpha")) > 0);
-    assertTrue(new SemanticVersion("1.22.0-alpha.10").compareTo(new SemanticVersion("1.22.0-alpha.2")) > 0);
-    assertThrows(IllegalArgumentException.class, () -> new SemanticVersion("1.22.0-alpha.01"));
+    assertTrue(new SemanticVersion("1.22.1-alpha").compareTo(installed) > 0);
+    assertTrue(new SemanticVersion("1.22.1").compareTo(new SemanticVersion("1.22.1-alpha")) > 0);
+    assertTrue(new SemanticVersion("1.22.1-alpha.10").compareTo(new SemanticVersion("1.22.1-alpha.2")) > 0);
+    assertThrows(IllegalArgumentException.class, () -> new SemanticVersion("1.22.1-alpha.01"));
   }
 
   @Test void selectsManifestAssetsFromTheRequestedChannelAndChecksCompatibility() throws Exception {
     try (final var server = new Releases()) {
       server.add("1.19.0", false, false);
-      server.add("1.22.0-alpha", true, false);
-      server.add("1.22.0", false, true);
+      server.add("1.22.1-alpha", true, false);
+      server.add("1.22.1", false, true);
       final var updates = server.client();
       assertEquals(List.of("1.19.0"), updates.releases(Channel.STABLE).stream().map(Release::version).toList());
       final var preview = updates.releases(Channel.PREVIEW);
-      assertEquals(List.of("1.22.0-alpha", "1.19.0"), preview.stream().map(Release::version).toList());
+      assertEquals(List.of("1.22.1-alpha", "1.19.0"), preview.stream().map(Release::version).toList());
       final var artifact = preview.getFirst().artifacts().getFirst();
       final var path = updates.download(artifact, root, new Transfer(), ignored -> {});
       assertTrue(GitHubUpdates.verifies(path, artifact));
@@ -52,7 +52,7 @@ final class GitHubUpdatesTest {
 
   @Test void rejectsCorruptMetadataCorruptFilesAndCancelsWithoutLeavingPartials() throws Exception {
     try (final var server = new Releases()) {
-      server.add("1.22.0-alpha", true, false);
+      server.add("1.22.1-alpha", true, false);
       final var updates = server.client();
       final var artifact = updates.releases(Channel.PREVIEW).getFirst().artifacts().getFirst();
       final var transfer = new Transfer();
@@ -60,7 +60,7 @@ final class GitHubUpdatesTest {
       server.responses.put(artifact.url().getPath(), new byte[server.payload.length]);
       assertThrows(IOException.class, () -> updates.download(artifact, root, new Transfer(), ignored -> {}));
       try (var files = Files.list(root)) { assertEquals(0, files.count()); }
-      server.responses.put(server.path("1.22.0-alpha", "update-manifest.json"), new byte[]{0});
+      server.responses.put(server.path("1.22.1-alpha", "update-manifest.json"), new byte[]{0});
       assertThrows(IOException.class, () -> updates.releases(Channel.PREVIEW));
       server.status = 429;
       assertTrue(assertThrows(IOException.class, () -> updates.releases(Channel.PREVIEW)).getMessage().contains("rate-limited"));

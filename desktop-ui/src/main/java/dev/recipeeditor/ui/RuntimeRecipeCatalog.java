@@ -40,7 +40,7 @@ final class RuntimeRecipeCatalog {
   record Catalog(RecipeIndex visible, RecipeIndex authorable, Map<ResourceLocation, RecipeMergeService.Entry> evidence,
                  Set<ResourceLocation> incompatible, Set<ResourceLocation> externalRuntimeIds,
                  String minecraftVersion, String snapshotId, String gtVersion, Map<String, DynamicRecipeSchemas.Example> dynamicSchemas,
-                 RecipeViewerRoles viewerRoles) {
+                 RecipeViewerRoles viewerRoles, Map<String, String> modNames) {
   }
 
   Catalog prepare(final RecipeMergeService.Result merge, final RuntimeData.Snapshot snapshot, final TagIndex tags,
@@ -229,7 +229,8 @@ final class RuntimeRecipeCatalog {
         millis(roles - examples), millis(done - roles));
     return new Catalog(visibleIndex, baseIndex, Collections.unmodifiableMap(evidence),
         Set.copyOf(incompatible), Set.copyOf(externalIds), snapshot.environment().minecraftVersion(), snapshot.snapshotId(), gtVersion,
-        schemas, viewerRoles);
+        schemas, viewerRoles, snapshot.mods().stream().collect(java.util.stream.Collectors.toUnmodifiableMap(
+            RuntimeData.Mod::id, RuntimeData.Mod::name, (first, other) -> first)));
   }
 
   private static long millis(final long nanos) {
