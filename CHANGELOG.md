@@ -1,12 +1,16 @@
 # Changelog
 
-## Unreleased
+## 1.22.1-alpha
 
 ### Changed
 
-- The recipe browser now counts recipes by source mod or recipe namespace, includes item-only mods in gray and narrows recipe types to the selected mod. A catalog update preserves valid selections. The type filter resets to All types when needed.
-- Source Mod marks namespace-based matches when runtime provenance is missing. A recipe may match both its ID namespace and its serializer namespace. Recipe Namespace uses the recipe ID alone.
-- Filter choices show recipe counts and adjust to their labels. Tooltips include full names and IDs.
+- Recipe filters count recipes by source mod or recipe namespace, show item-only mods in gray and narrow the type list to the selected mod. Valid selections survive catalog updates. An incompatible type resets to All types.
+- Filter widths adapt to their labels. Tooltips show full names and IDs.
+
+### Fixed
+
+- Source Mod counts each recipe once. It uses explicit source metadata first, then a recipe namespace matching an installed or snapshot mod, then the serializer namespace, and finally UNKNOWN. Recipe Namespace continues to use the recipe ID alone.
+- When the inferred recipe namespace differs from the serializer namespace, the recipe tooltip identifies the serializer namespace.
 
 ## 1.22.0-alpha — 2026-12-19
 

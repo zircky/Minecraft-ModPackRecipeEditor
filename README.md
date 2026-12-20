@@ -15,7 +15,7 @@ Download a package from [GitHub Releases](https://github.com/zircky/Minecraft-Mo
 | **Setup EXE** or **MSI** | Run either installer, then open **Minecraft Recipe Editor** from the Start menu. |
 | **Portable ZIP** | Extract the entire ZIP into a folder, then run `MinecraftRecipeEditor.exe`. Keep the `app` and `runtime` folders beside it. |
 
-Both options include Java. This branch builds Desktop version `1.22.0-alpha`. Published packages can be older, so some controls may have different labels.
+Both options include Java. This branch builds Desktop version `1.22.1-alpha`. Published packages can be older, so some controls may have different labels.
 
 ### Run from source
 

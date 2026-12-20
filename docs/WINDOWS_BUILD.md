@@ -1,6 +1,6 @@
 # Windows build and installation
 
-The desktop version comes from `appVersion` in `gradle.properties` (currently **1.1.3-alpha.1**). Java is **not required on the user's machine**: both distributions bundle Java 21 and JavaFX. Copy the entire portable folder, not just its EXE.
+The desktop version comes from `appVersion` in `gradle.properties` (currently **1.22.1-alpha**). Java is **not required on the user's machine**: both distributions bundle Java 21 and JavaFX. Copy the entire portable folder, not just its EXE.
 
 ## Build prerequisites
 
@@ -29,12 +29,12 @@ build/distributions/windows/
     MinecraftRecipeEditor.exe
     app/
     runtime/
-  installer/MinecraftRecipeEditor-1.22.0-alpha-setup.exe
+  installer/MinecraftRecipeEditor-1.22.1-alpha-setup.exe
 ```
 
 The actual filename is derived from Gradle; update the example if the project version changes. Start the portable EXE via Explorer, a shortcut or PowerShell from any working directory. To install, run the setup EXE, choose a directory and shortcuts, and finish installation. The per-user installer provides a Start menu entry and Windows uninstall registration; remove it through Windows Installed Apps. Mutable settings/projects/logs are not installer payload and are not written into Program Files. Installation/uninstallation verification results are in [Phase 20 report](reports/PHASE20_REPORT.md).
 
-Windows native ProductVersion is **1.1.3**, derived from the full version because native installer metadata is numeric. UI/About, logs and artifact name retain **1.1.3-alpha.1**. Vendor: Zircky; existing project ICO is reused. Packages remain unsigned evaluation alpha builds; no signing certificate, clean Windows VM matrix or stable-release claim is implied.
+Windows native ProductVersion is **1.22.1**, derived from the full version because native installer metadata is numeric. UI/About, logs and artifact name retain **1.22.1-alpha**. Vendor: Zircky; existing project ICO is reused. Packages remain unsigned evaluation alpha builds; no signing certificate, clean Windows VM matrix or stable-release claim is implied.
 
 The runtime retains java.se, unsupported desktop APIs, EC crypto, charset/locale and zipfs support. JavaFX remains on the packaged classpath. Application data defaults to `%APPDATA%/MinecraftRecipeEditor` and `%LOCALAPPDATA%/MinecraftRecipeEditor`; projects use chosen locations. `MRE_DATA_HOME` can isolate developer smoke data. The verification script checks package contents and the real bundled runtime; actual GUI/install checks are separate.
 
