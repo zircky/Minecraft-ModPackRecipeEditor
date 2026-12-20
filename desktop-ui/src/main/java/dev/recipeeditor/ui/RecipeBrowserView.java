@@ -114,7 +114,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   private record BadgeData(String value, String details) {
   }
 
-  private record Projection(List<RecipeGroupingService.Group> groups, List<String> types,
+  private record Projection(List<RecipeGroupingService.Group> groups, RecipeFilterIndex.Selection options,
                             Map<RecipeDefinition, RecipeGroupingService.Group> selection,
                             Map<RecipeGroupingService.Group, BadgeData> badges) {
   }
@@ -193,10 +193,10 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     language.setAccessibleText("Recipe display language");
     HBox.setHgrow(search, Priority.ALWAYS);
     modMode.setValue(RecipeFilterMode.SOURCE_MOD);
-    updateModOptions();
+    mod.getItems().add("All");
+    mod.getSelectionModel().selectFirst();
     type.getItems().add("All types");
     type.getSelectionModel().selectFirst();
-    localizeTypeChoice(type);
     final var reset = new Button("All recipes");
     reset.setOnAction(e -> all());
     modification.getItems().addAll("All changes", "UNCHANGED", "CREATED", "MODIFIED", "DELETED", "Conflicts");
@@ -214,9 +214,9 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     search.setPromptText("Search recipes");
     sourceFilter.setPrefWidth(83);
     sourceFilter.setAccessibleText("Recipe source");
-    mod.setPrefWidth(112);
+    mod.setPrefWidth(258);
     mod.setAccessibleText("Source mod or namespace");
-    type.setPrefWidth(122);
+    type.setPrefWidth(268);
     type.setAccessibleText("Recipe type or machine");
     groupingMode.setPrefWidth(113);
     groupingMode.setAccessibleText("Recipe view");
@@ -338,10 +338,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     });
     mod.valueProperty().addListener((o, a, b) -> filter());
     type.valueProperty().addListener((o, a, b) -> filter());
-    modMode.valueProperty().addListener((o, a, b) -> {
-      updateModOptions();
-      filter();
-    });
+    modMode.valueProperty().addListener((o, a, b) -> filter());
     modification.valueProperty().addListener((o, a, b) -> filter());
     sourceFilter.valueProperty().addListener((o, a, b) -> {
       if (restoringSelection || b == null) return;
@@ -359,15 +356,14 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
           } finally {
             restoringSelection = false;
           }
-          showSource();
+          filter();
         });
         return;
       }
-      showSource();
+      filter();
     });
     language.valueProperty().addListener((o, a, b) -> {
       if (staticDraft != null) staticDraft.language(b);
-      localizeTypeChoice(type);
       displayCache.clear();
       filter();
     });
@@ -430,11 +426,10 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     displayNames = preparedNames;
     displayCache.clear();
     this.machines = List.copyOf(machines);
-    localizeTypeChoice(type);
     runtimeIds = catalog.evidence().keySet();
     backgroundCatalog |= runtimeIds.size() > 128;
     catalogRevision++;
-    showSource();
+    filter();
   }
 
   void runtimePreparing(final boolean active) {
@@ -551,16 +546,6 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     action.accept(next);
   }
 
-  private void showSource() {
-    restoringSelection = true;
-    try {
-      updateModOptions();
-    } finally {
-      restoringSelection = false;
-    }
-    filter();
-  }
-
   private List<RecipeDefinition> catalogRows(final String mode, final boolean runtimeAvailable, final Set<ResourceLocation> capturedIds) {
     if (mode.equals("Static")) return editor.originals().recipes();
     if (mode.equals("Runtime") && !runtimeAvailable) return List.of();
@@ -610,6 +595,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final var sort = table.getSortOrder().stream()
         .map(column -> new SortColumn(column.getText(), column.getSortType() == TableColumn.SortType.DESCENDING)).toList();
     final var query = new Query(catalogRevision, mode, state, scopeItem, scopeKind, scopeUses, grouped, sort);
+    final var registry = editorDiscovery.registry();
     final var ids = runtimeIds;
     final boolean runtimeAvailable = runtime != null;
     final var evidence = runtime == null ? Map.<ResourceLocation, dev.recipeeditor.companionclient.RecipeMergeService.Entry>of() : runtime.evidence();
@@ -624,11 +610,14 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         final var previous = preparedRevision == query.catalog() ? projections.get(query) : null;
         final var edits = prepareRevision(query, ids, names);
         final var prepared = preparedSources.computeIfAbsent(mode, source -> new PreparedRecipeRows(catalogRows(source, runtimeAvailable, ids)));
+        final var options = prepared.filters(hideDeleted, () -> new RecipeFilterIndex(prepared.candidates("", null),
+            registry, editor.originals(), evidence, id -> hideDeleted && editor.status(id) == RecipeModificationStatus.DELETED))
+            .select(state.modMode(), state.mod(), state.type());
         final var cached = projections.get(query);
         final boolean incremental = cached == null && previous != null && !edits.isEmpty() && query.scope() == null && query.sort().isEmpty()
-            && (state.type().isEmpty() || prepared.types().contains(state.type()));
-        final var result = cached != null ? cached : incremental ? updateProjection(query, previous, prepared, edits, names, evidence, hideDeleted)
-            : project(query, prepared, names, evidence, hideDeleted);
+            && state.type().equals(options.type()) && state.mod().equals(options.mod());
+        final var result = cached != null ? cached : incremental ? updateProjection(query, previous, prepared, edits, names, evidence, options)
+            : project(query, prepared, names, evidence, options);
         dev.recipeeditor.core.io.SafeFiles.checkCancelled();
         if (cached == null) {
           projections.put(query, result);
@@ -699,38 +688,34 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   }
 
   private Projection project(final Query query, final PreparedRecipeRows prepared, final RecipeDisplayNameResolver names,
-                             final Map<ResourceLocation, dev.recipeeditor.companionclient.RecipeMergeService.Entry> evidence, final boolean hideDeleted) {
+                             final Map<ResourceLocation, dev.recipeeditor.companionclient.RecipeMergeService.Entry> evidence, final RecipeFilterIndex.Selection options) {
     final long started = System.nanoTime();
     final var state = query.filter();
     final var item = query.scope();
     final var scopeIds = item == null ? null : (query.uses() ? editor.effective().findRecipesUsing(query.kind(), item)
         : editor.effective().findRecipesProducing(query.kind(), item)).stream().map(RecipeDefinition::id)
         .collect(java.util.stream.Collectors.toSet());
-    final var types = prepared.types().stream().filter(RecipeTypeDefinition::isRecipe).toList();
-    final String selectedType = types.contains(state.type()) ? state.type() : "";
-    final var accepted = prepared.candidates(selectedType, scopeIds)
-        .filter(recipe -> matches(recipe, state, names, evidence.get(recipe.id()), hideDeleted)).toList();
+    final var accepted = prepared.candidates(options.type(), scopeIds)
+        .filter(recipe -> options.bucket().contains(recipe))
+        .filter(recipe -> matches(recipe, state, names, evidence.get(recipe.id()))).toList();
     final long groupingStarted = System.nanoTime();
     final var grouped = grouping.group(accepted, query.grouped());
     performance.debug("Recipe grouping: recipes={}, groups={}, filterMs={}, groupingMs={}", accepted.size(), grouped.size(),
         java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(groupingStarted - started), elapsed(groupingStarted));
-    if (query.sort().isEmpty()) return projection(grouped, types, Map.of());
+    if (query.sort().isEmpty()) return projection(grouped, options, Map.of());
     final var ordered = new ArrayList<>(grouped);
     ordered.sort(groupOrder(query, names, evidence));
-    return projection(List.copyOf(ordered), types, Map.of());
+    return projection(List.copyOf(ordered), options, Map.of());
   }
 
   private boolean matches(final RecipeDefinition recipe, final RecipeFilterState state, final RecipeDisplayNameResolver names,
-                          final dev.recipeeditor.companionclient.RecipeMergeService.Entry observed, final boolean hideDeleted) {
+                          final dev.recipeeditor.companionclient.RecipeMergeService.Entry observed) {
     dev.recipeeditor.core.io.SafeFiles.checkCancelled();
-    if (!RecipeTypeDefinition.isRecipe(recipe.type().displayId())) return false;
-    if (hideDeleted && editor.status(recipe.id()) == RecipeModificationStatus.DELETED) return false;
-    return (state.mod().isEmpty() || matchesModFilter(recipe, state, observed))
-        && (state.change().isEmpty() || (state.change().equals("Conflicts") ? editor.hasConflict(recipe.id()) : editor.status(recipe.id()).name().equals(state.change())))
+    return (state.change().isEmpty() || (state.change().equals("Conflicts") ? editor.hasConflict(recipe.id()) : editor.status(recipe.id()).name().equals(state.change())))
         && (state.query().isEmpty() || searchTerms(recipe, names, state.language(), observed, true).contains(state.query()));
   }
 
-  private Projection projection(final List<RecipeGroupingService.Group> values, final List<String> types,
+  private Projection projection(final List<RecipeGroupingService.Group> values, final RecipeFilterIndex.Selection options,
                                 final Map<RecipeGroupingService.Group, BadgeData> previous) {
     final var selection = new IdentityHashMap<RecipeDefinition, RecipeGroupingService.Group>();
     final var badges = new IdentityHashMap<RecipeGroupingService.Group, BadgeData>();
@@ -741,19 +726,19 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
       final var retained = previous.get(group);
       badges.put(group, retained != null ? retained : groupBadge(group, this::changeStatus));
     }
-    return new Projection(values, types, selection, badges);
+    return new Projection(values, options, selection, badges);
   }
 
   private Projection updateProjection(final Query query, final Projection previous, final PreparedRecipeRows prepared,
                                       final Set<ResourceLocation> edited, final RecipeDisplayNameResolver names,
-                                      final Map<ResourceLocation, dev.recipeeditor.companionclient.RecipeMergeService.Entry> evidence, final boolean hideDeleted) {
+                                      final Map<ResourceLocation, dev.recipeeditor.companionclient.RecipeMergeService.Entry> evidence, final RecipeFilterIndex.Selection options) {
     final var replacements = new LinkedHashMap<RecipeGroupingService.Key, List<RecipeDefinition>>();
     final var individual = new ArrayList<RecipeGroupingService.Group>();
     final var state = query.filter();
     for (final var id : edited)
       for (final var recipe : prepared.find(id)) {
         if (!state.type().isEmpty() && !state.type().equals(recipe.type().displayId()) ||
-            !matches(recipe, state, names, evidence.get(id), hideDeleted)) continue;
+            !options.bucket().contains(recipe) || !matches(recipe, state, names, evidence.get(id))) continue;
         final var key = query.grouped() ? grouping.key(recipe) : Optional.<RecipeGroupingService.Key>empty();
         if (key.isPresent()) replacements.computeIfAbsent(key.get(), ignored -> new ArrayList<>()).add(recipe);
         else individual.add(new RecipeGroupingService.Group(Optional.empty(), List.of(recipe)));
@@ -778,7 +763,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     }
     replacements.forEach((key, members) -> values.add(grouping.orderedGroup(key, members)));
     values.addAll(individual);
-    return projection(List.copyOf(values), prepared.types().stream().filter(RecipeTypeDefinition::isRecipe).toList(),
+    return projection(List.copyOf(values), options,
         previous.badges());
   }
 
@@ -818,13 +803,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final var projected = result.groups();
     restoringSelection = true;
     try {
-      final var options = new ArrayList<String>();
-      options.add("All types");
-      options.addAll(result.types());
-      if (!type.getItems().equals(options)) type.getItems().setAll(options);
-      final String selected = query.filter().type();
-      final String next = options.contains(selected) ? selected : "All types";
-      if (!Objects.equals(type.getValue(), next)) type.setValue(next);
+      applyChoices(result.options(), query.filter().language());
       groupBadges = result.badges();
       updateGroups(projected);
       selectionGroups = result.selection();
@@ -971,38 +950,64 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     return box.getSelectionModel().getSelectedIndex() <= 0 ? "" : box.getValue();
   }
 
-  private void updateModOptions() {
-    final String selected = mod.getValue();
-    mod.getItems().clear();
-    mod.getItems().add("All");
-    final boolean byMod = modMode.getValue() != RecipeFilterMode.RECIPE_NAMESPACE;
-    final var content = editor.effective().recipes();
-    if (byMod) {
-      final var ids = new HashSet<String>();
-      content.forEach(recipe -> {
-        if (recipe.source().type() == SourceType.VANILLA_ASSET) ids.add("minecraft");
-        ids.addAll(recipe.source().sourceModIds());
+  private RecipeFilterIndex.Selection displayedChoices;
+  private String choiceLanguage;
+
+  private void applyChoices(RecipeFilterIndex.Selection options, String locale) {
+    var old = displayedChoices;
+    boolean languageChanged = !Objects.equals(choiceLanguage, locale);
+    if (old == null || !old.mods().equals(options.mods()) || languageChanged) {
+      var installed = editorDiscovery.installedMods();
+      var labels = new LinkedHashMap<String, String>();
+      options.mods().forEach((id, bucket) -> {
+        String name = installed.label(id);
+        if (name.equals(id) && runtime != null) name = runtime.modNames().getOrDefault(id, id);
+        if (name.isBlank() || name.equalsIgnoreCase("UNKNOWN")) name = id;
+        String hint = bucket.inferred() == 0 ? "" : locale.equals("ru_ru") ? " · по пространству имён" : " · by namespace";
+        labels.put(id, name + " (" + bucket.count() + (bucket.count() == 0 ? " recipes" : "") + ")" + hint);
       });
-      mod.getItems().addAll(editorDiscovery.installedMods().filterIds().stream().filter(ids::contains).toList());
-    } else mod.getItems().addAll(content.stream().map(recipe -> recipe.id().namespace()).distinct().sorted().toList());
-    new ModFilterCells().install(mod, editorDiscovery.installedMods(), () -> byMod);
-    if (mod.getItems().contains(selected)) mod.setValue(selected);
-    else mod.getSelectionModel().selectFirst();
+      filterChoices(mod, "All", labels, id -> options.mods().containsKey(id) && options.mods().get(id).count() == 0);
+    }
+    if (old == null || old.bucket() != options.bucket() || languageChanged) {
+      var labels = new LinkedHashMap<String, String>();
+      options.bucket().types().forEach((id, count) -> labels.put(id, displayNames.categoryName(id, locale) + " (" + count + ")"));
+      filterChoices(type, "All types", labels, id -> false);
+    }
+    mod.setValue(options.mod().isEmpty() ? "All" : options.mod());
+    type.setValue(options.type().isEmpty() ? "All types" : options.type());
+    displayedChoices = options;
+    choiceLanguage = locale;
   }
 
-  private boolean matchesModFilter(final RecipeDefinition recipe, final RecipeFilterState state,
-                                   final dev.recipeeditor.companionclient.RecipeMergeService.Entry observed) {
-    if (state.modMode() == RecipeFilterMode.RECIPE_NAMESPACE) return recipe.id().namespace().equals(state.mod());
-    final var ids = sourceMods(recipe, observed);
-    return ids.contains(state.mod()) || state.mod().equals("minecraft") && recipe.source().type() == SourceType.VANILLA_ASSET;
+  private static void filterChoices(ComboBox<String> box, String all, Map<String, String> labels,
+                                    java.util.function.Predicate<String> emptyMod) {
+    var ids = new ArrayList<String>();
+    ids.add(all);
+    ids.addAll(labels.keySet());
+    if (!ids.equals(box.getItems())) box.getItems().setAll(ids);
+    var measure = new javafx.scene.text.Text();
+    double width = 180;
+    for (String label : labels.values()) {
+      measure.setText(label);
+      width = Math.max(width, measure.getLayoutBounds().getWidth() + 64);
+    }
+    box.setPrefWidth(Math.min(width, 410));
+    box.setCellFactory(list -> filterCell(labels, emptyMod));
+    box.setButtonCell(filterCell(labels, emptyMod));
   }
 
-  private Set<String> sourceMods(final RecipeDefinition recipe, final dev.recipeeditor.companionclient.RecipeMergeService.Entry observed) {
-    if (recipe.source().type() == SourceType.RUNTIME) return Set.of();
-    if (observed != null && recipe.source().internalPath().startsWith("changes/"))
-      return observed.provenance().sourceModIds();
-    if (!recipe.source().internalPath().startsWith("changes/")) return Set.copyOf(recipe.source().sourceModIds());
-    return editor.originals().provenance(recipe.id()).candidateSourceModIds();
+  private static ListCell<String> filterCell(Map<String, String> labels, java.util.function.Predicate<String> emptyMod) {
+    return new ListCell<>() {
+      @Override
+      protected void updateItem(String id, boolean empty) {
+        super.updateItem(id, empty);
+        boolean present = !empty && id != null;
+        String label = present ? labels.getOrDefault(id, id) : null;
+        setText(label);
+        setOpacity(present && emptyMod.test(id) ? 0.55 : 1);
+        setTooltip(present && labels.containsKey(id) ? new Tooltip(label + "\n" + id) : null);
+      }
+    };
   }
 
   private void refresh(final ResourceLocation id) {
@@ -1744,25 +1749,6 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     });
   }
 
-  private void localizeTypeChoice(final ComboBox<String> choice) {
-    choice.setCellFactory(list -> typeCell());
-    choice.setButtonCell(typeCell());
-  }
-
-  private ListCell<String> typeCell() {
-    return new ListCell<>() {
-      @Override
-      protected void updateItem(final String id, final boolean empty) {
-        super.updateItem(id, empty);
-        if (empty || id == null || !id.contains(":")) setText(empty ? null : id);
-        else {
-          setText(displayNames.categoryName(id, language.getValue()));
-        }
-        setTooltip(!empty && id != null && id.contains(":") ? new Tooltip(id) : null);
-      }
-    };
-  }
-
   private String parseStatus(final RecipeDefinition recipe) {
     return parseStatus(recipe, sourceFilter.getValue(), observation(recipe));
   }
@@ -1790,7 +1776,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     final var value = names.resolve(recipe, locale);
     final var tokens = new ArrayList<>(List.of(recipe.id().toString(), recipe.type().displayId(), value.name(), value.type(), value.machine()));
     if (observed != null) tokens.addAll(List.of(observed.runtime().serializer(), observed.runtime().type()));
-    tokens.addAll(sourceMods(recipe, observed));
+    tokens.addAll(RecipeFilterIndex.owners(recipe, observed, editor.originals()));
     recipe.inputs().forEach(input -> tokens.add(describe(input)));
     for (final var output : recipe.outputs()) {
       if (output instanceof RecipeOutput.Fixed fixed) tokens.add(fixed.id().toString());

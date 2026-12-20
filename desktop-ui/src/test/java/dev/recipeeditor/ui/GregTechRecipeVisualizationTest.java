@@ -123,7 +123,6 @@ final class GregTechRecipeVisualizationTest {
     final var originals = new RecipeIndex(List.of(), new TagIndex(List.of()));
     final var editor = new dev.recipeeditor.recipeengine.editor.RecipeEditorService(originals,
         new RecipeValidator(new ProjectRecipeParsers().parsers(), registry));
-    editor.applyRuntimeCatalog(registry, runtime.visible(), runtime.authorable(), runtime.incompatible(), runtime.evidence().keySet(), "fixture");
     final var discovery = new DiscoveryResult(java.nio.file.Path.of("."), registry, originals, List.of(), 0);
     final var type = dev.recipeeditor.core.ResourceLocation.parse("gtceu:alloy_blast_smelter");
     final var machine = new dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog.Machine(type, type.toString(), "UNKNOWN", "8.0.0", Map.of());
@@ -133,8 +132,18 @@ final class GregTechRecipeVisualizationTest {
         },
             new IntegrationContext("1.20.1", ModLoaderType.FORGE, Map.of("gtceu", "8.0.0"), Map.of()))) {
           new javafx.scene.Scene(view, 1350, 850);
+          view.applyCss();
+          view.layout();
+          var filter = view.lookupAll(".combo-box").stream()
+              .filter(node -> "Source mod or namespace".equals(node.getAccessibleText()))
+              .map(node -> (javafx.scene.control.ComboBox<?>) node).findFirst().orElseThrow();
+          assertEquals(List.of("All"), filter.getItems());
+          editor.applyRuntimeCatalog(registry, runtime.visible(), runtime.authorable(), runtime.incompatible(), runtime.evidence().keySet(), "fixture");
           view.runtime(runtime, discovery, List.of(machine));
+          assertEquals(List.of("All", "fixture", "gtceu"), filter.getItems());
+          filter.getSelectionModel().select(2);
           view.showRuntime();
+          assertEquals("gtceu", filter.getValue());
           view.applyCss();
           view.layout();
           final var table = (javafx.scene.control.TableView<?>) view.lookup("#recipe-table");

@@ -13,6 +13,12 @@ final class PreparedRecipeRows {
   private final Map<ResourceLocation, List<RecipeDefinition>> rows = new LinkedHashMap<>();
   private final Map<String, Map<ResourceLocation, ArrayList<RecipeDefinition>>> byType = new TreeMap<>();
 
+  private final Map<Boolean, RecipeFilterIndex> filters = new HashMap<>();
+
+  RecipeFilterIndex filters(boolean hideDeleted, java.util.function.Supplier<RecipeFilterIndex> build) {
+    return filters.computeIfAbsent(hideDeleted, ignored -> build.get());
+  }
+
   PreparedRecipeRows(final List<RecipeDefinition> initial) {
     for (final var recipe : initial) {
       dev.recipeeditor.core.io.SafeFiles.checkCancelled();
@@ -27,6 +33,7 @@ final class PreparedRecipeRows {
   }
 
   List<RecipeDefinition> replace(final ResourceLocation id, final List<RecipeDefinition> next) {
+    filters.clear();
     final var old = rows.remove(id);
     if (old != null) for (final var recipe : old) {
       final String type = recipe.type().displayId();
