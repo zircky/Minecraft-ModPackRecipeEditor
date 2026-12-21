@@ -147,14 +147,18 @@ final class RuntimeRecipeCatalog {
       final var metadata = presentation.getOrDefault(observed.type(), genericPresentation);
       final boolean singleStatic = entry.staticDefinitions().size() == 1 && !incompatible.contains(entry.id())
           && !state.has("runtimeVariants") && (specialized.isEmpty() && projected.isPresent()
-            ? codecMatchesStatic(entry, state) : compatibleStatic(entry, observed, state));
+            ? RecipeSourceComparison.difference(entry.staticDefinitions().getFirst().rawJson(), state.get("codecPayload")).isEmpty()
+            : compatibleStatic(entry, observed, state));
       sourceNanos += System.nanoTime() - stage;
       if (projected.isPresent()) {
         var verified = projected.get();
         if (singleStatic && prior.isEmpty()) {
           final var original = entry.staticDefinitions().getFirst();
           final long conditionsStarted = System.nanoTime();
-          final String retained = RecipeLoadConditions.preserve(original.rawJson(), verified.rawJson());
+          // Keep the unexpanded Create step and explicit zero infusion requirements.
+          final String retained = specialized.isEmpty()
+              && (CreateRecipeView.SEQUENCE.equals(observed.serializer()) || "apothic_enchanting:infusion".equals(observed.serializer()))
+              ? original.rawJson() : RecipeLoadConditions.preserve(original.rawJson(), verified.rawJson());
           conditionNanos += System.nanoTime() - conditionsStarted;
           if (!retained.equals(verified.rawJson())) {
             verified = new RecipeDefinition(verified.id(), verified.type(), verified.inputs(), verified.outputs(),

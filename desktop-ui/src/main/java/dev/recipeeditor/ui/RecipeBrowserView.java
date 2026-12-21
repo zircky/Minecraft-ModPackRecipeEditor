@@ -1528,14 +1528,23 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     return recipe.type().location().flatMap(moddedAdapters::find).map(adapter -> !adapter.capabilities(recipe).supports(dev.recipeeditor.integrations.api.RecipeTypeCapabilities.Feature.CAN_EDIT)).orElse(false);
   }
 
+  private String missingRequiredMod(final RecipeDefinition recipe) {
+    if (runtime == null) return "";
+    final var entry = runtime.evidence().get(recipe.id());
+    final var source = entry != null && entry.staticDefinitions().size() == 1 ? entry.staticDefinitions().getFirst() : recipe;
+    return RecipeSourceComparison.missingMod(source.rawJson(), runtime.modNames().keySet());
+  }
+
   private boolean canEdit(final RecipeDefinition recipe) {
-    return !runtimePreparing && editor.canChange(recipe.id()) && !readOnlyModRecipe(recipe);
+    return !runtimePreparing && editor.canChange(recipe.id()) && !readOnlyModRecipe(recipe) && missingRequiredMod(recipe).isEmpty();
   }
 
   String editorUnavailableReason(final RecipeDefinition recipe) {
     if (canEdit(recipe)) return "";
     if (runtimePreparing) return "Waiting for the runtime catalog.";
     if (!authoringSupported) return "The selected Minecraft version has no authoring support.";
+    final var missing = missingRequiredMod(recipe);
+    if (!missing.isEmpty()) return "Disabled by condition: mod " + missing + " is not installed.";
     if (editor.hasConflict(recipe.id())) return "Resolve the source conflict before editing.";
     if (runtime != null) {
       final var observed = runtime.evidence().get(recipe.id());
@@ -1544,8 +1553,20 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         if (state.has("runtimeVariants")) return "Several runtime variants share this ID.";
         if (!state.has("codecPayload") && editor.authoringBases().findById(recipe.id()).isEmpty())
           return "The snapshot has no serializer JSON for a verified editing base.";
-        if (runtime.incompatible().contains(recipe.id()))
-          return "The source JSON and the effective recipe differ, or the original source is ambiguous.";
+        if (runtime.incompatible().contains(recipe.id())) {
+          if (observed.staticDefinitions().size() > 1) {
+            final var differences = observed.staticDefinitions().stream().map(base -> {
+              final var diff = RecipeSourceComparison.difference(base.rawJson(), state.get("codecPayload"));
+              return base.source().archivePath().getFileName() + " — " + (diff.isEmpty() ? "matches" : diff);
+            }).collect(java.util.stream.Collectors.joining("\n"));
+            return "Several source files define this ID. The winning file is unknown.\n" + differences;
+          }
+          if (observed.staticDefinitions().size() == 1) {
+            final var diff = RecipeSourceComparison.difference(observed.staticDefinitions().getFirst().rawJson(), state.get("codecPayload"));
+            if (!diff.isEmpty()) return "Editing blocked. The game recipe differs from the source. " + diff;
+          }
+          return "The active recipe could not be matched to a verified source.";
+        }
         if (!observed.runtime().diagnostics().isEmpty() && editor.authoringBases().findById(recipe.id()).isEmpty())
           return "The game reported serializer errors. Open Diagnostics for the details.";
         if (observed.runtime().serializer().startsWith("gtceu:") && editor.authoringBases().findById(recipe.id()).isEmpty())
@@ -1584,7 +1605,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   }
 
   private boolean canDuplicate(final RecipeDefinition recipe) {
-    if (runtimePreparing || readOnlyModRecipe(recipe) || editor.hasConflict(recipe.id()) || editor.status(recipe.id()) == RecipeModificationStatus.DELETED
+    if (runtimePreparing || readOnlyModRecipe(recipe) || !missingRequiredMod(recipe).isEmpty() || editor.hasConflict(recipe.id()) || editor.status(recipe.id()) == RecipeModificationStatus.DELETED
         || recipe.status() == RecipeParseStatus.INVALID) return false;
     return recipe.source().type() != SourceType.RUNTIME || new RuntimeRecipeBase().matches(recipe.source());
   }
