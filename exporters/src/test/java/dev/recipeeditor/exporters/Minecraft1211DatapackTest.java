@@ -105,6 +105,32 @@ final class Minecraft1211DatapackTest {
 
   @Test
   void exportsOriginalLoaderConditionsAndWarnsWhenEditing() throws Exception {
+    final var id = dev.recipeeditor.core.ResourceLocation.parse("industrialforegoing:dissolution_chamber/lens");
+    final String json = "{\"type\":\"industrialforegoing:dissolution_chamber\",\"processingTime\":200}";
+    final String old = json.replace("200", "100").replace("{\"type\"", "{\"neoforge:conditions\":[{\"type\":\"neoforge:item_exists\","
+        + "\"item\":\"industrialforegoing:orange_laser_lens\"}],\"type\"");
+    checkLoaderConditions(id, old, json, "processingTime", 200);
+  }
+
+  @Test
+  void createCrushingRestoresPartnerConditionAfterCompoundExpansionAndSlotEdit() throws Exception {
+    final var id = dev.recipeeditor.core.ResourceLocation.parse("create:crushing/compat/immersiveengineering/coal_coke");
+    final String old = """
+        {"neoforge:conditions":[{"type":"neoforge:mod_loaded","modid":"immersiveengineering"}],
+         "type":"create:crushing","ingredients":[{"type":"neoforge:compound",
+         "ingredients":[{"item":"immersiveengineering:coal_coke"}]}],
+         "processing_time":200,"results":[{"id":"immersiveengineering:dust_coke"}]}
+        """;
+    final String json = """
+        {"type":"create:crushing","ingredients":[[{"item":"minecraft:coal"}]],
+         "processing_time":200,"results":[{"id":"immersiveengineering:dust_coke"}]}
+        """;
+    checkLoaderConditions(id, old, json, "processing_time", 200);
+  }
+
+  private void checkLoaderConditions(dev.recipeeditor.core.ResourceLocation id, String old, String json,
+                                     String field, int expected) throws Exception {
+    final String path = "data/" + id.namespace() + "/recipe/" + id.path() + ".json";
     final var f = new ExportFixtures(root);
     final var jar = f.source.resolve("kubejs.jar");
     final var kubejs = new ModMetadata("kubejs", "KubeJS", "2101.7.2-build.381", "", List.of(), List.of(),
@@ -114,11 +140,6 @@ final class Minecraft1211DatapackTest {
         new ModLoaderDefinition(ModLoaderType.NEOFORGE, "21.1.268", List.of()), List.of(scan));
     final var profile = new ExportProfile("conditions", "Conditions", f.target, ExportFormat.DATAPACK,
         OverwritePolicy.REFUSE, true, "1.21.1", "NEOFORGE");
-    final var id = dev.recipeeditor.core.ResourceLocation.parse("industrialforegoing:dissolution_chamber/lens");
-    final String path = "data/industrialforegoing/recipe/dissolution_chamber/lens.json";
-    final String json = "{\"type\":\"industrialforegoing:dissolution_chamber\",\"processingTime\":200}";
-    final String old = json.replace("200", "100").replace("{\"type\"", "{\"neoforge:conditions\":[{\"type\":\"neoforge:item_exists\","
-        + "\"item\":\"industrialforegoing:orange_laser_lens\"}],\"type\"");
     Files.createDirectories(f.source.resolve(path).getParent());
     Files.writeString(f.source.resolve(path), old);
     final var format = new Minecraft1211Integration();
@@ -133,9 +154,12 @@ final class Minecraft1211DatapackTest {
     final var context = new ExportContext(pack, originals, new RecipeChangeSet(Map.of(id, change)), f.project,
         profile, List.of(), Set.of(), false);
     for (final RecipeExporter writer : List.of(new DatapackRecipeExporter(), new KubeJsDataExporter())) {
-      final var exported = writer.generate(List.of(change), context).values().stream().filter(raw -> raw.contains("processingTime")).findFirst().orElseThrow();
-      assertTrue(exported.contains("\"neoforge:conditions\""));
-      assertTrue(exported.contains("\"processingTime\":200"));
+      final var exported = writer.generate(List.of(change), context).values().stream().filter(raw -> raw.contains(field)).findFirst().orElseThrow();
+      final var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+      final var actual = mapper.readTree(exported);
+      assertEquals(expected, actual.path(field).asInt());
+      assertEquals(mapper.readTree(old).get("neoforge:conditions"), actual.get("neoforge:conditions"));
+      assertEquals(mapper.readTree(json).get("ingredients"), actual.get("ingredients"));
     }
     assertFalse(new KubeJsJavaScriptExporter().checkCapability(change, context).supported());
     final var diagnostics = new ExportValidator(validator).check(change, context, false);

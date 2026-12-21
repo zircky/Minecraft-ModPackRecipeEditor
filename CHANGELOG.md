@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Runtime recipes can open when Create expands the first assembly step or compound ingredients, or when a verified serializer default differs in representation. Original loader conditions are retained. Conflicting sources show differences, and static recipes gated by missing mods identify the required mod.
+
 ### Changed
 
 - Fluids hides the empty registry entry and flowing variants by default. Show flowing restores the variants. Cards include namespaces, and the resource scanner also checks the local NeoForge archive for milk sprites.
