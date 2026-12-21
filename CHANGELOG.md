@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Fluids hides the empty registry entry and flowing variants by default. Show flowing restores the variants. Cards include namespaces, and the resource scanner also checks the local NeoForge archive for milk sprites.
+
+### Added
+
+- Chemicals lists registered chemical resources, localized names, tag membership and available sprites. Search by name, ID, category or tag. Where metadata is incomplete, category hints identify their evidence and tile colors are illustrative.
+
 ## 1.22.1-alpha
 
 ### Changed

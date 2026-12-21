@@ -27,7 +27,16 @@ public final class RuntimeResourceResolver {
 
   public ResourceVisual visual(final ResourceKind kind, final ResourceLocation id, final Map<String, String> metadata, final RegistryEntry original) {
     if (kind == ResourceKind.FLUID) return new FluidTextureResolver(assets).resolve(metadata);
-    if (kind == ResourceKind.CHEMICAL) return ResourceVisual.unavailable(UNSUPPORTED_RENDERER, "Chemical registry reference");
+    if (kind == ResourceKind.CHEMICAL) {
+      final var icon = metadata.get("icon");
+      final var references = icon == null ? java.util.List.of("chemical/", "gas/", "infuse_type/", "pigment/", "slurry/")
+          .stream().map(folder -> id.namespace() + ":" + folder + id.path()).toList() : java.util.List.of(icon);
+      final var sprites = references.stream().flatMap(ref -> assets.texture(ref).stream()).distinct().toList();
+      if (sprites.size() == 1)
+        return new ResourceVisual(ResourceVisual.Status.TEXTURE_SAMPLE,
+            java.util.List.of(new ResourceVisual.Layer(sprites.getFirst(), null)), "Chemical sprite sample (untinted)");
+      return ResourceVisual.unavailable(UNSUPPORTED_RENDERER, "No unique chemical sprite. Colored symbol is illustrative.");
+    }
     if (metadata.containsKey("previewSprites")) {
       try {
         final var layers = new ArrayList<ResourceVisual.Layer>();

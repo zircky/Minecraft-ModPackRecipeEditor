@@ -189,6 +189,10 @@ public final class TextureResourceService implements AutoCloseable {
         if (!vanillaArchives.get(selected).contains(container))
           throw new IOException("Unapproved Vanilla asset archive");
       }
+    } else if (source.type() == SourceType.MOD_JAR && VanillaAssetLocator.milkSprite(source.internalPath())
+        && (path.equals(source.internalPath()) || path.equals(source.internalPath() + ".mcmeta"))
+        && new VanillaAssetLocator().isLoaderArchive(root, source.container())) {
+      container = source.container().toRealPath();
     } else container = SafeFiles.inside(root, source.container());
     if (Files.isDirectory(container)) {
       final var candidate = container.resolve(path);

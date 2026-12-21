@@ -17,10 +17,16 @@ public final class ResourceBrowserViewModel {
   }
 
   private final RegistryIndex index;
+  private final TagIndex tags;
   private UnifiedResourceIndex unified;
 
   public ResourceBrowserViewModel(final RegistryIndex index) {
+    this(index, new TagIndex(List.of()));
+  }
+
+  ResourceBrowserViewModel(RegistryIndex index, TagIndex tags) {
     this.index = Objects.requireNonNull(index);
+    this.tags = tags;
   }
 
   private UnifiedResourceIndex unified() {
@@ -49,6 +55,12 @@ public final class ResourceBrowserViewModel {
   }
 
   public String displayName(final RegistryEntry entry, final String language) {
+    if (entry.kind() == ResourceKind.CHEMICAL || entry.kind() == ResourceKind.FLUID) {
+      String name = entry.localizedNames().getOrDefault(language, entry.localizedNames().getOrDefault("en_us", entry.displayName()));
+      if (name == null || name.isBlank() || name.equals(entry.id().toString()))
+        return entry.id().path().replace('_', ' ');
+      return name;
+    }
     return entry.localizedNames().getOrDefault(language, entry.localizedNames().getOrDefault("en_us",
         entry.confidence() == DiscoveryConfidence.CONFIRMED_BY_RUNTIME && entry.localizedNames().size() == 1
             ? entry.localizedNames().values().iterator().next() : entry.id().toString()));
@@ -95,13 +107,63 @@ public final class ResourceBrowserViewModel {
         + "\nIDs unavailable in installed-mod filters: " + excluded;
   }
 
+  boolean flowing(RegistryEntry entry) {
+    var data = entry.metadata();
+    if (data.containsKey("flowing")) return Boolean.parseBoolean(data.get("flowing"));
+    if (data.containsKey("source")) return !Boolean.parseBoolean(data.get("source"));
+    String path = entry.id().path();
+    String base = path.startsWith("flowing_") ? path.substring(8) : path.replaceFirst("_(flowing|flow)$", "");
+    return !base.equals(path) && !base.isEmpty() && index.find(new ResourceLocation(entry.id().namespace(), base))
+        .stream().anyMatch(other -> other.kind() == ResourceKind.FLUID);
+  }
+
+  private Set<ResourceLocation> tags(RegistryEntry entry) {
+    return tags.containing(entry.kind(), entry.id());
+  }
+
+  String chemicalType(RegistryEntry entry) {
+    String explicit = entry.metadata().get("chemicalType");
+    if (explicit != null) return explicit;
+    String name = entry.localizedNames().getOrDefault("en_us", "");
+    if (name.endsWith(" Pigment")) return "Pigment (name)";
+    if (name.endsWith(" Slurry")) return "Slurry (name)";
+    if (tags(entry).contains(ResourceLocation.parse("mekanism:gaseous"))) return "Gas (tag)";
+    if (entry.visual().layers().stream().anyMatch(l -> l.source().internalPath().contains("/infuse_type/")))
+      return "Infusion (sprite)";
+    return "Chemical (subtype unknown)";
+  }
+
+  Set<String> sourceIds(RegistryEntry entry) {
+    var ids = new TreeSet<String>();
+    entry.sources().forEach(origin -> ids.addAll(origin.modIds()));
+    ids.removeIf(id -> id.isBlank() || id.equalsIgnoreCase("unknown"));
+    if (ids.isEmpty()) ids.add(entry.id().namespace());
+    return ids;
+  }
+
   public List<RegistryEntry> search(final ResourceKind kind, final String query, final FilterMode mode, final String selected) {
+    if (kind == ResourceKind.FLUID || kind == ResourceKind.CHEMICAL) {
+      String text = query.strip().toLowerCase(Locale.ROOT);
+      return index.entries(kind).stream().filter(e -> !e.id().toString().equals("minecraft:empty"))
+          .filter(e -> selected.isEmpty() || (mode == FilterMode.NAMESPACE
+              ? e.id().namespace().equals(selected) : sourceIds(e).contains(selected)))
+          .filter(e -> text.isEmpty() || e.id().toString().contains(text)
+              || e.localizedNames().values().stream().anyMatch(n -> n.toLowerCase(Locale.ROOT).contains(text))
+              || displayName(e, "en_us").toLowerCase(Locale.ROOT).contains(text)
+              || kind == ResourceKind.CHEMICAL && (chemicalType(e).toLowerCase(Locale.ROOT).contains(text)
+              || tags(e).stream().anyMatch(tag -> ("#" + tag).contains(text)))).toList();
+    }
     return new RegistrySearchService(index).search(kind, query, mode == FilterMode.SOURCE_MOD ? selected : "").stream().filter(e -> mode != FilterMode.NAMESPACE || selected.isEmpty() || e.id().namespace().equals(selected)).toList();
   }
 
   public String details(final RegistryEntry entry, final String language) {
     final var mods = entry.sources().stream().flatMap(s -> s.modIds().stream()).distinct().toList();
-    final var text = new StringBuilder(displayName(entry, language)).append("\nID: ").append(entry.id()).append("\nType: ").append(entry.kind())
+    final var text = new StringBuilder(displayName(entry, language));
+    if (entry.kind() == ResourceKind.CHEMICAL)
+      text.append("\nCategory: ").append(chemicalType(entry))
+          .append("\nColor: ").append(entry.metadata().getOrDefault("tintColor", entry.metadata().getOrDefault("color", "not provided")))
+          .append("\nTags: ").append(new TreeSet<>(tags(entry)));
+    text.append("\nID: ").append(entry.id()).append("\nType: ").append(entry.kind())
         .append("\nNamespace: ").append(entry.id().namespace()).append("\nSource Mod: ")
         .append(mods.isEmpty() ? "UNKNOWN" : String.join(", ", mods)).append(" (physical archive metadata; runtime owner may be unknown)")
         .append("\nRegistration: ").append(registration(entry))

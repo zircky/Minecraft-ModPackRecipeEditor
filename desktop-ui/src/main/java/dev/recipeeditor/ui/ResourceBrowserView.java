@@ -37,6 +37,8 @@ public final class ResourceBrowserView extends BorderPane {
   private final VBox selection = new VBox(10);
   private final Label summary = new Label(), previewStatus = new Label();
   private final javafx.beans.property.ObjectProperty<ResourceIdentity> selectedId = new javafx.beans.property.SimpleObjectProperty<>();
+  private final Label notice = new Label();
+  private final CheckBox flowing = new CheckBox("Show flowing");
   private ResourceKind kind = ResourceKind.ITEM;
   private List<RegistryEntry> filtered = List.of();
   private long generation, selectionGeneration;
@@ -49,7 +51,7 @@ public final class ResourceBrowserView extends BorderPane {
     this.textures = textures;
     this.showRecipes = showRecipes;
     this.hasRecipes = hasRecipes;
-    model = new ResourceBrowserViewModel(result.registry());
+    model = new ResourceBrowserViewModel(result.registry(), result.recipes().tagIndex());
     getStyleClass().add("workspace-view");
     search.setPromptText("Search ID or localized name");
     HBox.setHgrow(search, Priority.ALWAYS);
@@ -59,8 +61,9 @@ public final class ResourceBrowserView extends BorderPane {
     language.getSelectionModel().selectFirst();
     language.setAccessibleText("Resource display language");
     source.setAccessibleText("Resource source filter");
+    source.setPrefWidth(205);
     search.setAccessibleText("Search resources");
-    final var notice = new Label("Inventory icons prefer Minecraft Client ItemStacks, then static Item Models and their GUI transforms. Unsupported models retain diagnostics.");
+    search.setPrefWidth(220);
     notice.setWrapText(true);
     notice.getStyleClass().add("muted");
     resourceType.getItems().setAll(UnifiedResourceIndex.Type.ALL, UnifiedResourceIndex.Type.ITEMS, UnifiedResourceIndex.Type.BLOCK_ITEMS);
@@ -72,7 +75,7 @@ public final class ResourceBrowserView extends BorderPane {
     layout.getItems().setAll(Layout.values());
     layout.getSelectionModel().selectFirst();
     layout.setAccessibleText("Resource layout");
-    final var filters = new FlowPane(search, resourceType, mode, source, evidence, layout, new Label("Language:"), language);
+    final var filters = new FlowPane(search, resourceType, flowing, mode, source, evidence, layout, new Label("Language:"), language);
     filters.getStyleClass().add("filter-row");
     final var provider = dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared();
     final var clientStatus = new Label(provider.clientStatus());
@@ -100,6 +103,7 @@ public final class ResourceBrowserView extends BorderPane {
     split.setDividerPositions(0.70);
     setCenter(split);
     pages.setPageFactory(this::page);
+    flowing.selectedProperty().addListener((o, a, b) -> filter());
     resourceType.valueProperty().addListener((o, a, b) -> filter());
     evidence.valueProperty().addListener((o, a, b) -> filter());
     layout.valueProperty().addListener((o, a, b) -> filter(true));
@@ -113,9 +117,21 @@ public final class ResourceBrowserView extends BorderPane {
   }
 
   public void show(final ResourceKind kind) {
-    this.kind = kind;
     active = true;
     updating = true;
+    if (this.kind != kind) {
+      search.clear();
+      evidence.getSelectionModel().selectFirst();
+    }
+    this.kind = kind;
+    notice.setText(switch (kind) {
+      case FLUID -> "Flowing variants are hidden by default. Unclassified fluids remain visible.";
+      case CHEMICAL -> "G gas · I infusion · P pigment · S slurry · C unspecified chemical. Tile colors are illustrative when no tint is supplied.";
+      default -> "Inventory icons prefer Minecraft Client ItemStacks, then static Item Models and their GUI transforms. Unsupported models retain diagnostics.";
+    });
+    flowing.setVisible(kind == ResourceKind.FLUID);
+    flowing.setManaged(flowing.isVisible());
+    search.setPromptText(kind == ResourceKind.CHEMICAL ? "Search chemicals or #tags" : "Search ID or localized name");
     resourceType.setVisible(kind == ResourceKind.ITEM);
     resourceType.setManaged(kind == ResourceKind.ITEM);
     resourceType.getSelectionModel().selectFirst();
@@ -128,6 +144,8 @@ public final class ResourceBrowserView extends BorderPane {
     show(kind);
     updating = true;
     evidence.getSelectionModel().selectFirst();
+    if (kind == ResourceKind.FLUID && result.registry().find(id).stream()
+        .anyMatch(e -> e.kind() == kind && model.flowing(e))) flowing.setSelected(true);
     search.setText(id.toString());
     updating = false;
     updateSources();
@@ -149,7 +167,10 @@ public final class ResourceBrowserView extends BorderPane {
     final var entries = kind == ResourceKind.ITEM
         ? model.unifiedSearch(resourceType.getValue(), "", mode.getValue(), "", ResourceBrowserViewModel.Evidence.ALL)
         : result.registry().entries(kind);
-    source.getItems().addAll(filters.resourceIds(result.installedMods(), entries.stream(), byMod));
+    if (kind == ResourceKind.ITEM) source.getItems().addAll(filters.resourceIds(result.installedMods(), entries.stream(), byMod));
+    else source.getItems().addAll(entries.stream().filter(e -> !e.id().toString().equals("minecraft:empty"))
+        .flatMap(e -> byMod ? model.sourceIds(e).stream() : java.util.stream.Stream.of(e.id().namespace()))
+        .distinct().sorted().toList());
     filters.install(source, result.installedMods(), () -> byMod);
     source.getSelectionModel().selectFirst();
     updating = false;
@@ -164,7 +185,9 @@ public final class ResourceBrowserView extends BorderPane {
     generation++;
     selectionGeneration++;
     final String selected = source.getSelectionModel().getSelectedIndex() <= 0 ? "" : source.getValue();
-    filtered = kind == ResourceKind.ITEM ? model.unifiedSearch(resourceType.getValue(), search.getText(), mode.getValue(), selected, evidence.getValue()) : model.search(kind, search.getText(), mode.getValue(), selected).stream().filter(entry -> model.matches(entry, evidence.getValue())).toList();
+    filtered = kind == ResourceKind.ITEM ? model.unifiedSearch(resourceType.getValue(), search.getText(), mode.getValue(), selected, evidence.getValue()) : model.search(kind, search.getText(), mode.getValue(), selected).stream()
+        .filter(entry -> kind != ResourceKind.FLUID || flowing.isSelected() || !model.flowing(entry))
+        .filter(entry -> model.matches(entry, evidence.getValue())).toList();
     final long confirmed = filtered.stream().filter(entry -> entry.confidence() == DiscoveryConfidence.CONFIRMED_BY_RUNTIME).count();
     summary.setText(kind + " · " + filtered.size() + " entries · " + confirmed + " runtime-confirmed · " + (filtered.size() - confirmed) + " static candidates");
     pages.setPageCount((filtered.size() + 59) / 60);
@@ -187,7 +210,7 @@ public final class ResourceBrowserView extends BorderPane {
         source.getSelectionModel().selectFirst();
       });
     final var list = new ListView<List<RegistryEntry>>();
-    list.setFixedCellSize(layout.getValue() == Layout.COMPACT_GRID ? 112 : 152);
+    list.setFixedCellSize(kind != ResourceKind.ITEM ? 166 : layout.getValue() == Layout.COMPACT_GRID ? 112 : 152);
     list.getStyleClass().add("resource-grid");
     list.setSelectionModel(null);
     list.setFocusTraversable(false);
@@ -205,7 +228,7 @@ public final class ResourceBrowserView extends BorderPane {
       }
     });
     final Runnable resize = () -> {
-      final int columns = Math.max(1, (int) ((list.getWidth() - 26) / (layout.getValue() == Layout.COMPACT_GRID ? 106 : 158)));
+      final int columns = Math.max(1, (int) ((list.getWidth() - 26) / (kind != ResourceKind.ITEM ? 202 : layout.getValue() == Layout.COMPACT_GRID ? 106 : 158)));
       final var rows = new ArrayList<List<RegistryEntry>>();
       final int start = number * 60, end = Math.min(start + 60, filtered.size());
       for (int offset = start; offset < end; offset += columns)
@@ -227,7 +250,16 @@ public final class ResourceBrowserView extends BorderPane {
     final var button = new ResourceCardView(ResourceIdentity.of(entry), selectedId);
     button.setGraphic(content);
     final boolean compact = layout.getValue() == Layout.COMPACT_GRID;
-    final int width = compact ? 96 : 148, height = compact ? 90 : 130;
+    final boolean named = kind != ResourceKind.ITEM;
+    final int width = named ? 192 : compact ? 96 : 148, height = named ? 146 : compact ? 90 : 130;
+    if (named) {
+      name.setWrapText(true);
+      name.setAlignment(Pos.CENTER);
+      name.setTextAlignment(javafx.scene.text.TextAlignment.CENTER);
+      final var namespace = new Label(entry.id().namespace());
+      namespace.getStyleClass().add("muted");
+      content.getChildren().add(namespace);
+    }
     name.setPrefWidth(width - 12);
     name.setMaxWidth(width - 12);
     button.setMinSize(width, height);

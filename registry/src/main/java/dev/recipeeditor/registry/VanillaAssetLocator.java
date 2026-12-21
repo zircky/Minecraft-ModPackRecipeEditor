@@ -56,6 +56,27 @@ public final class VanillaAssetLocator {
         .limit(1).toList();
   }
 
+  static boolean milkSprite(String name) {
+    return name.equals("assets/neoforge/textures/block/milk_still.png")
+        || name.equals("assets/neoforge/textures/block/milk_flowing.png");
+  }
+
+  boolean isLoaderArchive(Path selected, Path archive) throws IOException {
+    var parent = archive.getParent();
+    if (parent == null || parent.getFileName() == null) return false;
+    String version = parent.getFileName().toString();
+    if (!version.matches("[0-9]+\\.[0-9]+\\.[0-9]+")) return false;
+    for (var root : prismRoots(selected)) {
+      var jar = root.resolve("libraries/net/neoforged/neoforge").resolve(version)
+          .resolve("neoforge-" + version + "-universal.jar");
+      if (jar.toAbsolutePath().normalize().equals(archive.toAbsolutePath().normalize())) {
+        SafeFiles.inside(root, jar);
+        return true;
+      }
+    }
+    return false;
+  }
+
   private Set<Path> prismRoots(final Path selected) {
     final var roots = new LinkedHashSet<Path>();
     if (Files.isRegularFile(selected.resolve("mmc-pack.json"))) {

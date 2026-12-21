@@ -321,6 +321,7 @@ public final class MainWindow {
       final var kind = switch (section) {
         case ITEMS -> ResourceKind.ITEM;
         case FLUIDS -> ResourceKind.FLUID;
+        case CHEMICALS -> ResourceKind.CHEMICAL;
         default -> null;
       };
       if (kind != null) {
@@ -490,7 +491,8 @@ public final class MainWindow {
         recipeTip.textProperty().bind(recipes.statusDetailsProperty());
         recipeStatus.setTooltip(recipeTip);
         recipes.resourceNavigation((kind, id) -> {
-          select(kind == ResourceKind.FLUID ? NavigationSection.FLUIDS : NavigationSection.ITEMS);
+          select(kind == ResourceKind.CHEMICAL ? NavigationSection.CHEMICALS :
+              kind == ResourceKind.FLUID ? NavigationSection.FLUIDS : NavigationSection.ITEMS);
           resources.showResource(kind, id);
         });
         editor.addListener(id -> Platform.runLater(() -> {
@@ -609,7 +611,7 @@ public final class MainWindow {
       case ITEM -> NavigationSection.ITEMS;
       case BLOCK -> NavigationSection.ITEMS;
       case FLUID -> NavigationSection.FLUIDS;
-      case CHEMICAL -> NavigationSection.RECIPES;
+      case CHEMICAL -> NavigationSection.CHEMICALS;
     });
     resources.showResource(form.kind(), form.resourceId());
   }
@@ -834,7 +836,7 @@ public final class MainWindow {
       dev.recipeeditor.ui.rendering.InventoryPreviewProvider.shared().bindSnapshot(merged.registry().preferred(), snapshot, merged.fingerprint(), merged.variantPreviews());
       runtime.previewCatalogBound();
       final var unified = merged.discovery();
-      final var mountedResources = java.util.stream.Stream.of(NavigationSection.ITEMS, NavigationSection.FLUIDS, NavigationSection.MATERIALS)
+      final var mountedResources = java.util.stream.Stream.of(NavigationSection.ITEMS, NavigationSection.FLUIDS, NavigationSection.CHEMICALS, NavigationSection.MATERIALS)
           .filter(section -> navigation.get(section).isSelected()).findFirst();
       if (resources != null) resources.deactivate();
       if (materials != null) materials.deactivate();

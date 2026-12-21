@@ -62,7 +62,7 @@ public final class ResourceScanner {
   }
 
   private void scanArchive(final Path boundary, final Path archive, final SourceType type, final List<String> mods,
-                           final State state, final boolean commonTagsOnly) {
+                           final State state, final boolean loaderResourcesOnly) {
     try {
       final var safe = SafeFiles.inside(boundary, archive);
       if (!Files.isRegularFile(safe) || Files.size(safe) > limits.maxArchiveBytes())
@@ -80,7 +80,7 @@ public final class ResourceScanner {
             continue;
           }
           if (!relevant(name)) continue;
-          if (commonTagsOnly && !name.startsWith("data/c/tags/")) continue;
+          if (loaderResourcesOnly && !name.startsWith("data/c/tags/") && !VanillaAssetLocator.milkSprite(name)) continue;
           if (type == SourceType.VANILLA_ASSET && !name.startsWith("assets/minecraft/")
               && !(layout.usesDatapacks() && name.startsWith("data/minecraft/tags/"))
               && !(layout.usesDatapacks() && (name.startsWith("data/minecraft/worldgen/biome/")
