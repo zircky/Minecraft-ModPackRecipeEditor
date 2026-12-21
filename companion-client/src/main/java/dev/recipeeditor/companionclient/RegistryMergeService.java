@@ -37,7 +37,9 @@ public final class RegistryMergeService {
       if (old != null && !old.displayName().equals(runtime.displayName()))
         diagnostics.add("Static/runtime display evidence differs: " + key);
       final var source = new ResourceSource(SourceType.RUNTIME, List.of(), snapshotFile, "snapshot/" + snapshot.snapshotId() + "/" + runtime.id(), "Runtime " + snapshot.environment().sourceInstance() + " @ " + snapshot.environment().collectedAt());
-      final String translationKey = runtime.metadata().getOrDefault("localizationKey", old == null ? "" : old.localizationKey());
+      final String translationKey = runtime.metadata().getOrDefault("localizationKey",
+          kind == ResourceKind.CHEMICAL ? "chemical." + id.namespace() + "." + id.path().replace('/', '.')
+              : old == null ? "" : old.localizationKey());
       final var names = new HashMap<String, String>();
       if (old != null && (translationKey.isBlank() || old.localizationKey().equals(translationKey)))
         names.putAll(old.localizedNames());

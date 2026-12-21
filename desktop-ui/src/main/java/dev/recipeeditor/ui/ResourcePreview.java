@@ -72,17 +72,30 @@ final class ResourcePreview extends StackPane {
                   final String nbt, final String components, final boolean allowClient) {
     getProperties().put("inventory.registry.status", entry.confidence() == DiscoveryConfidence.CONFIRMED_BY_RUNTIME ? "REGISTRY_CONFIRMED" : "STATIC_CANDIDATE");
     if (entry.kind() == dev.recipeeditor.registry.ResourceKind.CHEMICAL) {
-      // The registry does not supply chemical sprites. Use a resource-kind glyph.
+      if (!entry.visual().layers().isEmpty()) {
+        getChildren().add(new ResourcePreview(entry.visual(), discovery.selectedRoot(), textures, size, current, completed));
+        return;
+      }
+      // A stable accent distinguishes identities. It is not the chemical's runtime tint.
+      var color = javafx.scene.paint.Color.hsb(Math.floorMod(entry.id().hashCode(), 360), .55, .85);
+      String tint = entry.metadata().getOrDefault("tintColor", entry.metadata().get("color"));
+      if (tint != null && tint.matches("#?([0-9a-fA-F]{6}|[0-9a-fA-F]{8})"))
+        color = javafx.scene.paint.Color.web("#" + tint.substring(tint.length() - 6));
+      setBackground(new javafx.scene.layout.Background(new javafx.scene.layout.BackgroundFill(
+          color.deriveColor(0, 1, .43, 1), new javafx.scene.layout.CornerRadii(8), javafx.geometry.Insets.EMPTY)));
       final var flask = new javafx.scene.shape.SVGPath();
       flask.setContent("M8 2 H16 M10 2 V9 L3 20 Q2 22 5 22 H19 Q22 22 21 20 L14 9 V2 M7 14 H17");
-      flask.setStroke(javafx.scene.paint.Color.web("#8ed9cd"));
+      flask.setStroke(javafx.scene.paint.Color.WHITE);
       flask.setFill(null);
       flask.setStrokeWidth(1.7);
       setPrefSize(size, size);
       setMinSize(size, size);
       setMaxSize(size, size);
-      getChildren().add(flask);
-      Tooltip.install(this, new Tooltip(entry.id().toString()));
+      final var category = new ResourceBrowserViewModel(discovery.registry(), discovery.recipes().tagIndex()).chemicalType(entry);
+      final var badge = new Label(category.substring(0, 1));
+      StackPane.setAlignment(badge, javafx.geometry.Pos.BOTTOM_RIGHT);
+      getChildren().addAll(flask, badge);
+      Tooltip.install(this, new Tooltip(entry.id() + "\n" + category));
       return;
     }
     final var placeholder = new Label("?");
