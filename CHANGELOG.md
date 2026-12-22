@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- NeoForge Companion retries completely transparent Ender IO glass, fused quartz and unpainted block previews with corrected vertex tints. The original render is retained whenever it contains visible pixels.
+
 ### Changed
 
 - Astral Sorcery slots keep their size and left alignment during selection and editing. Extra Liquid Starlight ingredients wrap within their own group.

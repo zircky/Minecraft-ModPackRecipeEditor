@@ -318,7 +318,7 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
       boolean itemRendered = hasItemModel;
       if (hasItemModel) {
         try {
-          if (inventoryBatch) renderBatchedItem(mc, stack, model, opaqueItem);
+          if (inventoryBatch) renderBatchedItem(mc, stack, model, opaqueItem, false);
           else renderGuiItem(mc, stack);
         } catch (RuntimeException failure) {
           if (surfaceRock == null) throw failure;
@@ -338,6 +338,22 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
         stage = "PIXEL_READBACK_FAILED";
         pixels = readPixels(target, request.size());
         return new Capture(pixels, name, "GTCEU_SURFACE_ROCK_BLOCK_MODEL -> PIXELS_READ -> PNG_ENCODED", false);
+      }
+      // Ender IO 8.2.14 supplies MapColor.col (RGB) for glass and zero for unpainted
+      // blocks. Retry only a completely empty default item, never a painted variant.
+      if (stack.getItem() instanceof BlockItem && id.getNamespace().equals("enderio")
+          && request.variant().equals("default") && !model.isCustomRenderer()
+          && OpaqueRgbTint.retryEmptyModel(id.getPath()) && !visible(pixels)) {
+        pixels.close();
+        pixels = null;
+        stage = "ENDER_IO_TINT_RENDER_FAILED";
+        target.clear(Minecraft.ON_OSX);
+        target.bindWrite(true);
+        renderBatchedItem(mc, stack, model, true, id.getPath().startsWith("painted_"));
+        stage = "PIXEL_READBACK_FAILED";
+        pixels = readPixels(target, request.size());
+        LOGGER.debug("Ender IO tint retry {} model={} visible={}", id, model.getClass().getName(), visible(pixels));
+        return new Capture(pixels, name, "ENDER_IO_TINT_RETRY -> PIXELS_READ -> PNG_ENCODED", false);
       }
       return new Capture(pixels, name, opaqueItem ? "GTCEU_OPAQUE_RGB_TINT -> PIXELS_READ -> PNG_ENCODED"
           : inventoryBatch ? "BATCHED_GUI_ITEM_MODEL -> PIXELS_READ -> PNG_ENCODED"
@@ -468,7 +484,7 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
   }
 
   private void renderBatchedItem(final Minecraft client, final ItemStack stack, final BakedModel model,
-                                 final boolean rgbOnlyTint) {
+                                 final boolean rgbOnlyTint, final boolean neutralPaint) {
     final var pose = new PoseStack();
     pose.translate(8, 8, model.isGui3d() ? 150 : 100);
     pose.scale(16, -16, 16);
@@ -481,7 +497,7 @@ public final class ClientInventoryCapture implements ItemPreviewProvider, AutoCl
           layers.put(type, backing);
           return new BufferBuilder(backing, type.mode(), type.format());
         });
-        return rgbOnlyTint ? new OpaqueRgbTint(builder) : builder;
+        return rgbOnlyTint ? new OpaqueRgbTint(builder, neutralPaint) : builder;
       };
       client.getItemRenderer().render(stack, ItemDisplayContext.GUI, false, pose, buffers,
           LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, model);

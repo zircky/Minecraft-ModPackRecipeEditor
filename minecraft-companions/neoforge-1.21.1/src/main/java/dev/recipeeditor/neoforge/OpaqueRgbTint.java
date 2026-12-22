@@ -3,13 +3,21 @@ package dev.recipeeditor.neoforge;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
 /**
- * GTCEu supplies 24-bit RGB tints for these opaque models. NeoForge reads the
+ * Some models supply 24-bit RGB vertex tints. NeoForge reads the
  * absent alpha byte as zero. Correct the vertex color before texture sampling.
  */
 final class OpaqueRgbTint implements VertexConsumer {
   private final VertexConsumer delegate;
 
-  OpaqueRgbTint(final VertexConsumer delegate) {
+  private final boolean neutralPaint;
+
+  static boolean retryEmptyModel(String path) {
+    return path.equals("clear_glass") || path.startsWith("clear_glass_")
+        || path.equals("fused_quartz") || path.startsWith("fused_quartz_") || path.startsWith("painted_");
+  }
+
+  OpaqueRgbTint(final VertexConsumer delegate, final boolean neutralPaint) {
+    this.neutralPaint = neutralPaint;
     this.delegate = delegate;
   }
 
@@ -21,7 +29,9 @@ final class OpaqueRgbTint implements VertexConsumer {
 
   @Override
   public VertexConsumer setColor(final int red, final int green, final int blue, final int alpha) {
-    delegate.setColor(red, green, blue, alpha == 0 ? 255 : alpha);
+    // Zero is the absent paint sentinel. White leaves the reference texture untinted.
+    if (neutralPaint && (red | green | blue | alpha) == 0) delegate.setColor(255, 255, 255, 255);
+    else delegate.setColor(red, green, blue, alpha == 0 ? 255 : alpha);
     return this;
   }
 
