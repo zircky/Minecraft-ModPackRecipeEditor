@@ -7,6 +7,7 @@
   "apotheosis:reforging": {"icon": "apotheosis:reforging_table"},
   "apotheosis:salvaging": {"icon": "apotheosis:salvaging_table"},
   "astralsorcery:altar_crafting": {"tierIcons": {"illumination": "astralsorcery:altar_illumination", "resonance": "astralsorcery:altar_resonance", "luminance": "astralsorcery:altar_luminance", "radiance": "astralsorcery:altar_radiance"}, "icon": "astralsorcery:altar_illumination"},
+  "astralsorcery:liquid_interaction": {"icon": "astralsorcery:chalice", "chanceScale": "weight"},
   "astralsorcery:infusion": {"icon": "astralsorcery:infuser"},
   "astralsorcery:lightwell": {"icon": "astralsorcery:lightwell"},
   "astralsorcery:lumen_crystallization": {"icon": "astralsorcery:lumen_crystallizer"},

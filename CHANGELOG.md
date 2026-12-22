@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- Astral Sorcery recipes use pack textures for lumen and constellation symbols, altar tiers, machines and chalices. Altar crafting places the main grid inside the relay grid and shows recorded requirements. Generation and crystallization have dedicated cards.
+- Liquid interactions show the result chance for the selected fluid amounts. Edit an integer weight or enter a percentage that can be represented by an integer weight.
+- Chemicals lists registered chemical resources, localized names, tag membership and available sprites. Search by name, ID, category or tag. Where metadata is incomplete, category hints identify their evidence and tile colors are illustrative.
+
 ### Fixed
 
 - Runtime recipes can open when Create expands the first assembly step or compound ingredients, or when a verified serializer default differs in representation. Original loader conditions are retained. Conflicting sources show differences, and static recipes gated by missing mods identify the required mod.
@@ -9,10 +15,6 @@
 ### Changed
 
 - Fluids hides the empty registry entry and flowing variants by default. Show flowing restores the variants. Cards include namespaces, and the resource scanner also checks the local NeoForge archive for milk sprites.
-
-### Added
-
-- Chemicals lists registered chemical resources, localized names, tag membership and available sprites. Search by name, ID, category or tag. Where metadata is incomplete, category hints identify their evidence and tile colors are illustrative.
 
 ## 1.22.1-alpha
 
