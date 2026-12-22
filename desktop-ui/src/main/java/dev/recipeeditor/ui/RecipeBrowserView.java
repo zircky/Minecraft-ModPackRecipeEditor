@@ -2092,6 +2092,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     if (recipe.status() == RecipeParseStatus.INVALID)
       viewer.getChildren().add(label("Semantic view unavailable. See Raw JSON and Diagnostics."));
     else if (inferredLayout.isPresent()) {
+      if ("astral-recipe".equals(inferredLayout.orElseThrow().getId())) AstralRecipeView.intro(viewer);
       viewer.getChildren().add(inferredLayout.orElseThrow());
       interactionNeighbours(recipe);
       pagination(table.getSelectionModel().getSelectedItem()).ifPresent(viewer.getChildren()::add);

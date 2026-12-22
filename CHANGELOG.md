@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- Astral Sorcery slots keep their size and left alignment during selection and editing. Extra Liquid Starlight ingredients wrap within their own group.
+- Focal Transmutation shows the ARGB swatch and hex value, constellation icon, display stacks and weighted output states. Colors and positive integer weights can be edited directly.
+
 ### Added
 
 - Astral Sorcery recipes use pack textures for lumen and constellation symbols, altar tiers, machines and chalices. Altar crafting places the main grid inside the relay grid and shows recorded requirements. Generation and crystallization have dedicated cards.

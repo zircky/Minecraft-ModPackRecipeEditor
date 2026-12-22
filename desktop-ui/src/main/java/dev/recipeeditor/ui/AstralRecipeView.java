@@ -58,6 +58,37 @@ record AstralRecipeView(JsonObject root, DiscoveryResult discovery, TextureResou
     });
   }
 
+  // Keep the same space above the first slot in the browser and in the draft.
+  // Long warnings can still grow the header instead of covering the recipe.
+  static final int INTRO_HEIGHT = 180;
+
+  static VBox intro(VBox parent) {
+    var intro = new VBox(8);
+    var nodes = List.copyOf(parent.getChildren());
+    parent.getChildren().setAll(intro);
+    intro.getChildren().setAll(nodes);
+    intro.setMinHeight(INTRO_HEIGHT - parent.getSpacing());
+    return intro;
+  }
+
+  private static HBox strip(Node... nodes) {
+    var strip = new HBox(12, nodes);
+    strip.setAlignment(Pos.TOP_LEFT);
+    strip.setMinHeight(Region.USE_PREF_SIZE);
+    return strip;
+  }
+
+  private static VBox slotGroup(String name, Node node) {
+    var label = new Label(name);
+    label.setMinHeight(20);
+    label.setPrefHeight(20);
+    var box = new VBox(6, label, node);
+    box.setAlignment(Pos.TOP_LEFT);
+    box.setMinWidth(Region.USE_PREF_SIZE);
+    box.setMaxWidth(Region.USE_PREF_SIZE);
+    return box;
+  }
+
   private static HBox row(Node... nodes) {
     final var box = new HBox(10, nodes);
     box.setAlignment(Pos.CENTER);
@@ -257,8 +288,14 @@ record AstralRecipeView(JsonObject root, DiscoveryResult discovery, TextureResou
     final var value = root.get(key);
     if (!value.isJsonArray()) return slot(key, -1, null, fluid, result);
     final var flow = new FlowPane(5, 5);
-    flow.setAlignment(Pos.CENTER);
-    flow.setPrefWrapLength(Math.min(5, value.getAsJsonArray().size() + 1) * 57);
+    flow.setAlignment(Pos.TOP_LEFT);
+    int columns = key.equals("other_inputs") ? 5 :
+        Math.clamp(value.getAsJsonArray().size() + (expandable(key) ? 1 : 0), 1, 5);
+    int width = columns * 57 - 5;
+    flow.setPrefWrapLength(width);
+    flow.setMinWidth(width);
+    flow.setPrefWidth(width);
+    flow.setMaxWidth(width);
     for (int i = 0; i < value.getAsJsonArray().size(); i++)
       flow.getChildren().add(slot(key, i, null, fluid, result));
     if (expandable(key)) {
@@ -532,13 +569,85 @@ record AstralRecipeView(JsonObject root, DiscoveryResult discovery, TextureResou
     return button;
   }
 
-  private Node outputStates() {
-    final var states = row();
-    final var entries = root.getAsJsonArray("output_states");
-    for (int i = 0; i < entries.size(); i++)
-      states.getChildren().add(group("Weight " + entries.get(i).getAsJsonObject().get("weight"),
-          slot("output_states", i, "data", false, false)));
-    return states;
+  static String argb(int color) {
+    return "#%08X".formatted(color);
+  }
+
+  static int parseArgb(String text) {
+    if (!text.matches("#[0-9A-Fa-f]{8}")) throw new IllegalArgumentException("Expected #AARRGGBB");
+    return Integer.parseUnsignedInt(text.substring(1), 16);
+  }
+
+  private static void commitOnChange(TextField field, Runnable commit) {
+    var dirty = new javafx.beans.property.SimpleBooleanProperty();
+    field.textProperty().addListener((o, old, value) -> dirty.set(true));
+    Runnable apply = () -> {
+      if (!dirty.get()) return;
+      commit.run();
+      dirty.set(false);
+    };
+    field.setOnAction(e -> apply.run());
+    field.focusedProperty().addListener((o, was, focused) -> {
+      if (!focused && field.getScene() != null) apply.run();
+    });
+  }
+
+  private Node colorEditor() {
+    int color = root.get("color").getAsInt();
+    var sample = new Region();
+    sample.setPrefSize(32, 24);
+    sample.setStyle("-fx-border-color: #8492a5; -fx-background-color: #%08X;".formatted(Integer.rotateLeft(color, 8)));
+    var hex = new TextField(argb(color));
+    hex.setId("astral-argb");
+    hex.setPrefColumnCount(10);
+    hex.setTooltip(new Tooltip("ARGB · #AARRGGBB"));
+    Runnable commit = () -> {
+      try {
+        int next = parseArgb(hex.getText().strip());
+        if (next != color) update(j -> j.addProperty("color", next));
+      } catch (IllegalArgumentException invalid) {
+        hex.setText(argb(color));
+        hex.setTooltip(new Tooltip(invalid.getMessage()));
+      }
+    };
+    commitOnChange(hex, commit);
+    return row(sample, hex);
+  }
+
+  private Node transmutation() {
+    var states = new FlowPane(8, 8);
+    states.setAlignment(Pos.TOP_LEFT);
+    states.setPrefWrapLength(270);
+    var entries = root.getAsJsonArray("output_states");
+    for (int i = 0; i < entries.size(); i++) {
+      final int index = i;
+      var original = entries.get(i).getAsJsonObject().get("weight").getAsString();
+      var weight = new TextField(original);
+      weight.setId("astral-weight-" + i);
+      weight.setPrefColumnCount(3);
+      weight.setTooltip(new Tooltip("Output weight"));
+      Runnable commit = () -> {
+        try {
+          int value = Integer.parseInt(weight.getText().strip());
+          if (value <= 0) throw new NumberFormatException();
+          if (value != Integer.parseInt(original))
+            update(j -> j.getAsJsonArray("output_states").get(index).getAsJsonObject().addProperty("weight", value));
+        } catch (NumberFormatException invalid) {
+          weight.setText(original);
+          weight.setTooltip(new Tooltip("Weight must be a positive integer"));
+        }
+      };
+      commitOnChange(weight, commit);
+      var output = new VBox(6, slot("output_states", i, "data", false, false), row(new Label("Weight"), weight));
+      states.getChildren().add(output);
+    }
+    var line = strip(slotGroup("Display stack", resources("input_display_stacks", false, false)),
+        slotGroup("", new RecipeArrowView()), slotGroup("Output states", states));
+    var details = strip();
+    if (root.has("color")) details.getChildren().add(slotGroup("ARGB", colorEditor()));
+    if (root.has("required_constellation")) details.getChildren().add(slotGroup("Constellation",
+        lumenButton("required_constellation", icons().star(root.get("required_constellation").getAsString(), 34))));
+    return frame(new VBox(14, line, details));
   }
 
   Node render() {
@@ -546,16 +655,15 @@ record AstralRecipeView(JsonObject root, DiscoveryResult discovery, TextureResou
     final var arrow = new RecipeArrowView();
     final Node layout = switch (type) {
       case "astralsorcery:altar_crafting" -> altar();
-      case "astralsorcery:focal_combine" -> row(resources("inputs", false, false), arrow, resources("outputs", false, true));
-      case "astralsorcery:focal_transmutation" -> row(group("Display stack", resources("input_display_stacks", false, false)),
-          arrow, group("Output states", outputStates()));
-      case "astralsorcery:infusion" -> row(group("Item", resources("item_input", false, false)),
-          group("Fluid", resources("fluid_input", true, false)), arrow, resources("output", false, true));
-      case "astralsorcery:lightwell" -> row(resources("input", false, false), arrow,
-          group("Generated fluid", resources("generated_fluid", true, false)));
+      case "astralsorcery:focal_combine" -> strip(resources("inputs", false, false), arrow, resources("outputs", false, true));
+      case "astralsorcery:focal_transmutation" -> transmutation();
+      case "astralsorcery:infusion" -> strip(slotGroup("Item", resources("item_input", false, false)),
+          slotGroup("Fluid", resources("fluid_input", true, false)), slotGroup("", arrow), slotGroup("Result", resources("output", false, true)));
+      case "astralsorcery:lightwell" -> strip(slotGroup("Input", resources("input", false, false)), slotGroup("", arrow),
+          slotGroup("Generated fluid", resources("generated_fluid", true, false)));
       case "astralsorcery:liquid_interaction" -> interaction();
-      case "astralsorcery:liquid_starlight" -> row(group("Input", resources("input", false, false)),
-          group("Other inputs", resources("other_inputs", false, false)), arrow, modifiers());
+      case "astralsorcery:liquid_starlight" -> strip(slotGroup("Input", resources("input", false, false)),
+          slotGroup("Other inputs", resources("other_inputs", false, false)), slotGroup("", arrow), slotGroup("Output modifiers", modifiers()));
       case "astralsorcery:lumen_crystallization" -> lumenCard(true);
       case "astralsorcery:lumen_generation" -> lumenCard(false);
       default -> throw new IllegalArgumentException(type);
@@ -567,13 +675,13 @@ record AstralRecipeView(JsonObject root, DiscoveryResult discovery, TextureResou
       box.getChildren().add(icons().machine(machine.path(), 42));
     box.getChildren().add(layout);
     box.setId("astral-recipe");
-    box.setAlignment(Pos.CENTER);
-    if (root.has("required_constellation")) {
+    box.setAlignment(Pos.TOP_LEFT);
+    if (!type.endsWith(":focal_transmutation") && root.has("required_constellation")) {
       var id = root.get("required_constellation").getAsString();
       box.getChildren().add(lumenButton("required_constellation", icons().star(id, 36)));
     }
     final var options = new FlowPane(6, 6);
-    options.setAlignment(Pos.CENTER);
+    options.setAlignment(Pos.CENTER_LEFT);
     for (var entry : root.entrySet()) {
       final String key = entry.getKey();
       if (expandable(key) || key.equals("outputs") || key.contains(":") || key.equals("grid") || key.equals("result") || entry.getValue().isJsonPrimitive()

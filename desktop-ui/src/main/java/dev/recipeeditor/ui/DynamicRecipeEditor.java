@@ -113,6 +113,7 @@ final class DynamicRecipeEditor {
           image.localize(heading, language, quantity);
           heading.setGraphic(image);
         }));
+    heading.setId("dynamic-editor-heading");
     content.getChildren().add(heading);
     final var projection = visualSlots(recipe, inferred, discovery, textures, slotSize, language, runtimeType,
         (owner, action) -> openSlot(owner, recipe, action, discovery, language, editSlot));
@@ -123,6 +124,7 @@ final class DynamicRecipeEditor {
     root.entrySet().forEach(entry -> {
       final var key = entry.getKey();
       if (astral && (!entry.getValue().isJsonPrimitive()
+          || serializer.equals("astralsorcery:focal_transmutation") && key.equals("color")
           || serializer.equals("astralsorcery:liquid_interaction") && key.equals("weight")
           || java.util.Set.of("required_constellation", "required_type", "produced_lumen",
           "lumen_to_crystallize", "generated_fluid", "fluid_input").contains(key))) return;
