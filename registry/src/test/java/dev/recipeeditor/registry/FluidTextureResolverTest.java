@@ -22,6 +22,18 @@ final class FluidTextureResolverTest {
     assertEquals(ResourceVisual.Status.INVALID_TEXTURE, resolver.resolve(Map.of("stillTexture", "test:block/fluid", "textureHashes", "{\"test:block/fluid\":\"bad\"}")).status());
   }
 
+  @Test
+  void chemicalIconUsesRuntimeTintAndIgnoresInvalidColors() {
+    var resolver = new RuntimeResourceResolver(new ResourceScanResult(List.of(), List.of(texture()), List.of()));
+    var id = dev.recipeeditor.core.ResourceLocation.parse("test:oxygen");
+    var visual = resolver.visual(ResourceKind.CHEMICAL, id,
+        Map.of("icon", "test:block/fluid", "tintColor", "ff6ce2ff"), null);
+    assertEquals(0xff6ce2ff, visual.layers().getFirst().argbTint().intValue());
+    var invalid = resolver.visual(ResourceKind.CHEMICAL, id,
+        Map.of("icon", "test:block/fluid", "tintColor", "invalid"), null);
+    org.junit.jupiter.api.Assertions.assertNull(invalid.layers().getFirst().argbTint());
+  }
+
   @TempDir
   Path root;
 

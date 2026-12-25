@@ -33,6 +33,22 @@ final class ResourcePreview extends StackPane {
     });
   }
 
+  static Image stillFrame(String encoded) {
+    if (encoded == null || encoded.length() != 1368) return null;
+    try {
+      var bytes = java.nio.ByteBuffer.wrap(java.util.Base64.getDecoder().decode(encoded));
+      if (bytes.remaining() != 1024) return null;
+      var image = new javafx.scene.image.WritableImage(16, 16);
+      for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) {
+        int abgr = bytes.getInt();
+        image.getPixelWriter().setArgb(x, y, (abgr & 0xff00ff00) | ((abgr & 255) << 16) | ((abgr >>> 16) & 255));
+      }
+      return image;
+    } catch (IllegalArgumentException malformed) {
+      return null;
+    }
+  }
+
   private java.util.concurrent.CompletableFuture<?> inventoryTask;
   private java.util.concurrent.CompletableFuture<?> decodeTask;
   private javafx.beans.InvalidationListener inventoryListener;
@@ -71,6 +87,18 @@ final class ResourcePreview extends StackPane {
                   final int size, final BooleanSupplier current, final Consumer<TextureResourceService.Preview> completed,
                   final String nbt, final String components, final boolean allowClient) {
     getProperties().put("inventory.registry.status", entry.confidence() == DiscoveryConfidence.CONFIRMED_BY_RUNTIME ? "REGISTRY_CONFIRMED" : "STATIC_CANDIDATE");
+    if (entry.kind() == dev.recipeeditor.registry.ResourceKind.FLUID && entry.metadata().containsKey("stillABGR16")) {
+      var frame = stillFrame(entry.metadata().get("stillABGR16"));
+      if (frame != null) {
+        var view = new ImageView(frame);
+        view.setFitWidth(size);
+        view.setFitHeight(size);
+        view.setSmooth(false);
+        getChildren().add(view);
+        displayStatus.set("READY");
+        return;
+      }
+    }
     if (entry.kind() == dev.recipeeditor.registry.ResourceKind.CHEMICAL) {
       if (!entry.visual().layers().isEmpty()) {
         getChildren().add(new ResourcePreview(entry.visual(), discovery.selectedRoot(), textures, size, current, completed));

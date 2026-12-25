@@ -60,6 +60,7 @@ final class RegistryCollector {
     }));
     fluids.forEach(fluid -> jobs.add(() -> {
       final var data = new HashMap<String, String>();
+      data.put("isSource", Boolean.toString(fluid.defaultFluidState().isSource()));
       if (fluid instanceof FlowingFluid flowing) {
         data.put("source", Boolean.toString(flowing.getSource() == fluid));
         data.put("flowing", Boolean.toString(flowing.getFlowing() == fluid));
@@ -117,7 +118,21 @@ final class RegistryCollector {
     registry.forEach(value -> jobs.add(() -> {
       final var id = registry.getKey(value);
       if (id == null || id.equals(net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("mekanism", "empty"))) return;
-      row(output, Kind.CHEMICAL, registry, value, id.toString(), Map.of("registry", CHEMICALS.toString()), Map.of());
+      var data = new HashMap<String, String>();
+      data.put("registry", CHEMICALS.toString());
+      try {
+        // Mekanism is optional.
+        var chemical = Class.forName("mekanism.api.chemical.Chemical", false, value.getClass().getClassLoader());
+        if (chemical.isInstance(value)) {
+          var icon = chemical.getMethod("getIcon").invoke(value);
+          if (icon instanceof net.minecraft.resources.ResourceLocation sprite) data.put("icon", sprite.toString());
+          int rgb = (int) chemical.getMethod("getTint").invoke(value);
+          data.put("tintColor", "%08x".formatted(0xff000000 | rgb));
+        }
+      } catch (ReflectiveOperationException | LinkageError unavailable) {
+        // Older chemical APIs still expose a registry ID.
+      }
+      row(output, Kind.CHEMICAL, registry, value, id.toString(), data, Map.of());
     }));
     tags(registry, Kind.CHEMICAL, tagJobs, tags);
   }
