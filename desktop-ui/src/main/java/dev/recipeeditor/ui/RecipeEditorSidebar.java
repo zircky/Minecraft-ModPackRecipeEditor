@@ -351,6 +351,8 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
   }
 
   private void render(final RecipeEditPreview value) {
+    getCenter().setStyle("");
+    visual.setPadding(new Insets(8));
     visual.getChildren().clear();
     advanced.getChildren().clear();
     if (value.validation().recipe() == null) {
@@ -414,10 +416,27 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
         visual.getChildren().add(new Label("Saved project draft · not verified by the game serializer."));
       if (!dynamicValidationAvailable.getAsBoolean())
         visual.getChildren().add(new Label("Offline edits are saved as drafts not verified by the game serializer."));
-      visual.getChildren().add(componentStack && value.type().equals(dev.recipeeditor.integrations.MachineRecipeAdapter.CREATE_MIXING)
+      var form = componentStack && value.type().equals(dev.recipeeditor.integrations.MachineRecipeAdapter.CREATE_MIXING)
           ? dynamic.createMixing(value.validation().recipe(), discovery, textures, slotSize, language, this::patch)
           : dynamic.create(value.validation().recipe(), discovery, textures, slotSize, language, viewerRoles, creating,
-              this::applyDynamicField, this::validateInferredSlot, projectSlotRoles, runtimeType, advanced));
+              this::applyDynamicField, this::validateInferredSlot, projectSlotRoles, runtimeType, advanced);
+      boolean astral = AstralRecipeView.supports(value.type()) && form.lookup("#astral-recipe") != null;
+      if (astral) {
+        getCenter().setStyle("-fx-padding: 0; -fx-background-insets: 0;");
+        visual.setPadding(Insets.EMPTY);
+      }
+      if (astral && form instanceof VBox content) {
+        var heading = content.lookup("#dynamic-editor-heading");
+        var intro = AstralRecipeView.intro(visual);
+        if (heading != null) {
+          content.getChildren().remove(heading);
+          intro.getChildren().addFirst(heading);
+        }
+        intro.minHeightProperty().bind(javafx.beans.binding.Bindings.max(Region.USE_COMPUTED_SIZE,
+            javafx.beans.binding.Bindings.subtract(AstralRecipeView.INTRO_HEIGHT - visual.getSpacing(),
+                ((Region) getTop()).heightProperty())));
+      }
+      visual.getChildren().add(form);
       return;
     }
     if (!value.visualSupported()) {

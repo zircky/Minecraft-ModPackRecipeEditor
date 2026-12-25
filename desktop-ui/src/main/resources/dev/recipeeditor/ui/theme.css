@@ -163,3 +163,13 @@
 .status-badge:mixed { -fx-background-color: #422b53; -fx-text-fill: #e9d5ff; }
 .status-badge:conflict { -fx-background-color: #4c301e; -fx-text-fill: #fed7aa; }
 .crafting-workbench { -fx-padding: 16; }
+
+#astral-recipe .minecraft-recipe-slot,
+#astral-recipe .minecraft-recipe-slot:focused,
+#astral-recipe .minecraft-recipe-slot:selected {
+    -fx-border-width: 2;
+    -fx-border-radius: 0;
+    -fx-border-insets: 0;
+    -fx-background-insets: 0;
+    -fx-padding: 2;
+}

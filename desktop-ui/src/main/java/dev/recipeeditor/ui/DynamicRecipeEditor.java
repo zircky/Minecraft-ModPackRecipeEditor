@@ -113,6 +113,7 @@ final class DynamicRecipeEditor {
           image.localize(heading, language, quantity);
           heading.setGraphic(image);
         }));
+    heading.setId("dynamic-editor-heading");
     content.getChildren().add(heading);
     final var projection = visualSlots(recipe, inferred, discovery, textures, slotSize, language, runtimeType,
         (owner, action) -> openSlot(owner, recipe, action, discovery, language, editSlot));
@@ -122,7 +123,10 @@ final class DynamicRecipeEditor {
     for (final var slot : inferred) represented.add(slot.address().getFirst().key());
     root.entrySet().forEach(entry -> {
       final var key = entry.getKey();
-      if (astral && (!entry.getValue().isJsonPrimitive() || java.util.Set.of("required_type", "produced_lumen",
+      if (astral && (!entry.getValue().isJsonPrimitive()
+          || serializer.equals("astralsorcery:focal_transmutation") && key.equals("color")
+          || serializer.equals("astralsorcery:liquid_interaction") && key.equals("weight")
+          || java.util.Set.of("required_constellation", "required_type", "produced_lumen",
           "lumen_to_crystallize", "generated_fluid", "fluid_input").contains(key))) return;
       if (CreateRecipeView.covered(serializer, key)) return;
       if (key.equals("type") || represented.contains(key) || key.equals("chance") &&
@@ -146,7 +150,7 @@ final class DynamicRecipeEditor {
     if (change != null && AstralRecipeView.supports(recipe.type().displayId())) {
       final var payload = JsonParser.parseString(recipe.rawJson()).getAsJsonObject();
       try {
-        return Optional.of(new AstralRecipeView(payload, discovery, textures, language, change).render());
+        return Optional.of(new AstralRecipeView(payload, discovery, textures, language, change, recipe.id(), snapshot).render());
       } catch (RuntimeException incompatible) {
         org.slf4j.LoggerFactory.getLogger(AstralRecipeView.class).warn("Unsupported Astral layout {}", recipe.id(), incompatible);
       }
