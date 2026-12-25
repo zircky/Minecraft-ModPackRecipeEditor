@@ -265,6 +265,19 @@ public final class RuntimeData {
     public static final String VIEWER_PENDING = "Recipe viewer collection pending";
     private static final String VIEWER_PARTIAL = "PARTIALLY_COLLECTED - ";
 
+    /** Capability failures do not imply that retrying only the viewer could repair the snapshot. */
+    public List<String> capabilityNotes() {
+      return diagnostics.stream().filter(note -> note.startsWith("Materials: GTCEu ")
+          || note.startsWith("Materials: unsupported GTCEu") || note.startsWith("Materials: required GT")
+          || note.startsWith("Chemicals: Mekanism ") || note.startsWith("Recipe probes: ")).toList();
+    }
+
+    public Optional<String> collectionFailure() {
+      return viewerCollectionFailure().or(() -> capabilityNotes().stream().filter(note ->
+          note.contains("[PARTIAL]") || note.contains("[UNSUPPORTED]") || note.startsWith("Materials: unsupported")
+              || note.startsWith("Materials: required GT")).findFirst());
+    }
+
     public Optional<String> viewerCollectionFailure() {
       return diagnostics.stream().filter(note -> note.startsWith(VIEWER_PARTIAL))
           .map(note -> note.substring(VIEWER_PARTIAL.length())).findFirst();

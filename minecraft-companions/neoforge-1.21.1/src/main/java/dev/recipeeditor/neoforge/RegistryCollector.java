@@ -129,7 +129,7 @@ final class RegistryCollector {
           int rgb = (int) chemical.getMethod("getTint").invoke(value);
           data.put("tintColor", "%08x".formatted(0xff000000 | rgb));
         }
-      } catch (ReflectiveOperationException | LinkageError unavailable) {
+      } catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) {
         // Older chemical APIs still expose a registry ID.
       }
       row(output, Kind.CHEMICAL, registry, value, id.toString(), data, Map.of());

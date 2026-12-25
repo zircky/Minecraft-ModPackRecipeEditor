@@ -33,7 +33,8 @@ public final class GregTechMaterialPreview {
     final var material = materials.getFirst();
     final var metadata = material.metadata();
     final String adapter = metadata.getOrDefault("adapter", "unknown");
-    if (!"gtceu-materials-8-e24b238".equals(adapter) || !"gtceu-e24b238-layer-argb-v1".equals(metadata.get("preview.rules")))
+    if (!("gtceu-materials-8-e24b238".equals(adapter) && "gtceu-e24b238-layer-argb-v1".equals(metadata.get("preview.rules")))
+        && !("gtceu-materials-probed-v1".equals(adapter) && "gtceu-layer-argb-v1".equals(metadata.get("preview.rules"))))
       throw error("Material evidence " + adapter + " has no verified static geometry/tint contract. Capture the registered stack with Minecraft Client.");
     final var forms = read(metadata.get("preview.forms"));
     final var form = forms.path(item.toString());

@@ -42,6 +42,7 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
   public List<String> datasetCapabilities() {
     final var ids = new ArrayList<>(List.of("snapshot-v1", "registries-v1", "recipes-v1", "recipe-types-v1", "tags-v1", "recipe-validation-v1"));
     ids.add(RuntimeData.ITEM_STACK_LIMITS);
+    ids.add("materials-v1");
     if (ModList.get().isLoaded("mekanism")) ids.add(RuntimeData.CHEMICAL_REGISTRY);
     if (FMLEnvironment.dist.isClient() && (ModList.get().isLoaded("jei") || ModList.get().isLoaded("emi")))
       ids.add(RecipeViewSlots.AVAILABILITY_CAPABILITY);
@@ -211,6 +212,7 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
   private static final class Job {
     private final List<RuntimeData.Registry> registries = new ArrayList<>();
     private final List<RuntimeData.Tag> tags = new ArrayList<>();
+    private final List<RuntimeData.Material> materials = new ArrayList<>();
     private final List<RuntimeData.Recipe> recipes = new ArrayList<>();
     private final List<RuntimeData.Mod> mods;
     private final List<String> diagnostics = new ArrayList<>();
@@ -245,6 +247,7 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
       final var tagJobs = new ArrayList<Runnable>();
       final var registry = new RegistryCollector();
       registry.schedule(server, jobs, tagJobs, registries::add, tags::add);
+      jobs.addAll(new GregTechMaterialCollector(server.registryAccess()).jobs(materials::add, diagnostics));
       registryEnd = jobs.size();
       jobs.addAll(tagJobs);
       tagEnd = jobs.size();
@@ -278,6 +281,14 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
           millis(System.nanoTime() - started), mods.size(), millis(modulesNanos), registries.size(),
           millis(workNanos[0]), sinceStart(0), tags.size(), millis(workNanos[1]), sinceStart(1),
           recipes.size(), millis(workNanos[2]), sinceStart(2));
+      mods.stream().filter(mod -> mod.id().equals("mekanism")).findFirst().ifPresent(mod -> {
+        var chemicals = registries.stream().filter(row -> row.kind() == RuntimeData.Kind.CHEMICAL).toList();
+        long icons = chemicals.stream().filter(row -> row.metadata().keySet().containsAll(List.of("icon", "tintColor"))).count();
+        diagnostics.add("Chemicals: Mekanism " + mod.version() + (chemicals.isEmpty()
+            ? " [UNSUPPORTED] mekanism:chemical absent or empty"
+            : (icons == chemicals.size() ? " [PROBED_COMPATIBLE] " : " [PARTIAL] ")
+                + icons + "/" + chemicals.size() + " chemicals with getIcon/getTint"));
+      });
       final long partial = recipes.stream().filter(recipe -> recipe.status() != RuntimeData.Support.SUPPORTED).count();
       if (mods.stream().anyMatch(mod -> mod.id().equals("gtceu"))) {
         final var machines = registries.stream().filter(row -> row.kind() == RuntimeData.Kind.RECIPE_TYPE
@@ -294,7 +305,7 @@ final class NeoForgeSnapshotProvider implements SnapshotProvider {
           + recipes.size() + " recipes (" + partial + " without a verified editor projection)");
       final var env = new RuntimeData.Environment(session, gameDirectory(), "1.21.1", "NEOFORGE",
           loaderVersion(), CompanionIdentity.version(), generation, Instant.now().toString());
-      return new RuntimeData.Snapshot(2, UUID.randomUUID().toString(), true, env, registries, tags, recipes, mods, diagnostics);
+      return new RuntimeData.Snapshot(2, UUID.randomUUID().toString(), true, env, registries, tags, recipes, mods, diagnostics, materials);
     }
 
     private long sinceStart(final int stage) {

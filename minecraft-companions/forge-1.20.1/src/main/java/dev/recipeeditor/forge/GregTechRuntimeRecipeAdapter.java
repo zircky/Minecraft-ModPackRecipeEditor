@@ -27,13 +27,15 @@ public final class GregTechRuntimeRecipeAdapter implements RuntimeRecipeAdapter 
   @SuppressWarnings("unchecked")
   public GregTechRuntimeRecipeAdapter() throws ReflectiveOperationException {
     final String version = ModList.get().getModContainerById("gtceu").orElseThrow().getModInfo().getVersion().toString();
-    legacyCodec = version.equals("7.1.4");
-    adapterId = legacyCodec ? "gtceu-7.1.4" : "gtceu-runtime-codec";
     recipeClass = Class.forName("com.gregtechceu.gtceu.api.recipe.GTRecipe");
     typeClass = Class.forName("com.gregtechceu.gtceu.api.recipe.GTRecipeType");
     categoryClass = Class.forName("com.gregtechceu.gtceu.api.recipe.category.GTRecipeCategory");
     codec = recipeCodec();
-    observedContents = legacyCodec ? null : observedExtractor();
+    // Keep the 7.1.4 project wire representation when its public fields actually exist.
+    // Other builds prefer the runtime codec with independent slot counts.
+    observedContents = observedExtractor();
+    legacyCodec = codec != null && (version.equals("7.1.4") || observedContents == null) && legacyFields();
+    adapterId = legacyCodec ? "gtceu-7.1.4" : "gtceu-runtime-codec";
     if (!legacyCodec) {
       chance = null;
       maxChance = null;
@@ -49,6 +51,31 @@ public final class GregTechRuntimeRecipeAdapter implements RuntimeRecipeAdapter 
       capabilityName = Class.forName("com.gregtechceu.gtceu.api.capability.recipe.RecipeCapability").getField("name");
     }
     registry = Class.forName("com.gregtechceu.gtceu.api.registry.GTRegistries").getField("RECIPE_TYPES").get(null);
+  }
+
+  private boolean legacyFields() {
+    try {
+      for (String role : List.of("inputs", "outputs", "tickInputs", "tickOutputs"))
+        if (!Map.class.isAssignableFrom(recipeClass.getField(role).getType())) return false;
+      var content = Class.forName("com.gregtechceu.gtceu.api.recipe.content.Content");
+      for (String field : List.of("chance", "maxChance", "tierChanceBoost"))
+        if (content.getField(field).getType() != int.class) return false;
+      recipeClass.getField("recipeCategory");
+      categoryClass.getField("registryKey");
+      for (String name : List.of("getInputEUt", "getOutputEUt"))
+        recipeClass.getMethod(name).getReturnType().getMethod("getTotalEU");
+      return Class.forName("com.gregtechceu.gtceu.api.capability.recipe.RecipeCapability")
+          .getField("name").getType() == String.class;
+    } catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) {
+      return false;
+    }
+  }
+
+  String report() {
+    if (legacyCodec) return "Recipe probes: GT legacy public fields and codec available";
+    if (codec == null || observedContents == null)
+      return "Recipe probes: [PARTIAL] GT " + (codec == null ? "GTRecipeSerializer.CODEC" : "Content accessors") + " unavailable";
+    return "Recipe probes: GT codec and Content accessors available. Coverage checked per recipe.";
   }
 
   @SuppressWarnings("unchecked")
@@ -163,7 +190,7 @@ public final class GregTechRuntimeRecipeAdapter implements RuntimeRecipeAdapter 
       }
       properties.add("gtExtraction", diagnostics);
     } else notes.add("Direct GTCEu content fields are unavailable in this build");
-    notes.add("GTCEu codec inspection only. No verified editor or export round trip for this build.");
+    notes.add("GTCEu runtime evidence. Editing requires complete codec coverage. Export needs separate validation.");
     return new GenericRecipeAdapter().metadata(recipe, adapterId, RuntimeData.Support.PARTIALLY_SUPPORTED, properties, notes);
   }
 
