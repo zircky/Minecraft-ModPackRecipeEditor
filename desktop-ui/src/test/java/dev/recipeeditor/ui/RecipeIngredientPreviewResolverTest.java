@@ -38,6 +38,26 @@ final class RecipeIngredientPreviewResolverTest {
   }
 
   @Test
+  void scalarVatReagentPreviewsTagMembersWithoutReplacingAnItemOrChangingTheRecipe() {
+    var tags = new TagIndex(List.of(document("test:seeds", "{\"values\":[\"test:seed\"]}")),
+        new ResourceLayout("data", "recipe"));
+    var data = com.google.gson.JsonParser.parseString("""
+        {"type":"enderio:vat_fermenting","left_reagent":"test:seeds","right_reagent":"test:other",
+         "input":{"tag":"minecraft:water","amount":1000},"output":{"id":"test:juice","amount":250}}
+        """).getAsJsonObject();
+    var slot = new InferredRecipeSlots().find(data, RecipeViewerRoles.EMPTY, "test:vat").stream()
+        .filter(s -> s.group().equals("left_reagent")).findFirst().orElseThrow();
+    for (boolean hasItem : List.of(false, true)) {
+      var index = new RegistryIndex(hasItem ? List.of(entry("test:seed"), entry("test:seeds")) : List.of(entry("test:seed")));
+      var discovery = new DiscoveryResult(Path.of("."), index, new RecipeIndex(List.of(), tags), List.of(), 0);
+      var content = RecipeSlotContent.parse(DynamicRecipeEditor.previewJson(slot, discovery));
+      var candidates = new RecipeIngredientPreviewResolver().resolve(content, discovery, ResourceKind.ITEM).candidates();
+      assertEquals(hasItem ? "test:seeds" : "test:seed", candidates.getFirst().entry().id().toString());
+      assertEquals("test:seeds", data.get("left_reagent").getAsString());
+    }
+  }
+
+  @Test
   void distinguishesKnownEmptyTagFromMissingTag() {
     final var tags = new TagIndex(List.of(document("test:empty", "{\"values\":[]}")), new ResourceLayout("data", "recipe"));
     final var discovery = new DiscoveryResult(Path.of("."), new RegistryIndex(List.of()),

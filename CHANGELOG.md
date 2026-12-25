@@ -2,7 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- NeoForge Companion 0.3.7 supplies explicit fluid source flags alongside available still and flowing IDs, a 16×16 milk sprite fallback, and Mekanism chemical icon IDs and tints. Desktop uses these fields when available and accepts older snapshots.
+
 ### Fixed
+
+- Vat reagent slots preview members of known item tags when no item has the same ID.
+
+- NeoForge Companion retries completely transparent Ender IO glass, fused quartz and unpainted block previews with corrected vertex tints. The original render is retained whenever it contains visible pixels.
 
 - Runtime recipes can open when Create expands the first assembly step or compound ingredients, or when a verified serializer default differs in representation. Original loader conditions are retained. Conflicting sources show differences, and static recipes gated by missing mods identify the required mod.
 

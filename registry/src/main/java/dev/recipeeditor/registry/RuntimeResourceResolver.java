@@ -32,9 +32,11 @@ public final class RuntimeResourceResolver {
       final var references = icon == null ? java.util.List.of("chemical/", "gas/", "infuse_type/", "pigment/", "slurry/")
           .stream().map(folder -> id.namespace() + ":" + folder + id.path()).toList() : java.util.List.of(icon);
       final var sprites = references.stream().flatMap(ref -> assets.texture(ref).stream()).distinct().toList();
+      String color = metadata.getOrDefault("tintColor", "");
+      Integer tint = color.matches("[a-fA-F0-9]{8}") ? Integer.parseUnsignedInt(color, 16) : null;
       if (sprites.size() == 1)
         return new ResourceVisual(ResourceVisual.Status.TEXTURE_SAMPLE,
-            java.util.List.of(new ResourceVisual.Layer(sprites.getFirst(), null)), "Chemical sprite sample (untinted)");
+            java.util.List.of(new ResourceVisual.Layer(sprites.getFirst(), tint)), "Chemical sprite sample");
       return ResourceVisual.unavailable(UNSUPPORTED_RENDERER, "No unique chemical sprite. Colored symbol is illustrative.");
     }
     if (metadata.containsKey("previewSprites")) {
