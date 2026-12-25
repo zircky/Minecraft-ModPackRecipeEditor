@@ -85,7 +85,8 @@ public final class GregTechMachineCatalog {
       });
       final var id = ResourceLocation.parse(row.id());
       final var metadata = new HashMap<>(row.metadata());
-      if (!cleanrooms.isEmpty() && GregTech8Profile.VERSION.equals(metadata.get("gt.machineVersion")))
+      if ("NEOFORGE".equals(snapshot.environment().loader())) metadata.put("gt.capabilityKeys", "namespaced");
+      if (!cleanrooms.isEmpty() && "NEOFORGE".equals(snapshot.environment().loader()))
         metadata.putIfAbsent("gt.presentation.cleanrooms", cleanrooms.toString());
       result.put(id, new Machine(id, row.displayName().isBlank() ? row.id() : row.displayName(),
           row.metadata().getOrDefault("sourceMod", "UNKNOWN"), row.metadata().getOrDefault("gt.machineVersion", "UNKNOWN"),

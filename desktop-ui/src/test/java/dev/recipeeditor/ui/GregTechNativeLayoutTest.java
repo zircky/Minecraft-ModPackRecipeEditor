@@ -129,7 +129,7 @@ final class GregTechNativeLayoutTest {
     assertEquals(List.of("25%", "85%", "100%", ""), slots.stream().map(RecipeMachineLayout.Slot::chanceOverlay).toList());
     assertTrue(slots.get(1).annotation().contains("effective chance depends on machine tier"));
     final var unknown = visualization.project(ResourceLocation.parse("test:recipe"), type, definition, source,
-        new GregTechPresentation(Map.of(), "8.0.0-SNAPSHOT")).orElseThrow();
+        new GregTechPresentation(Map.of(), "9.0.0-SNAPSHOT")).orElseThrow();
     assertEquals("", unknown.layout().machine().orElseThrow().groups().getLast().slots().getFirst().chanceOverlay());
   }
 }

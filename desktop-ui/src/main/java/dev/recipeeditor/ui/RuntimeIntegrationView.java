@@ -1286,15 +1286,26 @@ public final class RuntimeIntegrationView extends BorderPane implements AutoClos
         viewerCoverageSummary.setText(RecipeViewerCoverage.summarize(rows, data.recipes().size()));
       }));
     }
-    snapshotStatus.setText(data.viewerCollectionFailure().map(reason -> "Snapshot: PARTIALLY_COLLECTED - " + reason)
-        .orElse("Snapshot: COLLECTED - " + file));
+    var failure = data.collectionFailure();
+    var details = new ArrayList<>(data.capabilityNotes());
+    data.mods().stream().filter(mod -> mod.id().equals("kubejs")).findFirst().ifPresent(mod -> {
+      var warning = dev.recipeeditor.exporters.KubeJsCompatibility.versionWarning(data.environment().minecraftVersion(), mod.version());
+      if (!warning.isEmpty()) details.add(warning);
+    });
+    String summary = failure.map(reason -> "Snapshot: PARTIALLY_COLLECTED - " + reason)
+        .orElse("Snapshot: COLLECTED - " + file);
+    for (String note : details) if (!summary.contains(note)) summary += "\n" + note;
+    if (failure.isPresent() && !data.viewerCollectionPending() && !details.isEmpty())
+      summary += "\nCheck Diagnostics. Update Companion or send the report with the affected mod version.";
+    snapshotStatus.setText(summary.length() > 350 ? summary.substring(0, 310) + "… See Diagnostics for details." : summary);
+    snapshotStatus.setTooltip(new javafx.scene.control.Tooltip(summary));
     status.setText(connection.status() + " — snapshot captured at " + data.environment().collectedAt()
         + (legacyGt ? " · GTCEu registry is legacy evidence" : ""));
     environment.setText(data.environment().minecraftVersion() + " / " + data.environment().loader() + " " + data.environment().loaderVersion() + " / Companion " + data.environment().companionVersion() + " / source: " + data.environment().sourceInstance());
     counts.setText("Items: " + count(RuntimeData.Kind.ITEM) + "   Blocks: " + count(RuntimeData.Kind.BLOCK) + "   Fluids: " + count(RuntimeData.Kind.FLUID) + "   Recipe types: " + count(RuntimeData.Kind.RECIPE_TYPE) + "   Serializers: " + count(RuntimeData.Kind.RECIPE_SERIALIZER) + "   Tags: " + data.tags().size() + "   Recipes: " + data.recipes().size());
     lastSync.setText((cached ? "Cached snapshot collected: " : "Last sync: ") + data.environment().collectedAt());
     registries.getItems().setAll(data.registries());
-    diagnostics.setText(data.diagnostics().stream()
+    diagnostics.setText(summary + "\n" + data.diagnostics().stream()
         .map(note -> note.replaceFirst(" \\(\\d+ without a verified editor projection\\)$", ""))
         .collect(java.util.stream.Collectors.joining("\n")) + "\nSnapshot: " + file
         + "\nRuntime confidence applies only to this environment/time. Original source JSON is not inferred.");

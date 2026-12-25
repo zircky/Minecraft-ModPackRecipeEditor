@@ -135,6 +135,11 @@ final class ManualExportFormatSelectionTest {
       final var code = version.startsWith("2101.") ? ExportDiagnostic.Code.KUBEJS_COMPATIBILITY_NOT_VERIFIED :
           ExportDiagnostic.Code.KUBEJS_VERSION_UNSUPPORTED;
       assertTrue(denied.diagnostics().stream().anyMatch(d -> d.code() == code));
+      if (version.startsWith("2101.")) {
+        var json = f.planner.plan(new ExportRequest(context, Set.of(id), Map.of(), List.of(), ExportFormat.KUBEJS_JSON));
+        assertEquals(ExportFormat.KUBEJS_JSON, json.recipes().getFirst().resolvedFormat().orElseThrow());
+        assertTrue(json.diagnostics().stream().anyMatch(d -> d.code() == code && d.level() == ExportDiagnostic.Level.WARNING));
+      }
     }
   }
 

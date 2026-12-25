@@ -44,7 +44,7 @@ public record ModdedRecipeSchema(String type, String modVersion, String inputFie
 
   public static Optional<ModdedRecipeSchema> find(final String type, final String raw,
       final dev.recipeeditor.integrations.api.IntegrationContext context) {
-    return find(available(context), type, raw);
+    return find(candidates(context), type, raw);
   }
 
   private static Optional<ModdedRecipeSchema> find(final List<ModdedRecipeSchema> schemas, final String type, final String raw) {
@@ -60,14 +60,20 @@ public record ModdedRecipeSchema(String type, String modVersion, String inputFie
 
   public boolean supports(final String minecraft, final dev.recipeeditor.core.importing.ModLoaderType loader,
                           final String modVersion) {
-    if (additional().isPresent())
-      return minecraft.equals("1.21.1") && loader == dev.recipeeditor.core.importing.ModLoaderType.NEOFORGE
-          && (modId().equals("minecraft") || this.modVersion.equals(modVersion));
-    if (craftingUnitTransform() || (inscriber() || entropy() || storageCellDisassembly() || charger()) && resultId.equals("id"))
-      return minecraft.equals("1.21.1") && loader == dev.recipeeditor.core.importing.ModLoaderType.NEOFORGE
-          && this.modVersion.equals(modVersion);
-    return minecraft.equals("1.20.1") && loader == dev.recipeeditor.core.importing.ModLoaderType.FORGE
-        && this.modVersion.equals(modVersion);
+    return platform(minecraft, loader) && (modId().equals("minecraft") || this.modVersion.equals(modVersion));
+  }
+
+  private boolean platform(String minecraft, dev.recipeeditor.core.importing.ModLoaderType loader) {
+    if (additional().isPresent() || craftingUnitTransform()
+        || (inscriber() || entropy() || storageCellDisassembly() || charger()) && resultId.equals("id"))
+      return minecraft.equals("1.21.1") && loader == dev.recipeeditor.core.importing.ModLoaderType.NEOFORGE;
+    return minecraft.equals("1.20.1") && loader == dev.recipeeditor.core.importing.ModLoaderType.FORGE;
+  }
+
+  // Existing data can prove the shape. Blank templates still require the known authoring profile.
+  private static List<ModdedRecipeSchema> candidates(dev.recipeeditor.integrations.api.IntegrationContext context) {
+    return SCHEMAS.stream().filter(schema -> schema.modId().equals("minecraft") || context.mods().containsKey(schema.modId()))
+        .filter(schema -> schema.platform(context.minecraftVersion(), context.loader())).toList();
   }
 
   public static boolean declared(final String type) {
@@ -135,7 +141,7 @@ public record ModdedRecipeSchema(String type, String modVersion, String inputFie
 
   public static Optional<ModdedRecipeSchema> editable(final dev.recipeeditor.recipeengine.RecipeDefinition recipe,
                                                        final dev.recipeeditor.integrations.api.IntegrationContext context) {
-    return available(context).stream().filter(schema -> schema.type().equals(recipe.type().displayId()))
+    return candidates(context).stream().filter(schema -> schema.type().equals(recipe.type().displayId()))
         .filter(schema -> {
           try {
             final var root = schema.object(recipe.rawJson());

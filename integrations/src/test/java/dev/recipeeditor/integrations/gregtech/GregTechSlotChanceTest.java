@@ -58,7 +58,9 @@ final class GregTechSlotChanceTest {
     assertEquals(50, input.change(GregTechSlotChance.Mode.CHANCED, "0,5", 0).chance());
     assertThrows(IllegalArgumentException.class, () -> input.change(GregTechSlotChance.Mode.CHANCED, "0.001", 0));
     assertThrows(IllegalArgumentException.class, () -> input.change(GregTechSlotChance.Mode.CHANCED, "0", 0));
-    assertTrue(GregTechSlotChance.inspect("8.0.0-SNAPSHOT", true, MissingNode.getInstance()).isEmpty());
+    assertTrue(GregTechSlotChance.inspect("9.0.0-SNAPSHOT", true, MissingNode.getInstance()).isEmpty());
+    assertEquals(GregTechSlotChance.inspect("8.0.0-SNAPSHOT", true, MissingNode.getInstance()),
+        GregTechSlotChance.inspect("8.0.0-SNAPSHOT+new", true, MissingNode.getInstance()));
     final var fraction = new GregTechSlotChance(true, 1, 3, 0);
     assertEquals(1, fraction.change(GregTechSlotChance.Mode.CHANCED, fraction.percent(), 3).chance());
   }

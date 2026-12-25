@@ -79,8 +79,9 @@ public final class GregTechPresentation {
 
   public static int chanceScale(final String version) {
     // The installed builds' Content codecs use ChanceLogic.getMaxChancedValue() for omitted maxChance.
+    if (GregTech8Profile.snapshotFamily(version)) return 10_000;
     return switch (version) {
-      case "7.1.4", "7.5.3", "8.0.0-SNAPSHOT+20261104-224207-e24b238", "8.0.0-SNAPSHOT+57bb1ec" -> 10_000;
+      case "7.1.4", "7.5.3" -> 10_000;
       default -> 0;
     };
   }

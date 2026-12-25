@@ -26,7 +26,7 @@ public final class GregTechRecipeEditorProvider implements RecipeEditorProvider 
   public boolean supports(final RecipeDefinition recipe, final IntegrationContext context) {
     return recipe.status() != RecipeParseStatus.UNSUPPORTED && recipe.status() != RecipeParseStatus.INVALID
         && new GregTechRecipeParser().supports(new RecipeParseContext(recipe.id(), recipe.type(), recipe.source(), recipe.rawJson()))
-        && new GregTechIntegration().capabilities(context).enabled("Visual Editing");
+        && new GregTechIntegration().canEdit(context, recipe);
   }
 
   @Override
@@ -155,7 +155,7 @@ public final class GregTechRecipeEditorProvider implements RecipeEditorProvider 
       reverse.selectedProperty().bind(time.valueProperty().isEqualTo("Night"));
       layout.getChildren().add(time);
     } else if (type.inverted()) layout.getChildren().add(reverse);
-    final boolean gt8 = new dev.recipeeditor.integrations.gregtech.GregTech8Profile().matches(context.integration());
+    final boolean gt8 = dev.recipeeditor.integrations.gregtech.GregTech8Profile.platform(context.integration());
     final var example = new Label(preview(conditions.condition(type, help.example(), false, context.integration()), context, gt8));
     example.setWrapText(true);
     final var generated = new Label();
@@ -216,7 +216,7 @@ public final class GregTechRecipeEditorProvider implements RecipeEditorProvider 
         result.clear();
       }
     }
-    if (result.isEmpty() && !new dev.recipeeditor.integrations.gregtech.GregTech8Profile().matches(context.integration())) {
+    if (result.isEmpty() && !dev.recipeeditor.integrations.gregtech.GregTech8Profile.platform(context.integration())) {
       result.put("cleanroom", "Cleanroom");
       result.put("sterile_cleanroom", "Sterile Cleanroom");
     }

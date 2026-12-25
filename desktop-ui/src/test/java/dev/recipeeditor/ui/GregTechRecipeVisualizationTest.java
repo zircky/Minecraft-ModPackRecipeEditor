@@ -103,6 +103,14 @@ final class GregTechRecipeVisualizationTest {
           "outputs":{"item":[{"content":{"item":"gtceu:steel_frame"}}]}},
          "gtExtraction":{"status":"COMPLETE"}}
         """;
+    String probes = """
+        "inputsStatus":"COMPLETE","inputs":{"item":1},"outputsStatus":"COMPLETE","outputs":{"item":1},
+        "tickInputsStatus":"COMPLETE","tickInputs":{},"tickOutputsStatus":"COMPLETE","tickOutputs":{},
+        """;
+    String measured = payload.replace("\"status\":", probes + "\"status\":");
+    assertEquals(1, catalog("gtceu:assembler", "gtceu-runtime-codec", measured, "7.6.1").authorable().recipes().size());
+    assertTrue(catalog("gtceu:assembler", "gtceu-runtime-codec", measured.replace("\"item\":1", "\"item\":2"),
+        "7.6.1").authorable().recipes().isEmpty());
     final var complete = catalog("gtceu:assembler", "gtceu-runtime-codec", payload, "7.5.3");
     assertEquals(1, complete.authorable().recipes().size());
     assertTrue(complete.visible().recipes().getFirst().layout().machine().isPresent());

@@ -23,8 +23,10 @@ public final class KubeJsDataExporter implements RecipeExporter {
     final boolean acknowledged = dynamic.acknowledgedJson(change, context);
     if (dynamic.requiresRuntimeValidation(change, context) && !acknowledged)
       return ExportCapability.unsupported("Validate this dynamic recipe revision in the current Minecraft instance before export.");
-    final String version = KubeJsCompatibility.check(context);
-    if (!version.isEmpty()) return ExportCapability.unsupported(version);
+    var compatibility = KubeJsCompatibility.assess(context);
+    if (compatibility.status() != KubeJsCompatibility.Status.INSTALLED
+        && compatibility.status() != KubeJsCompatibility.Status.COMPATIBILITY_NOT_VERIFIED)
+      return ExportCapability.unsupported(compatibility.reason());
     if (change.type() == RecipeChangeType.DELETE)
       return ExportCapability.unsupported("KUBEJS_DATA cannot delete recipes with ordinary JSON. Choose JAVASCRIPT, or explicitly select AUTO/COMBINED.");
     final var gt8 = new GregTech8Export();

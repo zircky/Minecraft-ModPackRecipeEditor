@@ -1069,7 +1069,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
     if (dynamicSource.isDraft(session.source()))
       return forms.type(session.originalJson()).equals(recipe.type().displayId());
     if (recipe.type().displayId().startsWith("gtceu:"))
-      return new GregTechIntegration().capabilities(integration).enabled("Visual Editing");
+      return new GregTechIntegration().canEdit(integration, recipe);
     if (dev.recipeeditor.integrations.ModdedRecipeSchema.declared(recipe.type().displayId()))
       return dev.recipeeditor.integrations.ModdedRecipeSchema.editable(recipe, integration).isPresent();
     return recipe.type().location().flatMap(new dev.recipeeditor.integrations.ProjectRecipeAdapters().registry()::find).map(adapter -> adapter.capabilities(recipe).supports(dev.recipeeditor.integrations.api.RecipeTypeCapabilities.Feature.CAN_EDIT)).orElse(true);
@@ -1288,7 +1288,7 @@ final class RecipeEditorSidebar extends BorderPane implements AutoCloseable {
       }
       final String role = category.role(coordinate.perTick()), capability = category.capability;
       final int index = coordinate.index();
-      final boolean gt8 = category.gt8(machine);
+      final boolean gt8 = category.namespaced(root, machine);
       final boolean input = category.direction == dev.recipeeditor.recipeengine.RecipeMachineLayout.Direction.INPUT;
       final var entries = category.entries(root, machine, coordinate.perTick());
       final var wrapper = entries.path(index);
