@@ -21,6 +21,8 @@ class FluidChemicalBrowserTest {
       assertTrue(model.flowing(fluid(id, Map.of())));
       assertFalse(model.flowing(fluid(id, Map.of("source", "true"))));
     }
+    assertTrue(model.flowing(fluid("other:liquid", Map.of("isSource", "false"))));
+    assertFalse(model.flowing(fluid("mod:flowing_water", Map.of("isSource", "true"))));
     assertFalse(model.flowing(fluid("other:water_flow", Map.of())));
     assertTrue(model.flowing(fluid("other:liquid", Map.of("flowing", "true"))));
     for (var mode : ResourceBrowserViewModel.FilterMode.values()) {

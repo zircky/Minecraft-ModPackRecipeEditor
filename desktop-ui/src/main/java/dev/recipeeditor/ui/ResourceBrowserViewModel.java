@@ -109,6 +109,7 @@ public final class ResourceBrowserViewModel {
 
   boolean flowing(RegistryEntry entry) {
     var data = entry.metadata();
+    if (data.containsKey("isSource")) return "false".equals(data.get("isSource"));
     if (data.containsKey("flowing")) return Boolean.parseBoolean(data.get("flowing"));
     if (data.containsKey("source")) return !Boolean.parseBoolean(data.get("source"));
     String path = entry.id().path();
@@ -184,7 +185,9 @@ public final class ResourceBrowserViewModel {
       text.append("\nItem model definitions (asset evidence):\n");
       index.assetCatalog().modelDefinitions(new ResourceLocation(entry.id().namespace(), "item/" + entry.id().path())).forEach(document -> text.append(document.source().container()).append("!").append(document.source().internalPath()).append("\n"));
     }
-    return text.append("\nRuntime metadata:\n").append(entry.metadata()).toString();
+    var metadata = new java.util.TreeMap<>(entry.metadata());
+    metadata.computeIfPresent("stillABGR16", (key, value) -> "16×16 pixel frame");
+    return text.append("\nRuntime metadata:\n").append(metadata).toString();
   }
 
   private String registration(final RegistryEntry entry) {

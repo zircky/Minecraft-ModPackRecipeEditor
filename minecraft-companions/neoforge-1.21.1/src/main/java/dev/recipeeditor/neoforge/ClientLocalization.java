@@ -114,6 +114,21 @@ final class ClientLocalization {
     if (flowing != null) data.put("flowingTexture", flowing.toString());
     final var sprite = still == null ? flowing : still;
     if (sprite != null) {
+      if (BuiltInRegistries.FLUID.getKey(value).getPath().equals("milk")) {
+        var resource = Minecraft.getInstance().getResourceManager().getResource(
+            sprite.withPath(path -> "textures/" + path + ".png"));
+        if (resource.isPresent()) {
+          try (var input = resource.get().open(); var image = com.mojang.blaze3d.platform.NativeImage.read(input)) {
+            int side = Math.min(image.getWidth(), image.getHeight());
+            var frame = java.nio.ByteBuffer.allocate(16 * 16 * 4);
+            for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++)
+              frame.putInt(image.getPixelRGBA(x * side / 16, y * side / 16));
+            data.put("stillABGR16", Base64.getEncoder().encodeToString(frame.array()));
+          } catch (java.io.IOException | RuntimeException invalid) {
+            // Preserve the texture reference even when the resource cannot be decoded.
+          }
+        }
+      }
       final String hash = textureHashes.computeIfAbsent(sprite, this::textureHash);
       if (!hash.isEmpty()) data.put("textureHashes", dev.recipeeditor.companionprotocol.ProtocolCodec.GSON.toJson(Map.of(sprite.toString(), hash)));
     }

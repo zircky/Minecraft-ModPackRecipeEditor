@@ -143,6 +143,21 @@ final class DynamicRecipeEditor {
 
   record Action(InferredRecipeSlots.Slot slot, DynamicSlotProfile.Addition addition, UnaryOperator<String> clear, SlotChance chance, String scale) {}
 
+  // A scalar reagent can name an item tag. Resolve only the preview, never rewrite the recipe.
+  static String previewJson(InferredRecipeSlots.Slot slot, DiscoveryResult discovery) {
+    if ((slot.group().equals("left_reagent") || slot.group().equals("right_reagent"))
+        && slot.display() instanceof JsonObject value && value.has("item")) {
+      var id = ResourceLocation.parse(value.get("item").getAsString());
+      if (discovery.registry().find(id).stream().noneMatch(entry -> entry.kind() == ResourceKind.ITEM)
+          && !discovery.recipes().tagIndex().members(ResourceKind.ITEM, id).isEmpty()) {
+        var tag = new JsonObject();
+        tag.addProperty("tag", id.toString());
+        return tag.toString();
+      }
+    }
+    return slot.display().toString();
+  }
+
   Optional<Node> visualSlots(final RecipeDefinition recipe, final List<InferredRecipeSlots.Slot> inferred,
                              final DiscoveryResult discovery, final TextureResourceService textures, final double slotSize,
                              final String language, final String runtimeType, final java.util.function.BiConsumer<Node, Action> open) {
@@ -169,7 +184,7 @@ final class DynamicRecipeEditor {
     for (final var slot : inferred) {
       final var chance = SlotChance.find(root, slot, scale, singleOutput && slot.role() == Direction.OUTPUT);
       sections.computeIfAbsent(slot.group(), key -> new ArrayList<>()).add(new Slot(slot.kind(),
-          slot.group() + " " + (slot.index() + 1), slot.display().toString(), slot.index(), slot.roleHint(), ""));
+          slot.group() + " " + (slot.index() + 1), previewJson(slot, discovery), slot.index(), slot.roleHint(), ""));
       roles.put(slot.group(), slot.role());
       addresses.put(new ProcessingRecipeLayoutView.SlotAddress(slot.group(), slot.index(), slot.index(), false),
           new Action(slot, null, null, chance, scale));

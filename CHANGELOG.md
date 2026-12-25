@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- NeoForge Companion 0.3.7 supplies explicit fluid source flags alongside available still and flowing IDs, a 16×16 milk sprite fallback, and Mekanism chemical icon IDs and tints. Desktop uses these fields when available and accepts older snapshots.
+
+### Fixed
+
+- Vat reagent slots preview members of known item tags when no item has the same ID.
+
+- NeoForge Companion retries completely transparent Ender IO glass, fused quartz and unpainted block previews with corrected vertex tints. The original render is retained whenever it contains visible pixels.
+
 ### Changed
 
 - Astral Sorcery slots keep their size and left alignment during selection and editing. Extra Liquid Starlight ingredients wrap within their own group.

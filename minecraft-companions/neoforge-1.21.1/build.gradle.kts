@@ -14,16 +14,23 @@ base.archivesName.set("mre_companion-neoforge-1.21.1")
 java.toolchain.languageVersion.set(JavaLanguageVersion.of(21))
 
 repositories {
+    mavenCentral()
     maven("https://maven.blamejared.com") { content { includeGroup("mezz.jei") } }
 }
 
+tasks.test { useJUnitPlatform() }
+
 dependencies {
+    testImplementation(platform("org.junit:junit-bom:5.11.4"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     compileOnly("mezz.jei:jei-1.21.1-common-api:19.21.0.247")
     compileOnly("mezz.jei:jei-1.21.1-neoforge-api:19.21.0.247")
 }
 
 neoForge {
     version = "21.1.268"
+    addModdingDependenciesTo(sourceSets.test.get())
     mods {
         create("mre_companion") { sourceSet(sourceSets.main.get()) }
     }
