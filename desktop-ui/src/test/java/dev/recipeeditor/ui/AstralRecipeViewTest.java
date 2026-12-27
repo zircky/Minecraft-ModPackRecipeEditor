@@ -61,4 +61,41 @@ class AstralRecipeViewTest {
         {"id":"test:b","count":2,"components":{"test:key":3}}
         """), AstralRecipeView.replace(result, false, true, output));
   }
+  @Test void reactionOddsDependOnAvailableAmountsInEitherOrder() {
+    var sample = object("""
+        {"reactant_a":{"ingredient":{"fluid":"minecraft:water"},"amount":6},
+         "reactant_b":{"ingredient":{"fluid":"minecraft:lava"},"amount":6}}
+        """);
+    var reverse = object("""
+        {"reactant_a":{"ingredient":{"fluid":"minecraft:lava"},"amount":100},
+         "reactant_b":{"ingredient":{"fluid":"minecraft:water"},"amount":100}}
+        """);
+    assertTrue(AstralInteraction.matches(reverse, sample));
+    assertFalse(AstralInteraction.matches(sample, reverse));
+    assertEquals("10.00%", new AstralInteraction(9, true).percentage(1));
+    assertEquals("66.67%", new AstralInteraction(3, true).percentage(6));
+    assertEquals("98.00%", new AstralInteraction(1, true).percentage(49));
+    assertEquals("100.00%", new AstralInteraction(0, true).percentage(1));
+    assertEquals("—", new AstralInteraction(0, false).percentage(1));
+  }
+
+  @Test void chanceEditDoesNotInventFractionalWeights() {
+    var odds = new AstralInteraction(3, true);
+    assertEquals(3, odds.weight("50", 6));
+    assertEquals(6, odds.weight("66,67", 3));
+    assertThrows(IllegalArgumentException.class, () -> odds.weight("51", 6));
+    assertThrows(IllegalArgumentException.class, () -> odds.weight("100", 6));
+    assertThrows(IllegalArgumentException.class, () -> odds.weight("0", 6));
+  }
+
+  @Test void sizedFluidEditAndResultEditPreserveMetadata() {
+    var fluid = object("""
+        {"amount":6,"ingredient":{"fluid":"minecraft:water"}}
+        """);
+    var choice = new IngredientPicker.Selection(ResourceLocation.parse("minecraft:lava"), false, 100, "", null, null, null, false);
+    assertEquals(object("""
+        {"amount":100,"ingredient":{"fluid":"minecraft:lava"}}
+        """), AstralRecipeView.replace(fluid, true, false, choice));
+    assertEquals(6, fluid.get("amount").getAsInt());
+  }
 }

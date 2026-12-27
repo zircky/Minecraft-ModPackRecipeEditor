@@ -19,8 +19,10 @@ final class RecipeTypePresentationTest {
       catalog.forEach((type, row) -> {
         if (row.icon() != null) machines.computeIfAbsent(row.icon().toString(), ignored -> new HashSet<>()).add(type);
       });
-      assertEquals(143, machines.values().stream().mapToInt(Set::size).sum());
-      assertEquals(138, machines.size());
+      assertEquals(Set.of("astralsorcery:liquid_interaction"), machines.get("astralsorcery:chalice"));
+      assertEquals("weight", catalog.get("astralsorcery:liquid_interaction").chanceScale());
+      assertEquals(144, machines.values().stream().mapToInt(Set::size).sum());
+      assertEquals(139, machines.size());
       machines.values().removeIf(types -> types.size() == 1);
       assertEquals(Map.of(
           "create:deployer", Set.of("create:deploying", "create:sequenced_assembly"),

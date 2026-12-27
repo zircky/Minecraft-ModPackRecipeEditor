@@ -1862,7 +1862,9 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         id.setVisible(group.size() == 1);
         id.setManaged(group.size() == 1);
         row.getChildren().setAll(names);
-        if (!groupedByType) value.previewOutput().ifPresent(output -> editorDiscovery.registry().find(output.id()).stream()
+        final var symbol = groupedByType ? null : new AstralIcons(editorDiscovery, textures).result(recipe, 36);
+        if (symbol != null) row.getChildren().addFirst(symbol);
+        else if (!groupedByType) value.previewOutput().ifPresent(output -> editorDiscovery.registry().find(output.id()).stream()
             .filter(entry -> entry.kind() == output.kind()).findFirst().ifPresent(entry -> {
               final var discovery = editorDiscovery;
               final var image = new ResourcePreview(entry, discovery, textures, 36,
@@ -1986,6 +1988,28 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     return label;
   }
 
+  private void interactionNeighbours(RecipeDefinition selected) {
+    if (runtime == null || !selected.type().displayId().equals("astralsorcery:liquid_interaction")) return;
+    var type = selected.type().location().orElseThrow();
+    int added = 0;
+    for (var peer : runtime.visible().findRecipesByType(type)) {
+      if (peer.id().equals(selected.id()) || !selectionGroups.containsKey(peer)) continue;
+      try {
+        var payload = com.google.gson.JsonParser.parseString(peer.rawJson()).getAsJsonObject();
+        if (!payload.has("weight")) continue;
+        var view = new AstralRecipeView(payload, editorDiscovery, textures, language.getValue(),
+            ignored -> {}, peer.id(), runtime.visible());
+        var button = view.interactionPreview(() -> leaveFor(peer));
+        var container = new HBox(button);
+        container.setAlignment(javafx.geometry.Pos.CENTER);
+        viewer.getChildren().add(container);
+        if (++added == 2) break;
+      } catch (RuntimeException invalid) {
+        org.slf4j.LoggerFactory.getLogger(RecipeBrowserView.class).debug("Cannot preview {}", peer.id(), invalid);
+      }
+    }
+  }
+
   private void select(final RecipeDefinition recipe) {
     details = null;
     loadedDetails.clear();
@@ -2033,7 +2057,9 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
         .flatMap(group -> group.slots().stream()).anyMatch(slot -> !slot.chanceOverlay().isBlank());
     if (!dynamic && !chanceInSlots) outputChance(recipe).filter(chance -> !chance.equals("100%"))
         .ifPresent(chance -> viewer.getChildren().add(label("Base output chance " + chance)));
-    presentation.previewOutput().ifPresent(output -> editorDiscovery.registry().find(output.id()).stream()
+    final var symbol = new AstralIcons(editorDiscovery, textures).result(recipe, 48);
+    if (symbol != null) resultTitle.setGraphic(symbol);
+    else presentation.previewOutput().ifPresent(output -> editorDiscovery.registry().find(output.id()).stream()
         .filter(entry -> entry.kind() == output.kind()).findFirst().ifPresent(entry -> {
           final var image = new ResourcePreview(entry, editorDiscovery, textures, 48, () -> dynamic ? resultTitle.getScene() != null : currentPage == recipe,
               preview -> {}, output.nbt(), output.components(), true);
@@ -2066,7 +2092,9 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     if (recipe.status() == RecipeParseStatus.INVALID)
       viewer.getChildren().add(label("Semantic view unavailable. See Raw JSON and Diagnostics."));
     else if (inferredLayout.isPresent()) {
+      if ("astral-recipe".equals(inferredLayout.orElseThrow().getId())) AstralRecipeView.intro(viewer);
       viewer.getChildren().add(inferredLayout.orElseThrow());
+      interactionNeighbours(recipe);
       pagination(table.getSelectionModel().getSelectedItem()).ifPresent(viewer.getChildren()::add);
     } else {
       final var layout = new RecipeLayoutResolver().resolve(viewed, runtime == null ? RecipeViewerRoles.EMPTY : runtime.viewerRoles());
