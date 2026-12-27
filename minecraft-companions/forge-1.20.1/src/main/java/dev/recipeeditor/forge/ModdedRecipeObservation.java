@@ -10,13 +10,12 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.Recipe;
-import net.minecraftforge.fml.ModList;
 import net.minecraftforge.registries.ForgeRegistries;
 
 import java.util.List;
 import java.util.Map;
 
-/** Observes the actual loaded object using the pinned serializers' public APIs. */
+/** Observes the actual loaded object using the observed serializers' public APIs. */
 final class ModdedRecipeObservation implements RuntimeRecipeAdapter {
   private static final String AD_ASTRA = "earth.terrarium.adastra.common.recipes.machines.";
   private final Map<String, String> types = Map.of(
@@ -27,11 +26,7 @@ final class ModdedRecipeObservation implements RuntimeRecipeAdapter {
 
   @Override public boolean supports(final Recipe<?> recipe) {
     final String type = types.get(recipe.getClass().getName());
-    if (type == null || !type.equals(java.util.Objects.toString(ForgeRegistries.RECIPE_SERIALIZERS.getKey(recipe.getSerializer()))))
-      return false;
-    final boolean astro = type.startsWith("ad_astra:");
-    return ModList.get().getModContainerById(astro ? "ad_astra" : "ae2")
-        .map(mod -> mod.getModInfo().getVersion().toString().equals(astro ? "1.15.21" : "15.4.12")).orElse(false);
+    return type != null && type.equals(java.util.Objects.toString(ForgeRegistries.RECIPE_SERIALIZERS.getKey(recipe.getSerializer())));
   }
 
   @Override public RuntimeData.Recipe convert(final Recipe<?> recipe, final RegistryAccess registries) {
@@ -45,7 +40,10 @@ final class ModdedRecipeObservation implements RuntimeRecipeAdapter {
       return fallback.metadata(recipe, "verified-modded-forge-1.20.1", RuntimeData.Support.PARTIALLY_SUPPORTED,
           properties, List.of("Loaded serializer payload; original pack or script ownership is unknown."));
     } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
-      return fallback.convert(recipe, registries);
+      var original = fallback.convert(recipe, registries);
+      var notes = new java.util.ArrayList<>(original.diagnostics());
+      notes.add("Serializer probe failed for " + type + ": " + dev.recipeeditor.companionserver.MaterialApi.reason(unavailable));
+      return fallback.metadata(recipe, original.adapter(), original.status(), original.properties(), notes);
     }
   }
 

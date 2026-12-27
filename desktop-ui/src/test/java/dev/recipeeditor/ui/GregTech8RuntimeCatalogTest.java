@@ -39,6 +39,16 @@ final class GregTech8RuntimeCatalogTest {
   }
 
   private RuntimeRecipeCatalog.Catalog prepare(final List<String> diagnostics, final String version) {
+    return prepare(diagnostics, version, GregTech8Profile.VERSION);
+  }
+
+  @Test void otherBuildNeedsCompleteCodecAndMatchingProject() {
+    String build = "8.0.0-SNAPSHOT+newhash";
+    assertEquals(1, prepare(List.of(), build, build).authorable().findById(ID).size());
+    assertTrue(prepare(List.of("partial"), build, build).authorable().findById(ID).isEmpty());
+  }
+
+  private RuntimeRecipeCatalog.Catalog prepare(List<String> diagnostics, String version, String projectVersion) {
     final var data = new JsonObject();
     final var payload = JsonParser.parseString("""
         {"category":"gtceu:alloy_blast_smelter","duration":187,"data":{"ebf_temp":660},"type":"gtceu:alloy_blast_smelter",
@@ -62,7 +72,7 @@ final class GregTech8RuntimeCatalogTest {
     final var format = new Minecraft1211Integration();
     final var validator = new RecipeValidator(format.parsers(), new RegistryIndex(List.of()), format.layout());
     final var integration = new IntegrationContext("1.21.1", ModLoaderType.NEOFORGE,
-        Map.of("gtceu", GregTech8Profile.VERSION), Map.of());
+        Map.of("gtceu", projectVersion), Map.of());
     return new RuntimeRecipeCatalog().prepare(new RecipeMergeService().merge(originals, snapshot),
         snapshot, tags, validator, integration);
   }

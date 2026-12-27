@@ -89,6 +89,13 @@ public final class ExportPlanner {
       List<String> targets = List.of();
       if (resolved.isPresent()) {
         final var choice = resolved.orElseThrow();
+        if (choice == ExportFormat.KUBEJS_JSON || resolution.mechanism().equals(KubeJsRecipePlan.Mechanism.KUBEJS_DATA.name())) {
+          var compatibility = KubeJsCompatibility.assess(context);
+          if (compatibility.status() == KubeJsCompatibility.Status.COMPATIBILITY_NOT_VERIFIED)
+            diagnostics.add(new ExportDiagnostic(ExportDiagnostic.Level.WARNING,
+                ExportDiagnostic.Code.KUBEJS_COMPATIBILITY_NOT_VERIFIED, compatibility.reason(),
+                List.of(change.id()), choice, "Verify KubeJS data loading in game or choose Datapack JSON."));
+        }
         try {
           targets = List.of(targetResolver.resolve(context.profile(), change, choice,
               resolution.mechanism().equals(KubeJsRecipePlan.Mechanism.KUBEJS_DATA.name()), request.globalFormat() == ExportFormat.AUTO));

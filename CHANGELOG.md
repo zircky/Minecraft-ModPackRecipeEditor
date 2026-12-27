@@ -4,6 +4,8 @@
 
 ### Added
 
+- Forge Companion 0.2.2 and NeoForge Companion 0.3.8 probe GTCEu material registries, IDs, forms and optional metadata. Runtime reports the selected API, collection failures and material counts. A missing optional API can leave usable material records in a partial snapshot.
+
 - NeoForge Companion 0.3.7 supplies explicit fluid source flags alongside available still and flowing IDs, a 16×16 milk sprite fallback, and Mekanism chemical icon IDs and tints. Desktop uses these fields when available and accepts older snapshots.
 
 ### Fixed
@@ -12,10 +14,13 @@
 
 - NeoForge Companion retries completely transparent Ender IO glass, fused quartz and unpainted block previews with corrected vertex tints. The original render is retained whenever it contains visible pixels.
 
+- Runtime recipes can open when Create expands the first assembly step or compound ingredients, or when a verified serializer default differs in representation. Original loader conditions are retained. Conflicting sources show differences, and static recipes gated by missing mods identify the required mod.
+
 ### Changed
 
-- Astral Sorcery slots keep their size and left alignment during selection and editing. Extra Liquid Starlight ingredients wrap within their own group.
-- Focal Transmutation shows the ARGB swatch and hex value, constellation icon, display stacks and weighted output states. Colors and positive integer weights can be edited directly.
+- Existing recipes can use captured codec and shape evidence on other mod builds. GT snapshot families ignore build metadata for presentation. Native script generation still requires a verified API. For unverified KubeJS builds in the same API family the export planner warns when using JSON data.
+
+- Fluids hides the empty registry entry and flowing variants by default. Show flowing restores the variants. Cards include namespaces, and the resource scanner also checks the local NeoForge archive for milk sprites.
 
 ### Added
 

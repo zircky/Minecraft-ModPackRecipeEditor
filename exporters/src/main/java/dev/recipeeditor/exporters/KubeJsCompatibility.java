@@ -30,7 +30,19 @@ public final class KubeJsCompatibility {
     if (!supportsPlatform(context.modpack()))
       return new Assessment(Status.INTEGRATION_UNAVAILABLE, "No verified KubeJS exporter for Minecraft "
           + context.modpack().minecraftVersion().value() + " / " + context.modpack().loader().type() + " (KubeJS " + version + ").");
-    final boolean modern = context.modpack().minecraftVersion().value().equals("1.21.1");
+    return versionAssessment(context.modpack().minecraftVersion().value(), version);
+  }
+
+  public static String versionWarning(String minecraft, String version) {
+    var assessment = versionAssessment(minecraft, version);
+    if (assessment.status() == Status.INSTALLED) return "";
+    return assessment.reason() + ". Native JavaScript unavailable. "
+        + (assessment.status() == Status.COMPATIBILITY_NOT_VERIFIED ? "Try KubeJS JSON or " : "Try ")
+        + "Datapack JSON where supported.";
+  }
+
+  private static Assessment versionAssessment(String minecraft, String version) {
+    final boolean modern = minecraft.equals("1.21.1");
     final var versions = modern ? Set.of("2101.7.2-build.381") : Set.of("2001.6.4-build.120", "2001.6.5-build.26");
     if (versions.contains(version)) return new Assessment(Status.INSTALLED, "");
     if (version.equals("UNKNOWN") || version.startsWith(modern ? "2101." : "2001."))

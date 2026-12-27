@@ -89,9 +89,11 @@ final class RuntimeRecipeCatalog {
     final String gtVersion = snapshot.mods().stream().filter(mod -> mod.id().equals("gtceu"))
         .map(RuntimeData.Mod::version).findFirst().orElse("UNKNOWN");
     final boolean gtEditing = new GregTechIntegration().capabilities(integration).enabled("Visual Editing");
-    final boolean verified753 = gtEditing && "7.5.3".equals(gtVersion) && gtVersion.equals(integration.mods().get("gtceu"));
-    final boolean verifiedGt8 = new GregTech8Profile().matches(integration)
-        && GregTech8Profile.VERSION.equals(gtVersion)
+    final boolean sameGt = gtVersion.equals(integration.mods().get("gtceu"));
+    final boolean forgeCodec = sameGt && "1.20.1".equals(snapshot.environment().minecraftVersion())
+        && "FORGE".equals(snapshot.environment().loader()) && "1.20.1".equals(integration.minecraftVersion())
+        && integration.loader() == dev.recipeeditor.core.importing.ModLoaderType.FORGE;
+    final boolean neoCodec = sameGt && GregTech8Profile.platform(integration)
         && "1.21.1".equals(snapshot.environment().minecraftVersion()) && "NEOFORGE".equals(snapshot.environment().loader());
     final var genericPresentation = new GregTechPresentation(Map.of(), gtVersion);
     final var machineItems = new HashSet<String>();
@@ -121,9 +123,9 @@ final class RuntimeRecipeCatalog {
       final var state = observed.propertiesWithoutViewer();
       final String moddedPayload = verifiedModdedPayload(observed, integration);
       final var ae2Projection = ModdedRecipeSchema.neoForgeProjection(observed.serializer());
-      final var specialized = verified(entry.id(), observed, instance, validator, gtEditing, verified753, verifiedGt8,
+      final var specialized = verified(entry.id(), observed, instance, validator, gtEditing, forgeCodec, neoCodec,
           ae2Projection.isPresent() ? moddedPayload : "");
-      final var projected = specialized.or(() -> dynamicProjection(entry, observed, state, instance, validator, verifiedGt8));
+      final var projected = specialized.or(() -> dynamicProjection(entry, observed, state, instance, validator, neoCodec));
       final String raw = projected.map(RecipeDefinition::rawJson).orElseGet(() ->
           moddedPayload.isEmpty() ? nativeBuilderPayload(observed) : moddedPayload);
       projectionNanos += System.nanoTime() - stage;
@@ -138,7 +140,7 @@ final class RuntimeRecipeCatalog {
         continue;
       }
       final var prior = knownOverride(entry, raw,
-          saved, previousBases, exports, instance, validator, verified753 && projected.isPresent()
+          saved, previousBases, exports, instance, validator, forgeCodec && projected.isPresent()
               && observed.adapter().equals("gtceu-runtime-codec"));
       if (!prior.isEmpty()) incompatible.remove(entry.id());
       if (!moddedPayload.isEmpty() && prior.isEmpty() && entry.staticDefinitions().size() == 1
@@ -366,8 +368,8 @@ final class RuntimeRecipeCatalog {
 
   private Optional<RecipeDefinition> dynamicProjection(final RecipeMergeService.Entry entry,
       final RuntimeData.Recipe observed, final JsonObject state, final Path instance, final RecipeValidator validator,
-      final boolean verifiedGt8) {
-    final boolean strictCrafting = verifiedGt8 && observed.serializer().equals("gtceu:crafting_shaped_strict")
+      final boolean neoCodec) {
+    final boolean strictCrafting = neoCodec && observed.serializer().equals("gtceu:crafting_shaped_strict")
         && observed.type().equals("minecraft:crafting");
     if (!observed.adapter().equals("neoforge-1.21.1-codec")
         || observed.type().equals("UNKNOWN") || observed.serializer().equals("UNKNOWN")
@@ -391,7 +393,7 @@ final class RuntimeRecipeCatalog {
 
   private Optional<RecipeDefinition> verified(final ResourceLocation id, final RuntimeData.Recipe observed,
                                                final Path instance, final RecipeValidator validator, final boolean gtEditing,
-                                               final boolean verified753, final boolean verifiedGt8, final String ae2Payload) {
+                                               final boolean forgeCodec, final boolean neoCodec, final String ae2Payload) {
     try {
       final String raw;
       if (!ae2Payload.isEmpty()) {
@@ -404,10 +406,10 @@ final class RuntimeRecipeCatalog {
         raw = new GregTechRuntimeDraft().copy(observed);
         final var model = new GregTechRecipeMapper().map(id, raw, false);
         if (!new GregTechRecipeExporter().unsupported(model).isEmpty()) return Optional.empty();
-      } else if (verified753 && observed.adapter().equals("gtceu-runtime-codec")
+      } else if (forgeCodec && observed.adapter().equals("gtceu-runtime-codec")
           && observed.serializer().equals("gtceu:machine")) {
-        raw = new GregTechRuntimeDraft().copyObserved753(observed);
-      } else if (verifiedGt8 && new GregTech8Profile().observes(observed)) {
+        raw = new GregTechRuntimeDraft().copyObserved(observed, gtEditing);
+      } else if (neoCodec && new GregTech8Profile().observes(observed)) {
         raw = new GregTech8Profile().copyObserved(observed);
       } else return Optional.empty();
       final String adapter = ae2Payload.isEmpty() || !observed.adapter().equals("neoforge-1.21.1-codec")

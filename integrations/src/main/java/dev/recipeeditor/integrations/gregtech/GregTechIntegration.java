@@ -12,10 +12,22 @@ public final class GregTechIntegration implements ModIntegration {
     return "gtceu";
   }
 
+  public boolean canEdit(IntegrationContext context, dev.recipeeditor.recipeengine.RecipeDefinition recipe) {
+    if (capabilities(context).enabled("Visual Editing")) return true;
+    if (!context.mods().containsKey(modId())) return false;
+    var base = new dev.recipeeditor.recipeengine.editor.RuntimeRecipeBase();
+    String type = recipe.type().displayId();
+    if (GregTech8Profile.platform(context))
+      return base.matches(recipe.source(), GregTech8Profile.RUNTIME_ADAPTER, type, type)
+          || new GregTech8Profile().matches(context) && new GregTech8Profile().matchesDraft(recipe.source(), type);
+    return context.loader() == ModLoaderType.FORGE && context.minecraftVersion().equals("1.20.1")
+        && base.matches(recipe.source(), "gtceu-runtime-codec", type, "gtceu:machine");
+  }
+
   @Override
   public IntegrationCapabilities capabilities(final IntegrationContext context) {
     if (!context.mods().containsKey(modId())) return unavailable(SupportLevel.UNSUPPORTED, "GTCEu is not installed");
-    if (new GregTech8Profile().matches(context))
+    if (new GregTech8Profile().matches(context) && GregTech8Profile.VERSION.equals(context.mods().get(modId())))
       return new IntegrationCapabilities(SupportLevel.PARTIALLY_SUPPORTED, "gtceu-8/d49b430",
           Map.of("Runtime Extraction", SupportLevel.PARTIALLY_SUPPORTED, "Recipe Mapping", SupportLevel.PARTIALLY_SUPPORTED,
               "Visual Editing", SupportLevel.SUPPORTED,
@@ -27,7 +39,7 @@ public final class GregTechIntegration implements ModIntegration {
           Map.of("Runtime Extraction", SupportLevel.PARTIALLY_SUPPORTED, "Recipe Mapping", SupportLevel.PARTIALLY_SUPPORTED,
               "Visual Editing", SupportLevel.UNSUPPORTED, "KubeJS Export", SupportLevel.UNSUPPORTED),
           List.of("Captured machine codecs can be inspected and grouped offline.",
-              "Editing and export require a verified authoring profile for the installed GTCEu and KubeJS builds."));
+              "Editing requires complete machine codec evidence. Native scripting requires a verified build."));
     if (!context.minecraftVersion().equals("1.20.1") || context.loader() != ModLoaderType.FORGE)
       return unavailable(SupportLevel.UNSUPPORTED, "No verified GregTech authoring profile for this Minecraft and loader combination");
     try {
@@ -41,7 +53,7 @@ public final class GregTechIntegration implements ModIntegration {
                 "KubeJS export and machine migration require separately verified profiles."));
       if (!version.release(7, 1, 4)) {
         final String build = version.build().isEmpty() ? "no build identity" : "build=" + version.build();
-        return unavailable(SupportLevel.UNKNOWN, "Unverified GTCEu ABI/schema: " + context.mods().get(modId()) + " (" + build + "). 8.0 changes Content fields/chance semantics; editing/export disabled.");
+        return unavailable(SupportLevel.UNKNOWN, "Unverified GTCEu ABI/schema: " + context.mods().get(modId()) + " (" + build + "). Only complete machine codec observations can be edited. Native scripting requires a verified build.");
       }
       return new IntegrationCapabilities(SupportLevel.SUPPORTED, "gtceu-7.1.4/v2",
           Map.of("Runtime Extraction", SupportLevel.PARTIALLY_SUPPORTED, "Recipe Mapping", SupportLevel.SUPPORTED,

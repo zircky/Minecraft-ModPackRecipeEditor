@@ -23,7 +23,7 @@ final class GregTech8Export {
       "tickInputs", "tickOutputs", "data", "recipeConditions");
 
   boolean applies(final ExportContext context) {
-    return new GregTech8Profile().matches(IntegrationContext.from(context.modpack()));
+    return GregTech8Profile.platform(IntegrationContext.from(context.modpack()));
   }
 
   boolean recognizes(final RecipeChange change, final ExportContext context) {
@@ -74,6 +74,8 @@ final class GregTech8Export {
   }
 
   String script(final RecipeChange change, final ExportContext context) {
+    if (!GregTech8Profile.VERSION.equals(context.modVersion("gtceu")))
+      throw unsupported("schema", "Unverified native GTCEu builder. Choose KubeJS JSON or Datapack JSON.");
     if (!GregTech8Profile.KUBEJS.equals(context.kubeJsVersion()))
       throw unsupported("schema", "expected KubeJS " + GregTech8Profile.KUBEJS);
     final var root = codec(change, context);

@@ -26,7 +26,9 @@ public final class KubeJsJavaScriptExporter implements RecipeExporter {
     if (new ModdedExportSupport().requiresRuntimeValidation(change, context))
       return ExportCapability.unsupported("Validate this dynamic recipe revision in the current Minecraft instance before export.");
     final String version = KubeJsCompatibility.check(context);
-    if (!version.isEmpty()) return ExportCapability.unsupported(version);
+    if (!version.isEmpty()) return ExportCapability.unsupported(version
+        + (KubeJsCompatibility.assess(context).status() == KubeJsCompatibility.Status.COMPATIBILITY_NOT_VERIFIED
+            ? ". Try KubeJS JSON or Datapack JSON where supported." : ". Try Datapack JSON where supported."));
     if (gregTech.recognizes(change, context)) return gregTech.check(change, context);
     if (modded.supports(change, context))
       return ExportCapability.supported("Verified mod serializer via KubeJS event.custom and exact recipe ID");

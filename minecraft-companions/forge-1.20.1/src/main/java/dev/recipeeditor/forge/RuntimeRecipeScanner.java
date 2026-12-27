@@ -26,6 +26,7 @@ public final class RuntimeRecipeScanner {
       try {
         final var gt = new GregTechRuntimeRecipeAdapter();
         adapters.add(gt);
+        diagnostics.add(gt.report());
         addManagerRecipes(server, recipes, managerIds, gregTechOnly ? gt::supports : recipe -> true);
         for (final var recipe : gt.additionalRecipes()) {
           final String id = recipe.getId().toString();
@@ -38,7 +39,7 @@ public final class RuntimeRecipeScanner {
         }
       } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
         if (gregTechOnly) throw new IllegalStateException("GTCEu recipe collection incomplete", unavailable);
-        diagnostics.add("GT enumeration unavailable: " + unavailable.getClass().getSimpleName() + " " + unavailable.getMessage());
+        diagnostics.add("Recipe probes: [PARTIAL] GT enumeration unavailable: " + unavailable.getClass().getSimpleName() + " " + unavailable.getMessage());
       }
     } else diagnostics.add("GTCEu absent; GT runtime collection not performed");
     if (!gregTechOnly && managerIds.isEmpty()) addManagerRecipes(server, recipes, managerIds, recipe -> true);
@@ -47,10 +48,14 @@ public final class RuntimeRecipeScanner {
     adapters.add(new GenericRecipeAdapter());
     variants.forEach((id, values) -> diagnostics.add("Runtime ID " + id + " has " + values.size() + " additional category/proxy definitions; variants retained, machine winner not inferred"));
     final var jobs = new ArrayList<Runnable>();
+    var unavailableSerializers = new HashSet<String>();
     recipes.forEach((id, recipe) -> jobs.add(() -> {
       final var primary = convert(recipe, server, adapters);
       final var properties = primary.properties();
       final var notes = new ArrayList<>(primary.diagnostics());
+      for (String note : notes)
+        if (note.startsWith("Serializer probe failed") && unavailableSerializers.add(primary.serializer()))
+          diagnostics.add("Recipe probes: [PARTIAL] " + note);
       if (primary.serializer().equals("bloodmagic:soulforge")
           && primary.runtimeClass().equals("wayoftime.bloodmagic.recipe.RecipeTartaricForge"))
         stack(recipe).ifPresent(result -> properties.add("observedOutputStack", ProtocolCodec.GSON.toJsonTree(result)));

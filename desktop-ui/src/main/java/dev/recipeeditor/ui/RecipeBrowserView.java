@@ -1498,7 +1498,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
   }
 
   private boolean supportsGt8Machine(final dev.recipeeditor.integrations.gregtech.GregTechMachineCatalog.Machine machine) {
-    return machine.confirmed() && dev.recipeeditor.integrations.gregtech.GregTech8Profile.VERSION.equals(machine.observedVersion())
+    return machine.confirmed() && machine.observedVersion().equals(integration.mods().get("gtceu"))
         && !machine.limits().isEmpty();
   }
 
@@ -1521,7 +1521,7 @@ public final class RecipeBrowserView extends BorderPane implements AutoCloseable
     if (recipe.status() == RecipeParseStatus.UNSUPPORTED && !recipe.type().displayId().startsWith("gtceu:"))
       return true;
     if (recipe.type().displayId().startsWith("gtceu:") &&
-        !new dev.recipeeditor.integrations.gregtech.GregTechIntegration().capabilities(integration).enabled("Visual Editing"))
+        !new dev.recipeeditor.integrations.gregtech.GregTechIntegration().canEdit(integration, recipe))
       return true;
     if (dev.recipeeditor.integrations.ModdedRecipeSchema.declared(recipe.type().displayId()))
       return dev.recipeeditor.integrations.ModdedRecipeSchema.editable(recipe, integration).isEmpty();

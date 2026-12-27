@@ -50,7 +50,13 @@ public final class GregTechConditions {
   }
 
   public Optional<Type> editable(final JsonNode condition, final IntegrationContext context) {
-    return available(context).stream().filter(type -> typeId(type, context).equals(condition.path("type").asText()))
+    boolean forge = context.loader() == ModLoaderType.FORGE && context.minecraftVersion().equals("1.20.1")
+        && context.mods().containsKey("gtceu");
+    if (!forge && !GregTech8Profile.platform(context)) return Optional.empty();
+    // Existing conditions can demonstrate their own shape. New conditions use available().
+    return TYPES.stream().filter(type -> type.dependency().isEmpty() || context.mods().containsKey(type.dependency()))
+        .filter(type -> forge || !type.id().equals("game_stage"))
+        .filter(type -> typeId(type, context).equals(condition.path("type").asText()))
         .filter(type -> {
           try {
             final var values = new java.util.LinkedHashMap<String, String>();
@@ -127,7 +133,7 @@ public final class GregTechConditions {
   }
 
   private String typeId(final Type type, final IntegrationContext context) {
-    return new GregTech8Profile().matches(context) ? "gtceu:" + type.id() : type.id();
+    return GregTech8Profile.platform(context) ? "gtceu:" + type.id() : type.id();
   }
 
   public String replace(final String raw, final int index, final JsonNode condition) {

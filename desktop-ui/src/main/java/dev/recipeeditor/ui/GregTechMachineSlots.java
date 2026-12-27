@@ -38,15 +38,23 @@ final class GregTechMachineSlots {
     }
 
     JsonNode entries(final JsonNode recipe, final Machine machine, final boolean perTick) {
-      return recipe.path(role(perTick)).path((gt8(machine) ? "gtceu:" : "") + capability);
+      return recipe.path(role(perTick)).path((namespaced(recipe, machine) ? "gtceu:" : "") + capability);
     }
 
     JsonNode entries(final JsonNode recipe) {
       return recipe.path(role).path(capability);
     }
 
+    boolean namespaced(JsonNode recipe, Machine machine) {
+      for (String group : List.of(role, role(true))) {
+        if (recipe.path(group).has("gtceu:" + capability)) return true;
+        if (recipe.path(group).has(capability)) return false;
+      }
+      return gt8(machine);
+    }
+
     boolean gt8(final Machine machine) {
-      return GregTech8Profile.VERSION.equals(machine.observedVersion());
+      return "namespaced".equals(machine.metadata().get("gt.capabilityKeys")) || GregTech8Profile.snapshotFamily(machine.observedVersion());
     }
 
     Integer tickLimit(final Machine machine) {
@@ -59,7 +67,7 @@ final class GregTechMachineSlots {
       final var limit = limit(machine);
       final var separate = tickLimit(machine);
       return limit != null && limit > 0 && (separate == null || separate > 0)
-          && (gt8(machine) || "7.5.3".equals(machine.observedVersion()));
+          && (separate != null || gt8(machine) || "7.5.3".equals(machine.observedVersion()));
     }
   }
 

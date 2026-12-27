@@ -16,11 +16,20 @@ public final class GregTech8Profile {
   public static final String VERSION = "8.0.0-SNAPSHOT+d49b430";
   public static final String KUBEJS = "2101.7.2-build.381";
   public static final String RUNTIME_ADAPTER = "neoforge-1.21.1-codec";
-  private static final String DRAFT_METHOD = "GT8 d49b430 project draft";
+  private static final String DRAFT_METHOD = "GT8 project draft";
+
+  public static boolean snapshotFamily(String version) {
+    return version != null && "8.0.0-SNAPSHOT".equals(version.split("\\+", 2)[0]);
+  }
+
+  public static boolean platform(IntegrationContext context) {
+    return "1.21.1".equals(context.minecraftVersion()) && context.loader() == ModLoaderType.NEOFORGE
+        && context.mods().containsKey("gtceu");
+  }
 
   public boolean matches(final IntegrationContext context) {
     return "1.21.1".equals(context.minecraftVersion()) && context.loader() == ModLoaderType.NEOFORGE
-        && VERSION.equals(context.mods().get("gtceu"));
+        && snapshotFamily(context.mods().get("gtceu"));
   }
 
   public RecipeSource draftSource(final String recipeId, final String recipeType) {
@@ -29,7 +38,8 @@ public final class GregTech8Profile {
   }
 
   public boolean matchesDraft(final RecipeSource source, final String recipeType) {
-    return source.type() == SourceType.LOCAL_RESOURCE && (DRAFT_METHOD + " | " + recipeType).equals(source.discoveryMethod());
+    return source.type() == SourceType.LOCAL_RESOURCE && ((DRAFT_METHOD + " | " + recipeType).equals(source.discoveryMethod())
+        || ("GT8 d49b430 project draft | " + recipeType).equals(source.discoveryMethod()));
   }
 
   public boolean observes(final RuntimeData.Recipe recipe) {
@@ -48,6 +58,16 @@ public final class GregTech8Profile {
     final var codec = payload.getAsJsonObject();
     if (!codec.has("type") || !recipe.type().equals(codec.get("type").getAsString()) || !codec.has("category") || !codec.has("duration"))
       throw new IllegalArgumentException("Missing GT8 machine codec fields");
+    for (String role : List.of("inputs", "outputs", "tickInputs", "tickOutputs")) {
+      if (!codec.has(role)) continue;
+      for (var entry : codec.getAsJsonObject(role).entrySet()) {
+        if (!entry.getKey().contains(":") || !entry.getValue().isJsonArray())
+          throw new IllegalArgumentException("Expected namespaced GT capability array in " + role);
+        for (var slot : entry.getValue().getAsJsonArray())
+          if (!slot.isJsonObject() || !slot.getAsJsonObject().has("content"))
+            throw new IllegalArgumentException("Missing Content wrapper in " + role);
+      }
+    }
     return codec.toString();
   }
 
